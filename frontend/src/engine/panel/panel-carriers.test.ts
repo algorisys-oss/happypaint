@@ -86,7 +86,9 @@ describe('the loader restores what the writers store', () => {
   });
 
   test('layerMeta publishes it, so the UI can tell a panel group from a plain one', () => {
-    expect(read('engine/paint-engine.ts')).toMatch(/panel: isGroup\(n\) \? n\.panel : undefined/);
+    // A copy (v0.256.4): the store's reconcile writes into the objects it
+    // holds, and by reference that was the spec a split's undo puts back.
+    expect(read('engine/paint-engine.ts')).toMatch(/panel: isGroup\(n\) \? clonePanelMeta\(n\)\.panel : undefined/);
   });
 });
 
@@ -146,42 +148,47 @@ describe('the derived panel mask is rebuilt and released', () => {
  */
 describe('panel borders', () => {
   const engine = read('engine/paint-engine.ts');
-  const body = engine.slice(engine.indexOf('  createPanelGrid('), engine.indexOf('  createPanelGrid(') + 3500);
-
-  // v0.253.4: the grid and the Panel tool make the layer through one
-  // function, `createBorderLayer`, from one spec, `panelBorderSpec` (the grid
-  // used to name it "Path", so later edits made a second one above the art).
+  const comp = read('engine/compositor.ts');
   const fn = (name: string) => engine.slice(engine.indexOf(`  private ${name}(`), engine.indexOf(`  private ${name}(`) + 2500);
-  const spec = fn('panelBorderSpec');
-  const make = fn('createBorderLayer');
+  const grid = engine.slice(engine.indexOf('  createPanelGrid('), engine.indexOf('  createPanelGrid(') + 3500);
 
   test('borders are stroked with the Millipen', () => {
-    expect(spec).toMatch(/brushId: 'manga-millipen'/);
+    expect(fn('borderSpecOf')).toMatch(/brushId: 'manga-millipen'/);
+    expect(fn('panelBorderSpec')).toMatch(/brushId: 'manga-millipen'/); // pages on the shared layer
   });
 
-  test('one path layer for the whole page, not one per panel', () => {
-    // rasterizePathSpec batches subpaths into a single composite when the
-    // stroke is opaque (v0.174.2), so a page of frames costs one pass.
-    expect(body.match(/createBorderLayer\(/g)?.length).toBe(1);
-    expect(body).not.toMatch(/createPathLayer\(/);
-    expect(make.slice(0, make.indexOf('\n  }\n')).match(/createPathLayer\(/g)?.length).toBe(1);
-    expect(spec).toMatch(/for \(const g of this\.panelGroups\(\)\)/); // every panel, one spec
+  // v0.256.4 (field test 2026-12-25): a border per panel, inside its group, so
+  // a panel and its frame move, hide and delete together. Until then all
+  // frames were one layer above the panels, because inside the group the clip
+  // cut each frame's outer half away.
+  test('each panel brings its own Border layer, made in one place', () => {
+    expect(fn('panelChildren')).toMatch(/this\.newBorderLayer\(panel\)/);
+    expect(grid).toMatch(/this\.panelChildren\(group\.panel\)/);
+    expect(fn('newBorderLayer')).toMatch(/layer\.panelBorder = true/);
+    expect(fn('newBorderLayer')).toMatch(/layer\.locked = true/);
   });
 
-  test('the border layer is NOT inside the panel group', () => {
-    // A group is clipped to its own frame, so a border drawn inside it would
-    // have its outer half cut away by the very frame it draws.
-    const idx = body.indexOf('createBorderLayer(');
-    const groupPush = body.indexOf('this.doc.layers.push(group)');
-    expect(groupPush).toBeGreaterThan(-1);
-    expect(idx).toBeGreaterThan(groupPush); // made after the groups exist
-    // Placed relative to the panels at the TOP level, never by the selection.
-    expect(make).toMatch(/this\.doc\.layers\.findIndex\(\(n\) => isGroup\(n\) && !!n\.panel\)/);
-    expect(make).toMatch(/this\.doc\.layers\.splice\(/);
+  test('the compositor draws the Border under the clipped art, outside the clip', () => {
+    const branch = comp.slice(comp.indexOf('const panelTex = this.panels?.(node.id)'), comp.indexOf('const styled = this.styledGroupTex(node, framed'));
+    expect(branch).toMatch(/const border = panelTex \? panelBorderChild\(node\) : null/);
+    expect(branch).toMatch(/this\.buildGroup\(node, doc, stroke, border\)/); // left out of the clipped image
+    expect(branch.indexOf('applyMaskTex')).toBeLessThan(branch.indexOf('drawBorderUnder'));
+    const under = comp.slice(comp.indexOf('  private drawBorderUnder('), comp.indexOf('  private drawBorderUnder(') + 1200);
+    expect(under).toMatch(/gl\.blendFunc\(gl\.ONE_MINUS_DST_ALPHA, gl\.ONE\)/); // destination over
+  });
+
+  test('a page saved with the shared layer converts only when it cannot look different', () => {
+    const conv = engine.slice(engine.indexOf('  private convertSharedBorders('), engine.indexOf('  private convertSharedBorders(') + 3200);
+    expect(conv).toMatch(/ringClearsPolygon\(/);
+    expect(conv).toMatch(/if \(!isGroup\(n\) \|\| !n\.panel\) return;/); // only panels above the shared layer
+    // After the stroke buffers exist (it draws the Borders through the brush
+    // engine; before them every frame came out solid black).
+    const ctor = engine.slice(engine.indexOf('this.strokeTexture = createTexture(gl, options.docWidth'), engine.indexOf('queueMicrotask(() => this.emitLayers());'));
+    expect(ctor).toMatch(/this\.convertSharedBorders\(\);/);
   });
 
   test('a zero-width border draws nothing', () => {
-    expect(body).toMatch(/border > 0/);
+    expect(fn('borderSpecOf')).toMatch(/panel\.border && panel\.border > 0/);
   });
 });
 
@@ -198,22 +205,26 @@ describe('panel borders', () => {
  * no unit test or source pin written before it would have found it, because the
  * code reads perfectly. This pin is the cheap part of the lesson.
  */
-describe('the panel mask uploads in the document\'s colour format', () => {
+describe('the panel mask uploads as one byte per pixel (v0.256.4)', () => {
   const renderer = read('engine/panel/panel-renderer.ts');
 
-  test('the upload branches on the document being float', () => {
-    expect(renderer).toMatch(/isFloatColor\(gl\)/);
-    expect(renderer).toMatch(/float \? gl\.FLOAT : gl\.UNSIGNED_BYTE/);
+  // Until v0.256.4 the mask was a full RGBA texture in the document's colour
+  // format, and an UNSIGNED_BYTE upload into the RGBA16F default left it empty
+  // without an error (v0.174.10). It is now an R8 texture of its own, so the
+  // upload is bytes into bytes whatever the document is.
+  test('an R8 texture filled with RED / UNSIGNED_BYTE coverage', () => {
+    expect(renderer).toMatch(/gl\.texImage2D\(gl\.TEXTURE_2D, 0, gl\.R8, width, height, 0, gl\.RED, gl\.UNSIGNED_BYTE, cov\)/);
+    expect(renderer).toMatch(/gl\.texSubImage2D\(gl\.TEXTURE_2D, 0, 0, 0, width, height, gl\.RED, gl\.UNSIGNED_BYTE, cov\)/);
   });
 
-  test('the buffer type matches the upload type', () => {
-    // A Float32Array uploaded as UNSIGNED_BYTE fails exactly as silently.
-    expect(renderer).toMatch(/float \? new Float32Array\(/);
+  test('not built in the document colour format', () => {
+    // gl-utils' createTexture builds in the document's format; gl.createTexture is fine.
+    expect(renderer).not.toMatch(/(^|[^.])createTexture\(/m);
   });
 
-  test('coverage is scaled to the range the format expects', () => {
-    // 0..255 bytes vs 0..1 floats — uploading byte values into a float texture
-    // would clamp every non-zero coverage to fully opaque.
-    expect(renderer).toMatch(/cov\[i\] \/ 255/);
+  test('a changed frame refills its texture instead of making a new one', () => {
+    const get = renderer.slice(renderer.indexOf('  get(groupId'), renderer.indexOf('  release(groupId'));
+    expect(get.indexOf('texSubImage2D')).toBeGreaterThan(-1);
+    expect(get.indexOf('texSubImage2D')).toBeLessThan(get.indexOf('this.release(groupId);\n    const texture'));
   });
 });

@@ -5,7 +5,7 @@ import type { PaintDocument } from './document';
 import { ENGINE_DEFAULT_DPI, flattenPaintLayers } from './document';
 import { fieldBlurMax, isFillKind, readsBackdrop } from './adjustments/adjustment-renderer';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
-import { activeFilters, isAdjustmentLayer, isGroup, isSmartFilterKind } from './layer';
+import { activeFilters, isAdjustmentLayer, isGroup, isSmartFilterKind, panelBorderChild } from './layer';
 import { colorFormatOf, createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
 import { LazyTarget } from './renderer/lazy-target';
 import { TileMaterializer, type TileRegion } from './tile-materializer';
@@ -2372,6 +2372,29 @@ export class Compositor {
     return this.maskScratchTexture!;
   }
 
+  /**
+   * A manga panel's border under its clipped art (v0.256.4): "destination
+   * over", out = art + border · (1 − art.a), in premultiplied alpha. Drawn
+   * into the mask scratch the clip just wrote, so it needs no buffer of its
+   * own. The result is what the page showed when every frame was on one
+   * layer directly below the panels: the art covers the frame's inner half.
+   */
+  private drawBorderUnder(framed: WebGLTexture, border: Layer, doc: Size): WebGLTexture {
+    if (framed !== this.maskScratchTexture || !this.maskScratchFramebuffer) return framed;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskScratchFramebuffer);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.useProgram(this.program);
+    gl.uniform1f(this.uMaskMode, 0);
+    gl.uniform1f(this.uGrayscale, 0);
+    gl.uniform1f(this.uOetf, 0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE_MINUS_DST_ALPHA, gl.ONE);
+    this.drawQuad(this.layerSource(border), this.docMatrix, Math.min(1, border.opacity));
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    return framed;
+  }
+
   /** Live mask preview: the layer's mask with the in-progress stroke folded in
    *  (`over`), so painting a mask updates the composite as you drag. */
   private previewMask(layer: Layer, stroke: ActiveStrokeState, doc: Size): WebGLTexture {
@@ -2808,12 +2831,17 @@ export class Compositor {
           this.passThroughGroup(node, target, doc, stroke);
           continue;
         }
-        const tex = this.buildGroup(node, doc, stroke);
         // A panel group is clipped to its frame. `applyMaskTex` is the same
         // coverage multiply a layer mask uses, so a panel needs no shader of
         // its own — only a mask to hand it.
         const panelTex = this.panels?.(node.id) ?? null;
-        const framed = panelTex ? this.applyMaskTex(tex, panelTex, doc) : tex;
+        // Its border (v0.256.4) is drawn UNDER the clipped art and is not
+        // clipped itself: the frame's outer half lies outside the clip. So it
+        // stays out of the group image and goes in after the clip.
+        const border = panelTex ? panelBorderChild(node) : null;
+        const tex = this.buildGroup(node, doc, stroke, border);
+        let framed = panelTex ? this.applyMaskTex(tex, panelTex, doc) : tex;
+        if (border && border.visible && border.opacity > 0) framed = this.drawBorderUnder(framed, border, doc);
         // A styled group is styled as one composite (Photoshop), and layers
         // clipped to it clip to the styled shape, as on a layer.
         const styled = this.styledGroupTex(node, framed, target, doc);
@@ -3568,6 +3596,8 @@ export class Compositor {
     group: LayerGroup,
     doc: PaintDocument,
     stroke?: ActiveStrokeState,
+    /** A child to leave out: a panel's border, drawn after the clip. */
+    skip: LayerNode | null = null,
   ): WebGLTexture {
     const gl = this.gl;
     const slot = this.groupSlot(this.groupDepth, doc);
@@ -3580,7 +3610,8 @@ export class Compositor {
       // A TRACK group draws only the sheet covering the current column; its
       // other sheets are other moments in time, not layers stacked underneath.
       const sheetId = this.animPass?.sheets?.get(group.id);
-      const children = sheetId ? sheetFamily(group.children, sheetId) : group.children;
+      const all = sheetId ? sheetFamily(group.children, sheetId) : group.children;
+      const children = skip ? all.filter((c) => c !== skip) : all;
       this.knockoutStack.push(null); // a hole in an isolated group shows what is under the group
       this.compositeNodes(children, groupTarget, doc, false, stroke);
       return slot.tex;

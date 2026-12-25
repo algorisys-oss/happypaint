@@ -142,7 +142,7 @@ export function insetPolygon(pts: Pt[], d: number): Pt[] {
 export function splitPolygonByLine(pts: Pt[], a: Pt, b: Pt): { left: Pt[]; right: Pt[] } {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-  if (pts.length < 3 || (dx === 0 && dy === 0)) return { left: pts.slice(), right: [] };
+  if (pts.length < 3 || (dx === 0 && dy === 0)) return { left: pts.map((q) => ({ x: q.x, y: q.y })), right: [] };
   const side = (p: Pt) => (p.x - a.x) * dy - (p.y - a.y) * dx;
 
   const left: Pt[] = [];
@@ -152,15 +152,19 @@ export function splitPolygonByLine(pts: Pt[], a: Pt, b: Pt): { left: Pt[]; right
     const next = pts[(i + 1) % pts.length];
     const sc = side(cur);
     const sn = side(next);
-    if (sc <= 0) left.push(cur);
-    if (sc >= 0) right.push(cur);
+    // Copies, never the input's own points, and never one object in both
+    // halves: before v0.256.4 the halves shared points with each other and
+    // with the old outline, so whatever wrote into one (the UI store's
+    // reconcile did) collapsed the other — every split's new half.
+    if (sc <= 0) left.push({ x: cur.x, y: cur.y });
+    if (sc >= 0) right.push({ x: cur.x, y: cur.y });
     // Strictly crossing: add the intersection to both halves so the cut edge is
     // shared exactly, leaving no sliver of gap between the two panels.
     if ((sc < 0 && sn > 0) || (sc > 0 && sn < 0)) {
       const t = sc / (sc - sn);
       const p = { x: cur.x + (next.x - cur.x) * t, y: cur.y + (next.y - cur.y) * t };
       left.push(p);
-      right.push(p);
+      right.push({ x: p.x, y: p.y });
     }
   }
   return {
@@ -268,4 +272,35 @@ export function distanceToPolygonEdge(pts: Pt[], p: Pt): number {
 /** Slide a whole outline by a delta — moving a frame without touching the art. */
 export function translateOutline(pts: Pt[], dx: number, dy: number): Pt[] {
   return pts.map((q) => ({ x: q.x + dx, y: q.y + dy }));
+}
+
+/** Shortest distance between segments ab and cd (0 when they cross). */
+function segmentDistance(a: Pt, b: Pt, c: Pt, d: Pt): number {
+  const cross = (o: Pt, p: Pt, q: Pt) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+  const d1 = cross(c, d, a);
+  const d2 = cross(c, d, b);
+  const d3 = cross(a, b, c);
+  const d4 = cross(a, b, d);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  return Math.min(distanceToSegment(a, c, d), distanceToSegment(b, c, d), distanceToSegment(c, a, b), distanceToSegment(d, a, b));
+}
+
+/**
+ * True when a closed `ring`, stroked `halfWidth` either side of its line,
+ * stays wholly outside `area` (a closed polygon). Used when a page made
+ * before v0.256.4 is converted to a border per panel: a panel's art may then
+ * come out on the other side of another panel's frame, which only shows where
+ * that frame's ink reaches into the other panel. Pure.
+ */
+export function ringClearsPolygon(ring: Pt[], area: Pt[], halfWidth: number): boolean {
+  if (ring.length < 2 || area.length < 3) return true;
+  if (ring.some((p) => pointInPolygon(p, area)) || area.some((p) => pointInPolygon(p, ring))) return false;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    for (let j = 0; j < area.length; j++) {
+      if (segmentDistance(a, b, area[j], area[(j + 1) % area.length]) <= halfWidth) return false;
+    }
+  }
+  return true;
 }

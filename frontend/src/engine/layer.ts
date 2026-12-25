@@ -132,6 +132,8 @@ export interface Layer {
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
   knockout?: Knockout;
+  /** Manga panels (v0.256.4): this path layer is its panel group\'s border. */
+  panelBorder?: true;
   /** Alpha (transparency) lock: paint recolours only existing pixels; the
    * layer's own alpha/silhouette never changes ("preserve alpha"). */
   alphaLock: boolean;
@@ -281,6 +283,16 @@ export type LayerNode = Layer | LayerGroup;
 
 export function isGroup(node: LayerNode): node is LayerGroup {
   return node.kind === 'group';
+}
+
+/**
+ * A manga panel's own border layer (v0.256.4): the panel group's direct child
+ * flagged `panelBorder`. Null for a group that is not a panel or has none.
+ */
+export function panelBorderChild(group: LayerGroup): Layer | null {
+  if (!group.panel) return null;
+  for (const c of group.children) if (!isGroup(c) && c.panelBorder) return c;
+  return null;
 }
 
 let groupNameCounter = 0;

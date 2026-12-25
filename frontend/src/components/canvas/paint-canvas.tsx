@@ -110,7 +110,7 @@ import {
   setClipboardRegion,
 } from '../../state/clipboard-store';
 import { clipLayerCount } from '../../engine/node-clip';
-import { selectedTransformableIds } from '../../state/layer-selection';
+import { selectedPanelMoveIds, selectedTransformableIds } from '../../state/layer-selection';
 import {
   boundsCorners,
   boundsEdgeMids,
@@ -4200,7 +4200,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (!xform) {
         // The Layers panel's multi-selection moves as one; an empty or
         // all-ineligible selection falls back to the active layer.
-        engine.beginTransform(selectedTransformableIds());
+        // A selected manga panel brings its frame (v0.256.4) — unless a
+        // marquee is live: then the gesture moves the selected pixels only.
+        engine.beginTransform(selectedTransformableIds(), false, engine.hasSelection ? [] : selectedPanelMoveIds());
         if (!engine.moveActive) return null; // e.g. hidden layer
         xform = { dx: 0, dy: 0, scale: 1, rotation: 0 };
         setTransformPending(true);

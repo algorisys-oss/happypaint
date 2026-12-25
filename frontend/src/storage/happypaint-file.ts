@@ -292,6 +292,8 @@ interface ManifestNode {
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
   knockout?: Knockout;
+  /** Manga panels (v0.256.4): this path layer is its panel group\'s border. */
+  panelBorder?: true;
   collapsed?: boolean;
   children?: ManifestNode[];
 }
@@ -386,6 +388,8 @@ export interface DecodedNode {
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
   knockout?: Knockout;
+  /** Manga panels (v0.256.4): this path layer is its panel group\'s border. */
+  panelBorder?: true;
   collapsed?: boolean;
   /** Tiled mask coverage (v8+ files). */
   maskTiles?: Array<{ key: number; hash?: string; png: Blob }>;

@@ -813,20 +813,41 @@ const Docs: Component = () => {
             frame <em>doesn't move the art</em> — the panel is a window onto
             layers that stay where they were, so sliding it is how you re-crop
             something you have already drawn, and a whole drag is one undo step. A
-            new panel arrives as a <strong>group with an empty Art layer
-            inside</strong>, ready to draw on, and a split hands the original its
-            artwork and one half while a fresh empty panel takes the other.
-            Anything you paint on a panel's layers is{' '}
+            new panel arrives as a <strong>group</strong> named Panel 1, Panel
+            2 and so on, holding two layers: an empty <strong>Art</strong> layer,
+            ready to draw on, and its own <strong>Border</strong> layer — the
+            frame line, stroked with the Millipen. A split hands the original its
+            artwork and one half while a fresh panel, with its own Border, takes
+            the other, and <strong>one Undo</strong> puts back the single panel
+            you cut. Anything you paint on a panel's layers is{' '}
             <strong>clipped to its frame</strong> — draw straight past the edge
             and the overspill simply doesn't show, so you can be loose inside a
-            panel without cleaning up afterwards. The frame lines live on one
-            path layer just below the panels, <strong>Panel borders</strong>, stroked
-            with the Millipen and redrawn from the panels whenever they change —
-            a new panel, a split, a moved corner, a deleted panel, and the undo
-            of any of those. The layer is <strong>locked</strong>, so it can't be
-            moved off the frames it draws: reshape a frame with the Panel tool,
-            and the line follows. Artwork on a layer above the panels covers
-            the frame lines — that is how a character breaks out of a panel. If you would rather not draw them, the{' '}
+            panel without cleaning up afterwards. The Border is the one layer
+            that is not clipped: its line sits on the frame's edge, half over the
+            art and half over the gutter, as a frame drawn on paper does. It is
+            redrawn from the frame whenever the frame changes — a moved corner, a
+            split, the undo of either — and it is <strong>locked</strong>, so a
+            stray stroke cannot land on it. Hide a panel's Border to drop that
+            one frame line, or lower its opacity to soften it.
+            <br />
+            <strong>Moving panels with the Move tool.</strong> Tap a panel's
+            group in the Layers panel, press V and drag: that panel's frame,
+            Border and art move together, and the other panels stay where they
+            are. Select several panel groups to move them as one; one Undo puts
+            them back. Tap a panel's <strong>Border</strong> layer instead and
+            drag to move the frame alone — the art stays, so this re-crops it,
+            like dragging the frame line with the Panel tool. Grouping panels
+            (to keep a page's tier together) keeps every frame, and ungrouping a
+            panel turns it back into plain layers with no frame.
+            <br />
+            Pages made before v0.256.4 had one shared <strong>Panel
+            borders</strong> layer for every frame. Opening one turns it into a
+            Border per panel when that changes nothing you can see; when it
+            would (a layer between the panels covers part of a frame, the shared
+            layer was hidden, dimmed or blended, a panel had styles), the page
+            keeps its shared layer and works as before.
+            Artwork on a layer above the panels covers the frame lines — that is
+            how a character breaks out of a panel. If you would rather not draw them, the{' '}
             <strong>Grid</strong> presets in the Panel tool's own options drop a
             ready-made layout, 1×2 up to 4×2 — they appear in the tool options
             whenever the Panel tool is picked.

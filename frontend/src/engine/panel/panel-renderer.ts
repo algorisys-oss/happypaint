@@ -12,14 +12,12 @@
  * cannot be tested should be as small as it can be.
  */
 
-import { createFramebuffer, createTexture, isFloatColor } from '../renderer/gl-utils';
 import { rasterizeContoursCoverage } from '../selection/selection';
 import { panelMaskCoverage } from './panel-geometry';
 import type { PanelSpec } from './panel-meta';
 
 interface Cached {
   texture: WebGLTexture;
-  framebuffer: WebGLFramebuffer;
   /** What the cache entry was built from — the invalidation key. */
   key: string;
   width: number;
@@ -59,43 +57,48 @@ export class PanelRenderer {
     const key = maskKey(spec, width, height);
     const hit = this.cache.get(groupId);
     if (hit && hit.key === key) return hit.texture;
-    this.release(groupId);
 
     const cov = panelMaskCoverage(spec.outline, spec.gutter ?? 0, width, height, rasterizeContoursCoverage);
-    if (!cov) return null;
+    if (!cov) {
+      this.release(groupId);
+      return null;
+    }
 
     const gl = this.gl;
-    // Coverage is one byte per pixel; the mask is sampled through `.r`, so
-    // splay it into RGBA rather than teaching the shader a second format.
+    // One channel (v0.256.4): coverage is one byte per pixel and the mask is
+    // sampled through `.r`, so an R8 texture holds it exactly at an eighth of
+    // the RGBA16F the document's colour format would take (a page of six
+    // panels: 6 × 15 MB → 6 × 1.9 MB at 1200 × 1600). That pays for the
+    // panels' own border layers.
     //
-    // The upload type must match the TEXTURE's format, not the source data:
-    // `createTexture` builds in the document's colour format, so a 16-bit float
-    // document (the default) gets RGBA16F, into which an UNSIGNED_BYTE upload
-    // is an invalid combination. WebGL does not throw for that — it logs
-    // GL_INVALID_OPERATION and leaves the texture empty, so the panel silently
-    // fails to clip. Same idiom as `materializeMask`, which solved this first.
-    const float = isFloatColor(gl);
-    const px = float ? new Float32Array(width * height * 4) : new Uint8Array(width * height * 4);
-    const full = float ? 1 : 255;
-    for (let i = 0; i < cov.length; i++) {
-      const c = float ? cov[i] / 255 : cov[i];
-      px[i * 4] = c;
-      px[i * 4 + 1] = c;
-      px[i * 4 + 2] = c;
-      px[i * 4 + 3] = full;
-    }
-    const texture = createTexture(gl, width, height);
-    const framebuffer = createFramebuffer(gl, texture);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
+    // A frame edited with the Panel or Move tool changes its mask on every
+    // move: the texture is re-filled in place, not freed and made again — the
+    // allocation churn iPadOS answers by dropping the context (v0.253.4).
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(
-      gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA,
-      float ? gl.FLOAT : gl.UNSIGNED_BYTE, px,
-    );
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    if (hit && hit.width === width && hit.height === height) {
+      gl.bindTexture(gl.TEXTURE_2D, hit.texture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RED, gl.UNSIGNED_BYTE, cov);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      hit.key = key;
+      return hit.texture;
+    }
+    this.release(groupId);
+    const texture = gl.createTexture();
+    if (!texture) {
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      return null;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, cov);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
 
-    this.cache.set(groupId, { texture, framebuffer, key, width, height });
+    this.cache.set(groupId, { texture, key, width, height });
     return texture;
   }
 
@@ -103,7 +106,6 @@ export class PanelRenderer {
   release(groupId: string): void {
     const hit = this.cache.get(groupId);
     if (!hit) return;
-    this.gl.deleteFramebuffer(hit.framebuffer);
     this.gl.deleteTexture(hit.texture);
     this.cache.delete(groupId);
   }

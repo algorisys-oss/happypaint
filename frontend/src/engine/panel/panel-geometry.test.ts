@@ -5,6 +5,7 @@ import {
   insetPolygon,
   nearestVertex,
   panelBorderOutline,
+  ringClearsPolygon,
   panelMaskCoverage,
   pointInPolygon,
   polygonArea,
@@ -372,5 +373,43 @@ describe('translateOutline', () => {
     const out = translateOutline(tri, 1, 1);
     out[0].x = 999;
     expect(tri[0].x).toBe(0);
+  });
+});
+
+describe('ringClearsPolygon', () => {
+  const square = (x: number, y: number, w: number, h: number) => rectOutline({ x, y }, { x: x + w, y: y + h });
+  test('two frames a gutter apart are clear of each other', () => {
+    // Split halves: inset rings 24 px apart, a 4 px border.
+    expect(ringClearsPolygon(square(112, 12, 276, 276), square(412, 12, 276, 276), 2 + 1.5)).toBe(true);
+  });
+  test('a frame line reaching into the other panel is not clear', () => {
+    expect(ringClearsPolygon(square(0, 0, 100, 100), square(102, 0, 100, 100), 3.5)).toBe(false);
+  });
+  test('overlapping frames are not clear', () => {
+    expect(ringClearsPolygon(square(0, 0, 100, 100), square(50, 50, 100, 100), 1)).toBe(false);
+  });
+  test('a slanted cut keeps both halves clear when the gutter is wider than the ink', () => {
+    const page = rectOutline({ x: 20, y: 192 }, { x: 492, y: 364 });
+    const { left, right } = splitPolygonByLine(page, { x: 300, y: 150 }, { x: 220, y: 400 });
+    const a = panelBorderOutline(left, 24)!;
+    const b = panelBorderOutline(right, 24)!;
+    expect(ringClearsPolygon(a, b, 3.5)).toBe(true);
+    expect(ringClearsPolygon(b, a, 3.5)).toBe(true);
+    // The rings are one gutter (24 px) apart: ink reaching past that is not clear.
+    expect(ringClearsPolygon(a, b, 23)).toBe(true);
+    expect(ringClearsPolygon(a, b, 25)).toBe(false);
+  });
+});
+
+describe('splitPolygonByLine shares no points (v0.256.4)', () => {
+  test('the halves and the input are separate objects throughout', () => {
+    const page = rectOutline({ x: 0, y: 0 }, { x: 100, y: 50 });
+    const { left, right } = splitPolygonByLine(page, { x: 50, y: -10 }, { x: 50, y: 60 });
+    const all = [...page, ...left, ...right];
+    expect(new Set(all).size).toBe(all.length);
+    // Writing into one half (as the store's reconcile did) leaves the rest alone.
+    for (const p of left) { p.x = -1; p.y = -1; }
+    expect(right.every((p) => p.x >= 50)).toBe(true);
+    expect(page.map((p) => p.x)).toEqual([0, 100, 100, 0]);
   });
 });

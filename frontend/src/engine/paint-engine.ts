@@ -63,7 +63,7 @@ import { debugHooks } from './debug-hooks';
 import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
 import { customGrainData, getGrain, grainTile, isBuiltinGrain, paperLook } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
-import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
+import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer, panelBorderChild } from './layer';
 import {
   cloneStyles,
   hasActiveStyles,
@@ -190,15 +190,17 @@ import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
 import type { PathSpec, Subpath } from './stroke/bezier-path';
-import { panelMetaOf, type PanelSpec } from './panel/panel-meta';
+import { clonePanelMeta, panelMetaOf, type PanelSpec } from './panel/panel-meta';
 import { labelMetaOf } from './label-meta';
 import { mappedSigOf, psdMetaOf, type PsdLayerRaw } from './psd-meta';
 import { clipLayerCount, fitMaskToSize, type ClipNode, type NodeClip } from './node-clip';
 import { PanelRenderer } from './panel/panel-renderer';
-import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPolygonByLine } from './panel/panel-geometry';
+import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, ringClearsPolygon, splitPolygonByLine } from './panel/panel-geometry';
 
 /** Name marking the derived border layer, so it can be found and rebuilt. */
 const PANEL_BORDER_LAYER = 'Panel borders';
+/** A panel's own border layer (v0.256.4), inside its group. */
+const PANEL_BORDER_CHILD = 'Border';
 import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type Affine } from './stroke/bezier-path';
 import { jumpedShapes } from './vector/connector-jumps';
 import { clipLookup, drawVectorSpecs, traceSubpaths, isPlainStroke, isVectorSpec, mergeDamage, vectorSpecBounds, type ClipLookup, type VectorContext } from './vector/vector-paths';
@@ -266,6 +268,8 @@ export interface InitialNode {
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
   knockout?: Knockout;
+  /** Manga panels (v0.256.4): this path layer is its panel group\'s border. */
+  panelBorder?: true;
   collapsed?: boolean;
   bitmap?: ImageBitmap;
   /** Tiled source of `bitmap` (v0.134.4+ stores): primes the engine's tile
@@ -548,6 +552,8 @@ export interface LayerMeta {
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
   knockout?: Knockout;
+  /** Manga panels (v0.256.4): this path layer is its panel group\'s border. */
+  panelBorder?: true;
   /** Groups only: children hidden in the panel. View state, but persisted. */
   collapsed?: boolean;
   children?: LayerMeta[];
@@ -633,6 +639,8 @@ export interface SerializedNode {
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
   knockout?: Knockout;
+  /** Manga panels (v0.256.4): this path layer is its panel group\'s border. */
+  panelBorder?: true;
   collapsed?: boolean;
   children?: SerializedNode[];
 }
@@ -712,6 +720,8 @@ export interface FileLayerData {
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
   knockout?: Knockout;
+  /** Manga panels (v0.256.4): this path layer is its panel group\'s border. */
+  panelBorder?: true;
   collapsed?: boolean;
   children?: FileLayerData[];
 }
@@ -733,6 +743,23 @@ export function docTransformAffine(t: DocTransform, w: number, h: number): Affin
   const cx = w / 2;
   const cy = h / 2;
   return { a, b, c, d, e: cx + t.dx - (a * cx + c * cy), f: cy + t.dy - (b * cx + d * cy) };
+}
+
+/** True when a layer's paths are exactly this one frame spec: its geometry
+ *  and stroke. The `id` a loaded vector object is given does not count. */
+function sameBorderPaths(paths: PathSpec[] | undefined, spec: PathSpec): boolean {
+  if (paths?.length !== 1) return false;
+  return JSON.stringify(paths[0].subpaths) === JSON.stringify(spec.subpaths)
+    && JSON.stringify(paths[0].stroke) === JSON.stringify(spec.stroke);
+}
+
+/** The bounding box of a panel outline, in doc px. */
+function outlineRect(pts: { x: number; y: number }[]): Rect {
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const x = Math.floor(Math.min(...xs));
+  const y = Math.floor(Math.min(...ys));
+  return { x, y, width: Math.ceil(Math.max(...xs)) - x, height: Math.ceil(Math.max(...ys)) - y };
 }
 
 function isMirrored(t: DocTransform): boolean {
@@ -1153,6 +1180,11 @@ export class PaintEngine {
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
     this.scratchTarget = new LazyTarget(gl, () => ({ width: this.doc.width, height: this.doc.height }));
     this.clearStrokeBuffer();
+    // v0.256.4: a border per panel, where nothing would look different. Last,
+    // because it draws the new Border layers through the brush engine, whose
+    // stroke buffers exist only from here: run earlier, every frame came out
+    // as a solid black layer.
+    if (options.initialLayers && options.initialLayers.length > 0) this.convertSharedBorders();
 
     // Defensive: survive GPU context loss (tab backgrounding, driver reset).
 
@@ -2467,6 +2499,10 @@ export class PaintEngine {
     /** Mesh-warp control lattice: 4×4 points (row-major), doc px. Null = not in
      *  warp mode. Mutually exclusive with `quad`. */
     warp: { x: number; y: number }[] | null;
+    /** Manga frames moving with the gesture (v0.256.4): each panel's outline
+     *  when it began. The outline follows the affine part of the transform;
+     *  distort and warp reshape only the art. */
+    panels: { group: LayerGroup; before: { x: number; y: number }[] }[];
   } | null = null;
 
   get moveActive(): boolean {
@@ -2604,7 +2640,7 @@ export class PaintEngine {
    * can't be moved (missing, hidden, locked, a group) are dropped; with none
    * left, or no `ids` at all, this falls back to the active layer.
    */
-  beginTransform(ids?: string[], ignoreSelection = false): void {
+  beginTransform(ids?: string[], ignoreSelection = false, panelIds: string[] = []): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
     this.dryWet(); // transforms must not race the settle writes
 
@@ -2613,8 +2649,18 @@ export class PaintEngine {
     const picked = (ids ?? [])
       .map((id) => this.paintLayerById(id))
       .filter(movable);
-    const layers = picked.length ? picked : [this.activeLayer()].filter(movable);
-    if (!layers.length) return;
+    // Manga frames that move with the gesture (v0.256.4): a selected panel
+    // moves its frame, border and art together; its Border alone moves the
+    // frame and leaves the art where it is (the Panel tool's frame drag).
+    const panels: { group: LayerGroup; before: { x: number; y: number }[] }[] = [];
+    for (const id of panelIds) {
+      const node = this.findNode(id)?.node;
+      if (node && isGroup(node) && node.panel && node.visible && !panels.some((p) => p.group === node)) {
+        panels.push({ group: node, before: node.panel.outline.map((q) => ({ ...q })) });
+      }
+    }
+    const layers = picked.length || panels.length ? picked : [this.activeLayer()].filter(movable);
+    if (!layers.length && !panels.length) return;
     // A text layer whose font is missing is not moved: its text would be
     // redrawn in a fallback font (R5). Convert it to a paint layer first.
     if (layers.some((l) => this.refuseMissingFont(l))) return;
@@ -2627,9 +2673,10 @@ export class PaintEngine {
     const targets = layers.map((layer) => this.liftTransformTarget(layer, mask));
     // The handle box encloses everything that moves: the selection bbox when
     // selecting (shared by every layer), else the union of their content bboxes.
+    const frameRects = panels.map((p) => outlineRect(p.before));
     const bounds = !ignoreSelection && this.selectionBase
       ? this.maskBoundsRect(this.selectionCoverage()!)
-      : unionRect(targets.map((t) => this.transformTargetBounds(t))) ?? this.fullRect();
+      : unionRect([...targets.map((t) => this.transformTargetBounds(t)), ...frameRects]) ?? this.fullRect();
 
     if (mask) this.clearSelection(); // the lifted pixels carry the selection with them
 
@@ -2640,7 +2687,31 @@ export class PaintEngine {
       t: { dx: 0, dy: 0, scale: 1, rotation: 0 },
       quad: null,
       warp: null,
+      panels,
     };
+  }
+
+  /** Put each moving frame where the transform takes it (no history: the
+   *  gesture pushes one entry when it ends). Distort and warp leave it. */
+  private previewPanelMoves(): void {
+    const s = this.transformState;
+    if (!s || s.panels.length === 0) return;
+    const m = s.quad || s.warp ? null : docTransformAffine(s.t, this.doc.width, this.doc.height);
+    for (const p of s.panels) {
+      const outline = m ? p.before.map((q) => ({ x: m.a * q.x + m.c * q.y + m.e, y: m.b * q.x + m.d * q.y + m.f })) : p.before;
+      if (p.group.panel) p.group.panel = { ...p.group.panel, outline: outline.map((q) => ({ ...q })) };
+    }
+    this.rebuildPanelBorders();
+    this.contentChanged();
+  }
+
+  /** Every moving frame back where it began (a cancelled or empty gesture). */
+  private restorePanelMoves(s: NonNullable<typeof this.transformState>): void {
+    if (s.panels.length === 0) return;
+    for (const p of s.panels) {
+      if (p.group.panel) p.group.panel = { ...p.group.panel, outline: p.before.map((q) => ({ ...q })) };
+    }
+    this.rebuildPanelBorders();
   }
 
   /** Lift one layer into a transform target: snapshot, content, rest, relief. */
@@ -2945,6 +3016,8 @@ export class PaintEngine {
         // be undone (v0.195.1).
         for (const target of s.targets) this.writeLayerRegion(target.layer, this.fullRect(), target.before);
       }
+      // A frame follows only the affine part: distort and warp leave it.
+      if (!affineMoved || quadMoved || warpMoved) this.restorePanelMoves(s);
       // One gesture ⇒ one undo step, however many layers moved.
       if (quadMoved || warpMoved) {
         // Distort/warp always bake to pixels (no resolution-independent text path).
@@ -2973,6 +3046,7 @@ export class PaintEngine {
             // leave it as it is).
             this.commitVectorMaskTransform(target.layer, docTransformAffine(s.t, this.doc.width, this.doc.height));
           }
+          this.commitPanelMoves(s);
         }, 'Transform');
       }
       this.disposeTransformTargets(s);
@@ -3118,6 +3192,7 @@ export class PaintEngine {
     this.transformState = null;
     if (!this.contextLost) {
       for (const t of s.targets) this.writeLayerRegion(t.layer, this.fullRect(), t.before);
+      this.restorePanelMoves(s);
       if (s.savedSelection) {
         this.selectionBase = s.savedSelection;
         this.uploadSelectionMask(s.savedSelection);
@@ -3127,6 +3202,25 @@ export class PaintEngine {
     // Restore the height field to its pre-transform snapshot.
     this.heightRenderer.endFieldTransform(false);
     this.options.onNeedsRender?.();
+  }
+
+  /** One history entry per moved frame, inside the gesture's transaction:
+   *  undo puts the frame (and its border) back with the art. */
+  private commitPanelMoves(s: NonNullable<typeof this.transformState>): void {
+    for (const p of s.panels) {
+      const group = p.group;
+      if (!group.panel) continue;
+      const from = p.before.map((q) => ({ ...q }));
+      const to = group.panel.outline.map((q) => ({ ...q }));
+      const set = (pts: { x: number; y: number }[]) => {
+        if (!group.panel) return;
+        group.panel = { ...group.panel, outline: pts.map((q) => ({ ...q })) };
+        this.rebuildPanelBorders();
+        this.contentChanged();
+      };
+      this.record('setPanelOutline', { groupId: group.id, outline: to });
+      this.history.push({ bytes: 64, undo: () => set(from), redo: () => set(to) }, 'Panel outline');
+    }
   }
 
   private disposeTransformTargets(s: NonNullable<typeof this.transformState>): void {
@@ -3156,6 +3250,7 @@ export class PaintEngine {
     if (s.targets.some((t) => t.heightContent)) {
       this.heightRenderer.redrawFieldTransform(this.heightTransformCells());
     }
+    this.previewPanelMoves();
   }
 
   private redrawTransformedTarget(target: TransformTarget): void {
@@ -4872,7 +4967,12 @@ export class PaintEngine {
       animStart: n.animStart,
       animRole: n.animRole,
       children: isGroup(n) ? n.children.map(meta) : undefined,
-      panel: isGroup(n) ? n.panel : undefined,
+      // A COPY, not the engine's object: the store's `reconcile` writes the
+      // next emit's values into whatever objects it holds, and a split's undo
+      // keeps the old spec to put back. Handing it by reference let the store
+      // overwrite that spec with the cut shape, so undoing a split removed the
+      // new panel but left the old one cut (field test, 2026-12-25).
+      panel: isGroup(n) ? clonePanelMeta(n).panel : undefined,
       colorLabel: n.colorLabel,
       ...(isGroup(n) ? {} : lookMetaOf(n)),
       collapsed: isGroup(n) ? n.collapsed : undefined,
@@ -8814,11 +8914,12 @@ export class PaintEngine {
     if (innerW <= 0 || innerH <= 0) return [];
     const cellW = innerW / c;
     const cellH = innerH / r;
-    // Each panel brings an Art layer (plus a borders layer when drawn).
-    if (!this.layerRoom(r * c + (border > 0 ? 1 : 0))) return [];
+    // Each panel brings an Art layer, and its Border when it draws one — but
+    // on a page still on the shared frame layer the frames go there.
+    const shared = !!this.panelBorderLayer();
+    if (!this.layerRoom(r * c * (border > 0 && !shared ? 2 : 1))) return [];
 
     const ids: string[] = [];
-    const borders: Subpath[] = [];
     const before = this.captureStructure();
     this.history.transact(() => {
       for (let y = 0; y < r; y++) {
@@ -8828,29 +8929,12 @@ export class PaintEngine {
           const outline = rectOutline({ x: x0, y: y0 }, { x: x0 + cellW, y: y0 + cellH });
           const group = createGroup(`Panel ${y * c + x + 1}`);
           group.panel = { outline, gutter, border, borderColor };
-          group.children = [
-            createLayer(this.gl, W, H, 'Art'),
-          ];
+          group.children = shared ? [createLayer(this.gl, W, H, 'Art')] : this.panelChildren(group.panel);
           this.doc.layers.push(group);
           ids.push(group.id);
-          const ring = panelBorderOutline(outline, gutter);
-          if (border > 0 && ring) borders.push({ anchors: ring.map((p) => ({ ...p, kind: 'corner' as const })), closed: true });
         }
       }
-      // Borders are ONE path layer above every panel, not one per panel and not
-      // inside them. Not inside, because a group is clipped to its own frame and
-      // would cut away the outer half of its own border; and one layer because
-      // `rasterizePathSpec` batches subpaths into a single composite when the
-      // stroke is opaque, so a whole page of frames costs one pass.
-      //
-      // Stroked through the brush engine with the Millipen — the preset shipped
-      // in v0.173.10 for exactly this — so the frame carries a real nib rather
-      // than a flat vector line.
-      // v0.253.4: named and locked like the Panel tool's, so later edits find
-      // it. Until then it was called "Path": the first panel edit could not
-      // find it and made a second border layer above the artwork (field
-      // review 2026-12-21: frames drawn over a character on a higher layer).
-      if (borders.length > 0) this.createBorderLayer(this.panelBorderSpec());
+      if (shared) this.rebuildPanelBorders();
       this.record('createPanelGrid', { rows: r, cols: c, gutter, margin });
       const after = this.captureStructure();
       this.history.push({
@@ -8864,76 +8948,184 @@ export class PaintEngine {
     return ids;
   }
 
-  /** Every panel group in the document, in stack order. */
+  /**
+   * Every panel group, at ANY depth, in stacking order (bottom to top). Until
+   * v0.256.4 only the top level counted, so grouping a panel with another
+   * layer hid it from the Panel tool and dropped its frame at the next redraw
+   * (field test, 2026-12-25).
+   */
   private panelGroups(): LayerGroup[] {
-    return this.doc.layers.filter((n): n is LayerGroup => isGroup(n) && !!n.panel);
+    return this.allGroups().filter((g) => !!g.panel);
   }
 
   /**
-   * Rebuild the page's border ink from the panels that currently exist.
+   * Redraw the frames from the panels as they are now. Called after anything
+   * that changes an outline, outside undo (create, split, a handle drag).
    *
-   * Regenerating rather than appending is what makes borders **follow edits** —
-   * create a panel, split one, and the frames redraw to match. v0.174.7 shipped
-   * borders as a write-once path layer, which was correct until anything could
-   * change an outline; the tool makes that possible, so the layer becomes
-   * derived-on-demand instead.
-   *
-   * One layer holding one PathSpec of many closed subpaths, because
-   * `rasterizePathSpec` batches subpaths into a single composite when the
-   * stroke is opaque — a whole page of frames costs one pass.
+   * Two models (v0.256.4). Normally each panel group holds its own **Border**
+   * layer (`panelBorder`), which the compositor draws under the group's
+   * clipped art and outside the clip, so the frame is whole. A page made
+   * before then had all its frames on ONE "Panel borders" layer at the top
+   * level; it is converted when it opens (`convertSharedBorders`) unless that
+   * would change how it looks, and such a page keeps the shared layer, redrawn
+   * here as before.
    */
   private rebuildPanelBorders(): void {
-    const spec = this.panelBorderSpec();
-    const existing = this.panelBorderLayer();
-    if (!spec) {
-      if (existing) this.deleteLayer(existing.id);
-      return;
-    }
-    if (existing) {
-      existing.paths = [spec];
+    const shared = this.panelBorderLayer();
+    if (shared) {
+      const spec = this.panelBorderSpec();
+      if (!spec) {
+        this.deleteLayer(shared.id);
+        return;
+      }
+      shared.paths = [spec];
       // Derived from the panels: moved or painted on its own, it would stop
       // matching the clip (field test, 2026-12-18). Reshape with the panel tool.
-      existing.locked = true;
-      this.renderPathLayer(existing);
+      shared.locked = true;
+      this.renderPathLayer(shared);
       this.layersChanged();
       this.contentChanged();
-    } else {
-      this.createBorderLayer(spec);
+      return;
+    }
+    if (this.refreshOwnBorders()) {
+      this.layersChanged();
+      this.contentChanged();
     }
   }
 
   /**
-   * Make the page's border layer at the top level, directly BELOW the lowest
-   * panel (v0.253.4). Not above the active layer, as before: that is usually
-   * the artwork just drawn, and the frames then crossed over it. Never inside
-   * a group: a panel's clip would cut the border. Every panel group stays above
-   * it, as panels made with the tool always were; artwork added on top of the
-   * panels stays above the frames.
+   * Bring every panel's own Border layer up to date with its outline: paths,
+   * and the lock. No layer is made or removed and nothing is pushed, so it is
+   * safe inside undo and redo. True when any border changed.
    */
-  private createBorderLayer(spec: PathSpec | null): Layer | null {
-    if (!spec) return null;
-    const lowest = this.doc.layers.findIndex((n) => isGroup(n) && !!n.panel);
-    const anchor = lowest > 0 ? this.doc.layers[lowest - 1] : undefined;
-    const keep = this.activeLayerId;
-    // addFilledLayer inserts just above the active node, in its container.
-    if (anchor) this.activeLayerId = anchor.id;
-    const id = this.createPathLayer(spec, undefined, PANEL_BORDER_LAYER);
-    const made = id ? this.paintLayerById(id) : null;
-    if (!made) {
-      this.activeLayerId = keep;
-      return null;
+  private refreshOwnBorders(): boolean {
+    let changed = false;
+    for (const g of this.panelGroups()) {
+      const child = panelBorderChild(g);
+      if (!child) continue;
+      child.locked = true;
+      const spec = this.borderSpecOf(g.panel!);
+      const want = spec ? [spec] : [];
+      if (spec ? sameBorderPaths(child.paths, spec) : !child.paths?.length) continue;
+      child.paths = want;
+      this.renderPathLayer(child);
+      changed = true;
     }
-    if (!anchor) {
-      // The lowest panel is at the very bottom: put the border under it.
-      const loc = this.findNode(made.id);
-      if (loc) {
-        loc.container.splice(loc.index, 1);
-        this.doc.layers.splice(Math.max(0, lowest), 0, made);
+    return changed;
+  }
+
+  /** The children a new panel starts with: its Border (when it draws one) and
+   *  an empty Art layer above it, somewhere to draw the moment it exists. */
+  private panelChildren(panel: PanelSpec): LayerNode[] {
+    const art = createLayer(this.gl, this.doc.width, this.doc.height, 'Art');
+    const border = this.newBorderLayer(panel);
+    return border ? [border, art] : [art];
+  }
+
+  /**
+   * A panel's own Border layer: a locked path layer stroking the frame with
+   * the Millipen (the uniform nib, v0.173.10: a frame that thinned under a
+   * light hand would not read as a frame). Not in the document yet.
+   */
+  private newBorderLayer(panel: PanelSpec): Layer | null {
+    const spec = this.borderSpecOf(panel);
+    if (!spec) return null;
+    const layer = createLayer(this.gl, this.doc.width, this.doc.height, PANEL_BORDER_CHILD);
+    layer.paths = [spec];
+    layer.locked = true;
+    layer.panelBorder = true;
+    this.renderPathLayer(layer);
+    return layer;
+  }
+
+  /**
+   * One panel's frame as a PathSpec, on the clip edge (`panelBorderOutline`:
+   * the outline inset by half the gutter), so the ink straddles it — half
+   * over the art, half over the gutter, as a frame drawn on paper does. Null
+   * when the panel draws no border.
+   */
+  private borderSpecOf(panel: PanelSpec): PathSpec | null {
+    if (!(panel.border && panel.border > 0)) return null;
+    const ring = panelBorderOutline(panel.outline, panel.gutter ?? 0);
+    if (!ring) return null;
+    return {
+      subpaths: [{ anchors: ring.map((q) => ({ ...q, kind: 'corner' as const })), closed: true }],
+      stroke: { brushId: 'manga-millipen', size: panel.border, color: hexToRgb01(panel.borderColor ?? '#000000'), opacity: 1, ...millipenCopy() },
+    };
+  }
+
+  /** "Panel N" for a new panel: one past the highest number in use, so a
+   *  split after a delete does not repeat a name (counting did). */
+  private nextPanelName(): string {
+    let n = 0;
+    for (const g of this.panelGroups()) {
+      const m = /^Panel (\d+)$/.exec(g.name);
+      if (m) n = Math.max(n, Number(m[1]));
+    }
+    return `Panel ${n + 1}`;
+  }
+
+  /**
+   * A page saved before v0.256.4 drew every frame on one top-level "Panel
+   * borders" layer directly below the panels. When it opens, give each panel
+   * its own Border instead — but only where the page cannot look different:
+   *
+   * - the shared layer is plain (shown, 100 %, Normal, no mask, not clipped)
+   *   and draws exactly the frames the panels describe;
+   * - every panel is at the top level above it, shown, 100 %, Normal or Pass
+   *   Through, without layer styles, without layers clipped to it, and draws
+   *   the same border the shared layer does;
+   * - only panels sit between the shared layer and the topmost panel (a layer
+   *   in between covered the frames above it; it would now be under them);
+   * - no frame's ink reaches into another panel (where frames overlap, the
+   *   art and the frames would now stack differently).
+   *
+   * Anything else keeps the shared layer, which works as it always did. No
+   * history: it runs while the drawing loads.
+   */
+  private convertSharedBorders(): void {
+    const shared = this.panelBorderLayer();
+    if (!shared) return;
+    const top = this.doc.layers;
+    const at = top.indexOf(shared);
+    const panels = this.panelGroups();
+    if (at < 0 || panels.length === 0) return;
+    const spec = this.panelBorderSpec();
+    if (!spec || !shared.visible || shared.opacity < 1 || shared.blendMode !== 'normal' || shared.clipped || hasMask(shared)) return;
+    if (!sameBorderPaths(shared.paths, spec)) return;
+    let highest = at;
+    for (const g of panels) {
+      const i = top.indexOf(g);
+      if (i < at || !g.visible || g.opacity < 1 || panelBorderChild(g)) return;
+      if (g.blendMode !== 'normal' && g.blendMode !== 'pass-through') return;
+      if (hasActiveStyles(g.styles)) return;
+      const next = top[i + 1];
+      if (next && !isGroup(next) && next.clipped) return;
+      const own = this.borderSpecOf(g.panel!);
+      if (own && JSON.stringify(own.stroke) !== JSON.stringify(spec.stroke)) return;
+      highest = Math.max(highest, i);
+    }
+    for (let i = at + 1; i <= highest; i++) {
+      const n = top[i];
+      if (!isGroup(n) || !n.panel) return;
+    }
+    for (const g of panels) {
+      const p = g.panel!;
+      if (!(p.border && p.border > 0)) continue;
+      const ring = panelBorderOutline(p.outline, p.gutter ?? 0);
+      if (!ring) continue;
+      for (const o of panels) {
+        if (o === g) continue;
+        const area = panelBorderOutline(o.panel!.outline, o.panel!.gutter ?? 0);
+        if (area && !ringClearsPolygon(ring, area, p.border / 2 + 1.5)) return;
       }
     }
-    made.locked = true;
-    this.layersChanged();
-    return made;
+    for (const g of panels) {
+      const b = this.newBorderLayer(g.panel!);
+      if (b) g.children.unshift(b);
+    }
+    top.splice(at, 1);
+    destroyLayer(this.gl, shared);
   }
 
   /** The page's border layer, if there is one. */
@@ -8980,8 +9172,12 @@ export class PaintEngine {
    * before, undoing a new panel left its border on the page (2026-12-19).
    */
   private syncPanelBorders(): void {
+    if (this.contextLost) return;
     const existing = this.panelBorderLayer();
-    if (!existing || this.contextLost) return;
+    if (!existing) {
+      if (this.refreshOwnBorders()) this.contentChanged();
+      return;
+    }
     const spec = this.panelBorderSpec();
     const want = spec ? [spec] : [];
     if (JSON.stringify(existing.paths ?? []) === JSON.stringify(want)) return;
@@ -9021,12 +9217,17 @@ export class PaintEngine {
     const outline = rectOutline(a, b);
     if (Math.abs(polygonArea(outline)) < 4) return null; // a tap, not a frame
     let id: string | null = null;
-    if (!this.layerRoom()) return null;
+    // A page still on the shared frame layer adds the new frame there; any
+    // other page gives the new panel a Border of its own.
+    const shared = !!this.panelBorderLayer();
+    if (!this.layerRoom(shared ? 1 : 2)) return null;
     const before = this.captureStructure();
     this.history.transact(() => {
-      const group = createGroup(`Panel ${this.panelGroups().length + 1}`);
+      const group = createGroup(this.nextPanelName());
       group.panel = { outline, gutter, border: 4, borderColor: '#000000' };
-      group.children = [createLayer(this.gl, this.doc.width, this.doc.height, 'Art')];
+      group.children = shared
+        ? [createLayer(this.gl, this.doc.width, this.doc.height, 'Art')]
+        : this.panelChildren(group.panel);
       this.doc.layers.push(group);
       id = group.id;
       this.record('createPanel', { a, b, gutter, id: group.id });
@@ -9055,7 +9256,8 @@ export class PaintEngine {
     if (this.contextLost || this.activeStroke) return null;
     const loc = this.findNode(groupId);
     if (!loc || !isGroup(loc.node) || !loc.node.panel) return null;
-    if (!this.layerRoom()) return null;
+    const shared = !!this.panelBorderLayer();
+    if (!this.layerRoom(shared ? 1 : 2)) return null;
     const group = loc.node;
     // Bind the spec once: TS cannot see that the guard above narrows a mutable
     // optional property, and every use below wants the same object anyway.
@@ -9067,10 +9269,13 @@ export class PaintEngine {
     const before = this.captureStructure();
     this.history.transact(() => {
       group.panel = { ...base, outline: left };
-      const other = createGroup(`Panel ${this.panelGroups().length + 1}`);
+      const other = createGroup(this.nextPanelName());
       other.panel = { ...base, outline: right };
-      other.children = [createLayer(this.gl, this.doc.width, this.doc.height, 'Art')];
-      this.doc.layers.splice(loc.index + 1, 0, other);
+      other.children = shared
+        ? [createLayer(this.gl, this.doc.width, this.doc.height, 'Art')]
+        : this.panelChildren(other.panel);
+      // In the panel's own container: a panel inside a group splits there.
+      loc.container.splice(loc.index + 1, 0, other);
       newId = other.id;
       this.record('splitPanel', { groupId, a, b, id: other.id });
       const after = this.captureStructure();
@@ -9161,9 +9366,9 @@ export class PaintEngine {
 
   /** The topmost panel group whose frame contains a document point, if any. */
   panelAt(p: { x: number; y: number }): string | null {
-    for (let i = this.doc.layers.length - 1; i >= 0; i--) {
-      const n = this.doc.layers[i];
-      if (isGroup(n) && n.panel && pointInPolygon(p, n.panel.outline)) return n.id;
+    const panels = this.panelGroups();
+    for (let i = panels.length - 1; i >= 0; i--) {
+      if (pointInPolygon(p, panels[i].panel!.outline)) return panels[i].id;
     }
     return null;
   }
@@ -9174,7 +9379,8 @@ export class PaintEngine {
   groupLayer(id: string, groupId?: string): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
-    if (!loc) return;
+    // A panel's Border stays a direct child of its panel (v0.256.4).
+    if (!loc || (!isGroup(loc.node) && loc.node.panelBorder)) return;
     const before = this.captureStructure();
     const group = createGroup(undefined, groupId);
     // Pass Through (round 39): a layer's blend mode keeps blending with the
@@ -9210,7 +9416,8 @@ export class PaintEngine {
     if (this.contextLost || this.activeStroke) return;
     const found = ids
       .map((id) => this.findNode(id))
-      .filter((loc): loc is NodeLoc => !!loc);
+      // A panel's Border stays a direct child of its panel (v0.256.4).
+      .filter((loc): loc is NodeLoc => !!loc && (isGroup(loc.node) || !loc.node.panelBorder));
     if (found.length < 2) return;
     const parentId = found[0].parent?.id ?? null;
     const picks = found.filter((loc) => (loc.parent?.id ?? null) === parentId);
@@ -9257,9 +9464,14 @@ export class PaintEngine {
     const group = loc.node;
     const before = this.captureStructure();
     // Into the group's own container — dissolving a nested group spills its
-    // children into the parent group, not onto the top level.
-    loc.container.splice(loc.index, 1, ...group.children);
-    this.activeLayerId = group.children[group.children.length - 1]?.id ?? null;
+    // children into the parent group, not onto the top level. Ungrouping a
+    // panel keeps its art and drops its frame: the Border does not spill (it
+    // would be a frame with no panel), and a page on the shared frame layer
+    // loses that ring now rather than at the next redraw (2026-12-25).
+    const spill = group.panel ? group.children.filter((c) => isGroup(c) || !c.panelBorder) : group.children;
+    loc.container.splice(loc.index, 1, ...spill);
+    this.activeLayerId = spill[spill.length - 1]?.id ?? null;
+    if (group.panel) this.syncPanelBorders();
     const after = this.captureStructure();
     this.history.push({
       bytes: 64,

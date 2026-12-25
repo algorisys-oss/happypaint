@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.256.4',
+    date: '2026-12-25',
+    title: 'A border per manga panel',
+    items: [
+      'Each manga panel now has its own Border layer inside its group, like Clip Studio. Hide or dim one panel\'s frame without touching the others.',
+      'Move tool on a panel: tap the panel group, press V and drag — its frame, border and art move together, and the other panels stay put. Tap its Border layer instead to move only the frame.',
+      'Cutting a panel in two and pressing Undo now brings back the one panel. Grouping or ungrouping panels no longer loses their frames.',
+      'Pages made before keep their look: the shared Panel borders layer turns into a border per panel when nothing would change, and stays as it was otherwise.',
+    ],
+  },
+  {
     version: '0.256.3',
     date: '2026-12-25',
     title: 'Smooth watercolour strokes',

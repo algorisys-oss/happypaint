@@ -76,6 +76,7 @@ describe('lookMetaOf', () => {
       blendIf: [{ src: [0, 0, 200, 240], dst: [0, 0, 255, 255] }],
       vectorMask: { paths: [{ op: 'combine', rule: 'non-zero', knots: [[1, 2, 3, 4, 5, 6]] }] },
       knockout: 'deep',
+      panelBorder: true,
     };
     const out = lookMetaOf(n);
     expect(out).toEqual(n);

@@ -10,6 +10,8 @@
  * - `vectorMask` — bezier paths hiding everything outside them.
  * - `knockout` — Photoshop's Knockout: the layer's shape punches through the
  *   layers under it (to below its group, or to the Background).
+ * - `panelBorder` — this path layer is its manga panel's frame line
+ *   (v0.256.4): drawn under the panel's art and never clipped by the frame.
  *
  * Same structural pattern as `label-meta.ts`: every carrier that spreads
  * `labelMetaOf` on a layer spreads `lookMetaOf` too (`look-carriers.test.ts`
@@ -39,11 +41,18 @@ export interface LookNodeMeta {
   /** Photoshop's Knockout (Blending Options): the layer's shape reveals what
    *  is under its group ('shallow') or the Background ('deep'). */
   knockout?: Knockout;
+  /**
+   * Manga panels (v0.256.4): this path layer, a child of a panel group, is
+   * that panel's border. The compositor draws it UNDER the group's clipped
+   * art and outside the clip, so the frame's outer half is not cut away. Its
+   * paths are derived from the group's `panel` spec: the engine redraws them.
+   */
+  panelBorder?: true;
 }
 
 export type Knockout = 'shallow' | 'deep';
 
-export const LOOK_META_FIELDS = ['maskDensity', 'maskFeather', 'blendIf', 'vectorMask', 'knockout'] as const;
+export const LOOK_META_FIELDS = ['maskDensity', 'maskFeather', 'blendIf', 'vectorMask', 'knockout', 'panelBorder'] as const;
 
 /**
  * Pick the look fields off a node for a carrier to spread. Absent stays
@@ -60,5 +69,6 @@ export function lookMetaOf(node: Partial<LookNodeMeta>): LookNodeMeta {
   }
   if (node.vectorMask) out.vectorMask = cloneVectorMask(node.vectorMask);
   if (node.knockout) out.knockout = node.knockout;
+  if (node.panelBorder) out.panelBorder = true;
   return out;
 }

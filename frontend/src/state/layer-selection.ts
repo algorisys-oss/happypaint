@@ -91,3 +91,38 @@ export function subjectIds(
 export function selectedTransformableIds(): string[] {
   return subjectIds(documentState.layers, selectedLayerIds(), documentState.activeLayerId);
 }
+
+/**
+ * Manga panels whose FRAME a Move gesture carries (v0.256.4), by group id:
+ * a selected (or active) panel group — its art comes through
+ * `transformableIds`, so frame, border and art move together — and the panel
+ * of a selected Border, whose frame then moves alone (re-cropping the art, as
+ * the Panel tool's frame drag does). Hidden panels stay put.
+ */
+export function panelMoveIds(
+  layers: LayerMeta[],
+  selected: ReadonlySet<string>,
+  activeId: string | null,
+): string[] {
+  const ids = selected.size || !activeId ? selected : new Set([activeId]);
+  const out: string[] = [];
+  // `inPicked`: inside a selected group, whose art all moves — so do the
+  // frames of the panels in it.
+  const walk = (nodes: LayerMeta[], inPicked: boolean): void => {
+    for (const n of nodes) {
+      if (n.kind !== 'group' || !n.visible) continue;
+      const picked = inPicked || ids.has(n.id);
+      if (n.panel) {
+        const border = (n.children ?? []).find((c) => c.kind !== 'group' && c.panelBorder);
+        if (picked || (border && ids.has(border.id))) out.push(n.id);
+      }
+      walk(n.children ?? [], picked);
+    }
+  };
+  walk(layers, false);
+  return out;
+}
+
+export function selectedPanelMoveIds(): string[] {
+  return panelMoveIds(documentState.layers, selectedLayerIds(), documentState.activeLayerId);
+}

@@ -51,6 +51,8 @@ interface ManifestNode {
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
   knockout?: Knockout;
+  /** Manga panels (v0.256.4): this path layer is its panel group\'s border. */
+  panelBorder?: true;
   collapsed?: FileLayerData['collapsed'];
   /** Mask coverage, full-canvas PNG; `maskEnabled` false ⇒ the artist bypassed it. */
   mask?: ChunkRef;

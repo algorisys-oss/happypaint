@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { LayerMeta } from '../engine/paint-engine';
-import { subjectIds, transformableIds } from './layer-selection';
+import { panelMoveIds, subjectIds, transformableIds } from './layer-selection';
 
 /**
  * `transformableIds` decides what the Move tool is allowed to pick up. Getting
@@ -137,5 +137,34 @@ describe('a hidden group (review N8)', () => {
 
   test('a visible layer inside a hidden group stays put even when picked', () => {
     expect(transformableIds(hiddenTree(), new Set(['inner1', 'top']))).toEqual(['top']);
+  });
+});
+
+describe('panelMoveIds (manga frames that follow a Move, v0.256.4)', () => {
+  const frame = { outline: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], gutter: 0, border: 4 };
+  const page = (): LayerMeta[] => [
+    layer('bg'),
+    group('p1', [layer('b1', { locked: true, panelBorder: true }), layer('a1')], { panel: frame }),
+    group('p2', [layer('b2', { locked: true, panelBorder: true }), layer('a2')], { panel: frame }),
+    group('folder', [group('p3', [layer('a3')], { panel: frame })]),
+    group('hiddenPanel', [layer('a4')], { panel: frame, visible: false }),
+  ];
+  test('the active panel group moves its own frame, and its art moves with it', () => {
+    expect(panelMoveIds(page(), new Set(), 'p1')).toEqual(['p1']);
+    expect(transformableIds(page(), new Set(['p1']))).toEqual(['a1']);
+  });
+  test('its Border moves the frame alone: the locked border lifts no pixels', () => {
+    expect(panelMoveIds(page(), new Set(), 'b2')).toEqual(['p2']);
+    expect(transformableIds(page(), new Set(['b2']))).toEqual([]);
+  });
+  test('an Art layer moves only its pixels', () => {
+    expect(panelMoveIds(page(), new Set(), 'a1')).toEqual([]);
+  });
+  test('a selected folder carries the frames of the panels in it', () => {
+    expect(panelMoveIds(page(), new Set(['folder']), null)).toEqual(['p3']);
+  });
+  test('other panels and hidden ones stay put', () => {
+    expect(panelMoveIds(page(), new Set(['p2']), 'p1')).toEqual(['p2']);
+    expect(panelMoveIds(page(), new Set(['hiddenPanel']), null)).toEqual([]);
   });
 });

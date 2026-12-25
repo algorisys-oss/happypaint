@@ -76,6 +76,7 @@ export function storedNodeToFile(
   if (node.blendIf !== undefined) out.blendIf = node.blendIf;
   if (node.vectorMask !== undefined) out.vectorMask = node.vectorMask;
   if (node.knockout !== undefined) out.knockout = node.knockout;
+  if (node.panelBorder !== undefined) out.panelBorder = node.panelBorder;
   // A PSD-born layer's original record (engine/psd-meta.ts).
   if (node.psd !== undefined) out.psd = node.psd;
 

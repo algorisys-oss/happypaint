@@ -114,6 +114,8 @@ export interface StoredNode {
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
   knockout?: Knockout;
+  /** Manga panels (v0.256.4): this path layer is its panel group\'s border. */
+  panelBorder?: true;
   collapsed?: boolean;
   /** Present ⇒ this node is a group; its children may be groups too. */
   children?: StoredNode[];
