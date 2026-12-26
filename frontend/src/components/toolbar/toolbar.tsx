@@ -309,7 +309,8 @@ import {
   isPhone,
   setBrushPanelOpen,
   setToolbarPos,
-  setToolbarSize,
+  setToolbarCols,
+  setToolbarWidth,
   toggleBrushPanel,
   toggleChrome,
   toggleLayersPanel,
@@ -1916,6 +1917,26 @@ const Toolbar: Component<{
 
   // ── Draggable, orientation-toggleable dock ──
   let toolbarEl: HTMLDivElement | undefined;
+  // The stage pads itself by the rail's width; the width comes from CSS
+  // (columns × button size), so it is measured, not computed twice.
+  onMount(() => {
+    if (!toolbarEl || typeof ResizeObserver === 'undefined') return;
+    const el = toolbarEl;
+    // A rail scrolls, and its scrollbar would take a column's room: CSS keeps
+    // the gutter (scrollbar-gutter) and adds its measured width here. Overlay
+    // scrollbars (iPad, macOS) measure 0.
+    const measure = () => {
+      const cs = getComputedStyle(el);
+      const borders = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+      const sb = Math.max(0, Math.round(el.offsetWidth - el.clientWidth - borders));
+      if (el.style.getPropertyValue('--tb-sb') !== `${sb}px`) el.style.setProperty('--tb-sb', `${sb}px`);
+      setToolbarWidth(el.offsetWidth);
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    measure();
+    onCleanup(() => ro.disconnect());
+  });
   let tbDragging = false;
   let tbOff = { x: 0, y: 0 };
   const onHandleDown = (e: PointerEvent) => {
@@ -1979,16 +2000,21 @@ const Toolbar: Component<{
     tbResizing = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
-  // Snap the width to whole icon columns so the box always hugs its icons
-  // (no empty slack) — Krita-style: width decides icons-per-row.
-  // Outer (border-box) width for N icon columns = TB_BASE + N·TB_COL.
-  const TB_COL = 38; // icon button (34) + gap (4)
-  const TB_BASE = 10; // 2×padding + slack
+  // Snap to whole icon columns so the box always hugs its icons (no empty
+  // slack) — Krita-style: width decides icons-per-row. The column count is
+  // what is saved; CSS turns it into a width from the current button size
+  // (compact for mouse and pen, finger size on touch), so the pitch is
+  // measured from a real button rather than assumed.
   const onResizeMove = (e: PointerEvent) => {
     if (!tbResizing || !toolbarEl) return;
-    const r = toolbarEl.getBoundingClientRect();
-    const cols = Math.max(1, Math.round((e.clientX - r.left - TB_BASE) / TB_COL));
-    setToolbarSize(TB_BASE + cols * TB_COL);
+    const btn = toolbarEl.querySelector<HTMLElement>('.toolbar__group .button--icon');
+    if (!btn) return;
+    const b = btn.getBoundingClientRect();
+    const gap = parseFloat(getComputedStyle(toolbarEl).columnGap) || 0;
+    const pitch = b.width + gap;
+    if (pitch <= 0) return;
+    const cols = Math.max(1, Math.min(20, Math.round((e.clientX - b.left + gap) / pitch)));
+    if (cols !== uiState.toolbar.cols) setToolbarCols(cols);
   };
   const onResizeUp = (e: PointerEvent) => {
     tbResizing = false;
@@ -2029,7 +2055,7 @@ const Toolbar: Component<{
       s.left = `${Math.max(0, Math.min(t.pos.x, w - 48))}px`;
       s.top = `${Math.min(Math.max(minTop, t.pos.y), Math.max(minTop, h - 48))}px`;
     }
-    if (t.size) s.width = `${t.size}px`; // snapped to whole columns on resize
+    if (t.cols) s['--tb-cols'] = String(t.cols); // CSS turns columns into a width
     return s;
   };
 
@@ -2051,7 +2077,7 @@ const Toolbar: Component<{
         // position the user dragged to is theirs and stays where it is.
         'toolbar--clear-rulers': guidesState.rulers && !tb().pos && !railSide() && !isCompact(),
       }}
-      style={railSide() ? { width: tb().size ? `${tb().size}px` : undefined } : tbStyle()}
+      style={railSide() ? (tb().cols ? { '--tb-cols': String(tb().cols) } : {}) : tbStyle()}
     >
       <div class="toolbar__dock">
         <div
@@ -2066,7 +2092,9 @@ const Toolbar: Component<{
           <GripVertical size={14} />
         </div>
       </div>
-      <div class="toolbar__group" role="group" aria-label="Tool">
+      {/* Tools in short groups with a small gap between them, like Krita's
+          toolbox (v0.258.5). Pan sits with the canvas actions below. */}
+      <div class="toolbar__group" role="group" aria-label="Paint">
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'brush' }}
@@ -2084,33 +2112,6 @@ const Toolbar: Component<{
           onClick={() => setTool('eraser')}
         >
           <Eraser size={ICON_SIZE} />
-        </button>
-        <button
-          class="button button--icon"
-          classList={{ 'is-active': toolState.tool === 'fill' }}
-          data-tip="Fill (G)"
-          aria-label="Fill"
-          onClick={() => setTool('fill')}
-        >
-          <PaintBucket size={ICON_SIZE} />
-        </button>
-        <button
-          class="button button--icon"
-          classList={{ 'is-active': toolState.tool === 'eyedropper' }}
-          data-tip="Eyedropper (I) — drag the canvas to sample a colour (Alt+drag does the same from any tool)"
-          aria-label="Eyedropper"
-          onClick={() => setTool('eyedropper')}
-        >
-          <Pipette size={ICON_SIZE} />
-        </button>
-        <button
-          class="button button--icon"
-          classList={{ 'is-active': toolState.tool === 'move' }}
-          data-tip="Move / Transform (V) · flip, rotate & scale from the buttons, or pinch"
-          aria-label="Move / Transform"
-          onClick={() => setTool('move')}
-        >
-          <Move size={ICON_SIZE} />
         </button>
         <button
           class="button button--icon"
@@ -2132,12 +2133,42 @@ const Toolbar: Component<{
         </button>
         <button
           class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'fill' }}
+          data-tip="Fill (G)"
+          aria-label="Fill"
+          onClick={() => setTool('fill')}
+        >
+          <PaintBucket size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'gradient' }}
           data-tip="Gradient — drag to paint a gradient (shape, stops and presets: Colour panel)"
           aria-label="Gradient"
           onClick={() => setTool('gradient')}
         >
           <GradientIcon size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'eyedropper' }}
+          data-tip="Eyedropper (I) — drag the canvas to sample a colour (Alt+drag does the same from any tool)"
+          aria-label="Eyedropper"
+          onClick={() => setTool('eyedropper')}
+        >
+          <Pipette size={ICON_SIZE} />
+        </button>
+      </div>
+
+      <div class="toolbar__group" role="group" aria-label="Transform">
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'move' }}
+          data-tip="Move / Transform (V) · flip, rotate & scale from the buttons, or pinch"
+          aria-label="Move / Transform"
+          onClick={() => setTool('move')}
+        >
+          <Move size={ICON_SIZE} />
         </button>
         <button
           class="button button--icon"
@@ -2148,6 +2179,9 @@ const Toolbar: Component<{
         >
           <Waves size={ICON_SIZE} />
         </button>
+      </div>
+
+      <div class="toolbar__group" role="group" aria-label="Vector and text">
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'text' }}
@@ -2195,6 +2229,9 @@ const Toolbar: Component<{
           <MousePointer2 size={ICON_SIZE} />
           <LockBadge feature="vector-select" />
         </button>
+      </div>
+
+      <div class="toolbar__group" role="group" aria-label="Layout">
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'artboard', 'has-lock': true }}
@@ -2214,15 +2251,6 @@ const Toolbar: Component<{
           onClick={() => setTool('panel')}
         >
           <LayoutPanelTop size={ICON_SIZE} />
-        </button>
-        <button
-          class="button button--icon"
-          classList={{ 'is-active': toolState.tool === 'pan' }}
-          data-tip="Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button"
-          aria-label="Pan"
-          onClick={() => setTool('pan')}
-        >
-          <Hand size={ICON_SIZE} />
         </button>
       </div>
 
@@ -2300,6 +2328,15 @@ const Toolbar: Component<{
       </Show>
 
       <div class="toolbar__group" role="group" aria-label="Canvas">
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'pan' }}
+          data-tip="Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button"
+          aria-label="Pan"
+          onClick={() => setTool('pan')}
+        >
+          <Hand size={ICON_SIZE} />
+        </button>
         <button
           class="button button--icon"
           data-tip="Clear layer (Delete · clears the selection if active)"
@@ -4490,7 +4527,7 @@ const Toolbar: Component<{
         onPointerMove={onResizeMove}
         onPointerUp={onResizeUp}
         onPointerCancel={onResizeUp}
-        onDblClick={() => setToolbarSize(null)}
+        onDblClick={() => setToolbarCols(null)}
       />
       <BrushLibrary />
     </div>

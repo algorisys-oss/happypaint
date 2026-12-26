@@ -1469,11 +1469,20 @@ body {
      user-dragged position applies inline and overrides this. */
   left: calc(10px + var(--left-dock-w, 0px) + var(--side-sliders-w, 0px));
   z-index: 30;
+  /* Krita-compact for mouse and pen (v0.258.5): small plain icons, tight
+     spacing. Touch keeps finger-sized buttons (the coarse block below). The
+     width is a column count × this pitch, so the box hugs its icons. */
+  --tb-btn: 28px;
+  --tb-gap: 2px;
+  --tb-pad: 4px;
+  --tb-group-gap: 6px;
+  /* Scrollbar gutter, measured by the toolbar (rail only). */
+  --tb-sb: 0px;
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
-  gap: 0.25rem;
-  padding: 16px 0.375rem 0.375rem; /* extra top room for the drag grip */
+  gap: var(--tb-gap);
+  padding: 16px var(--tb-pad) var(--tb-pad); /* extra top room for the drag grip */
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1485,6 +1494,19 @@ body {
 .toolbar__group {
   display: contents;
 }
+/* Vertical dock (floating or rail): each group starts its own row with a
+   small gap above it, like Krita's toolbox (v0.258.5). Buttons still wrap
+   into the dock's columns inside a group. The horizontal bar and the
+   small-screen bottom strip keep one continuous flow. */
+.toolbar--vertical:not(.toolbar--compact) > .toolbar__group {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 0 0 100%;
+  gap: var(--tb-gap);
+}
+.toolbar--vertical:not(.toolbar--compact) > .toolbar__group + .toolbar__group {
+  margin-top: var(--tb-group-gap);
+}
 
 /* Both orientations are row-wrap icon grids; WIDTH decides icons-per-row
    (Krita-style). "Vertical" just defaults to a narrow 2-column dock; "horizontal"
@@ -1494,21 +1516,42 @@ body {
 }
 /* Width is snapped to whole icon columns (by the resize grip) so the box hugs
    its icons. Defaults: vertical = 2 columns, horizontal = a wide bar. */
-.toolbar--vertical {
-  width: 86px;
-}
+.toolbar--vertical,
 .toolbar--horizontal {
-  width: 352px;
+  width: calc(
+    var(--tb-cols, 2) * (var(--tb-btn) + var(--tb-gap)) - var(--tb-gap) + 2 * var(--tb-pad) + 2px + var(--tb-sb)
+  );
+}
+/* Horizontal defaults to a wide bar; a column count set with the grip is an
+   inline style and wins. */
+.toolbar--horizontal {
+  --tb-cols: 9;
 }
 
 /* Fixed square icon buttons so columns are uniform and the width math is exact. */
 .toolbar .button--icon {
-  width: 34px;
-  height: 34px;
+  width: var(--tb-btn);
+  height: var(--tb-btn);
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+/* Mouse and pen: plain icons with no box each, like Krita's toolbox; the
+   active tool gets a tinted square, hover a faint one. */
+@media (pointer: fine) {
+  .toolbar .toolbar__group > .button--icon {
+    border-color: transparent;
+    background: transparent;
+    border-radius: 5px;
+  }
+  .toolbar .toolbar__group > .button--icon:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
+  .toolbar .toolbar__group > .button--icon.is-active {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
 }
 
 /* Dock tool icons sit in a fixed 34px button (vs the topbar's ~30px). Render a
@@ -1517,8 +1560,8 @@ body {
    horizontally (≈10×26, looking thin/small) — this pins it square. Header tools
    are portalled out of .toolbar, so they keep the base 18px. */
 .toolbar .button--icon svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   flex: 0 0 auto;
 }
 
@@ -4192,6 +4235,10 @@ select.toolbar__fill-select {
   border-radius: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  /* A thin scrollbar with its room kept, so it never pushes a column out. */
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--border) transparent;
   z-index: 25;
 }
 .toolbar--rail-left {
@@ -6214,9 +6261,15 @@ select.toolbar__fill-select {
     min-width: 40px;
     min-height: 40px;
   }
-  .toolbar .button--icon {
-    width: 40px;
-    height: 40px;
+  .toolbar {
+    --tb-btn: 40px;
+    --tb-gap: 4px;
+    --tb-pad: 6px;
+    --tb-group-gap: 8px;
+  }
+  .toolbar .button--icon svg {
+    width: 20px;
+    height: 20px;
   }
   input[type='range'] {
     height: 1.6rem;

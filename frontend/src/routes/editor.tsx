@@ -78,7 +78,7 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
-import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleNavigatorPanel, toggleHistoryPanel, toggleChrome, toggleCommandPalette, toggleLayersPanel, togglePalettes, toggleReference, uiState } from '../state/ui-store';
+import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleNavigatorPanel, toggleHistoryPanel, toggleChrome, toggleCommandPalette, toggleLayersPanel, togglePalettes, toggleReference, toolbarWidth, uiState } from '../state/ui-store';
 import { dockPreview, floatGroups, panelOpenSaved, panelsDockedTo, placement, renderedDockWidth, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen, closeBrushLibrary } from '../components/brush-panel/brush-library';
 import '../styles/workspace.css';
@@ -1188,7 +1188,7 @@ const Editor: Component = () => {
               // an edge as a rail (rail width tracks the strip's own size).
               '--rail-left': `${
                 !isCompact() && !uiState.chromeHidden && toolsDockSide() === 'left'
-                  ? (uiState.toolbar.size ?? 90) + 2
+                  ? (toolbarWidth() || 66) + 2
                   : 0
               }px`,
               // The side sliders sit at the stage's left edge; the floating
@@ -1208,7 +1208,7 @@ const Editor: Component = () => {
               }px`,
               '--rail-right': `${
                 !isCompact() && !uiState.chromeHidden && toolsDockSide() === 'right'
-                  ? (uiState.toolbar.size ?? 90) + 2
+                  ? (toolbarWidth() || 66) + 2
                   : 0
               }px`,
               // How tall the header actually is. The tool strip used to start

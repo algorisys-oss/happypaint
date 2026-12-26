@@ -276,7 +276,17 @@ const Docs: Component = () => {
               to change how many icon columns it shows. Drag it to the{' '}
               <strong>left or right screen edge to pin it as a rail</strong>{' '}
               (the canvas reflows around it); drag the handle away to float it
-              again. Layout is remembered.
+              again. Layout is remembered. With a mouse or pen the icons are
+              small and plain, two columns wide, so every tool fits without
+              scrolling; the chosen tool sits in a tinted square. Tools come in
+              short groups with a small gap between them: painting (Brush,
+              Eraser, Smudge, Mixer, Fill, Gradient, Eyedropper), Move and
+              Liquify, vector and text (Text, Pen, Shape, Select Shape), layout
+              (Artboard, Panel), the selection tools, then Pan, Clear layer and
+              Zen mode. On a touch
+              screen the buttons stay finger-sized and the column count you set
+              still holds. Double-click the grip to go back to the default
+              columns.
             </li>
             <li>
               <strong>Side sliders</strong> — Procreate's sidebar beside the
@@ -2423,7 +2433,7 @@ const Docs: Component = () => {
               { k: 'Undo steps', v: 'How far back Undo and Redo can go — 5 to 1000 steps, 200 by default. Every step keeps the pixels it changed, so a long history on a big canvas costs memory: drop the number if you are working huge and want it back, raise it if you like undoing your way out of a long detour. Steps can still be dropped sooner once they add up to the engine’s memory budget (about 192 MB on a computer, 96 MB on an iPad or iPhone), and lowering the setting discards the oldest steps straight away. Each step keeps only the pixels it actually changed, so a stroke through a big painting costs a fraction of its tiles. Under the setting, a live readout shows how many steps are held and how much memory they use, and a warning appears if memory, not your step count, has started dropping old steps.' },
               { k: 'Interface size', v: 'Settings ▸ Interface, in the desktop app: 75% to 200%. Makes every button, panel and piece of text larger or smaller — for a big or high-resolution screen, or a pen display at arm’s length — the way Krita’s and Photoshop’s UI scaling does. The canvas keeps drawing at your screen’s full resolution at any size. On a narrow window a large size switches to the compact (tablet) layout, as a small screen would. In a browser tab, use the browser’s own zoom (its menu ▸ Zoom), which does the same thing.' },
               { k: 'Theme', v: 'View ▸ Light theme / Dark theme, remembered across sessions.' },
-              { k: 'Tool dock layout', v: 'Drag to move, flip vertical/horizontal, and resize the column count — remembered.' },
+              { k: 'Tool dock layout', v: 'Drag to move, flip vertical/horizontal, and resize the column count (the dotted grip; double-click it for the default) — remembered. Compact icons with a mouse or pen, finger-sized buttons on touch.' },
               { k: 'Floating panels', v: 'The colour picker and Guides panel can be dragged out to float and stay open while you work; their positions persist.' },
               { k: 'Pin a panel', v: 'The pin in a panel’s title (docked or floating) fixes it where it is: while pinned it cannot be dragged, docked, undocked or resized, so it never moves by accident; fold and close still work. A floating group stays put while any panel in it is pinned. Click the pin again to move it. Pins are remembered.' },
               { k: 'Help', v: 'Press ? (or Help ▸ Shortcuts & gestures) for the in-app shortcut & gesture reference at any time. Its Manual button opens this guide in a new tab, so you can read it beside your drawing.' },

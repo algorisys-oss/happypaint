@@ -100,9 +100,16 @@ interface ToolbarLayout {
   orientation: ToolbarOrientation;
   /** Floating position (px from the editor's top-left); null = docked default. */
   pos: { x: number; y: number } | null;
-  /** User-set cross-size that drives icon wrapping: width when horizontal,
-   *  height when vertical (px). null = auto. */
-  size: number | null;
+  /** Icons per row, set with the resize grip. null = the default (2 when
+   *  vertical, 9 when horizontal). A column count, not pixels, so the box
+   *  hugs its icons whatever their size: compact for mouse and pen, finger
+   *  size on touch (v0.258.5). */
+  cols: number | null;
+}
+
+/** Old layouts saved a pixel width snapped to 34 px buttons + 4 px gap + 10 px. */
+export function colsFromLegacySize(size: number): number {
+  return Math.min(20, Math.max(1, Math.round((size - 10) / 38)));
 }
 
 function loadToolbar(): ToolbarLayout {
@@ -113,13 +120,18 @@ function loadToolbar(): ToolbarLayout {
       return {
         orientation: t.orientation === 'horizontal' ? 'horizontal' : 'vertical',
         pos: t.pos && typeof t.pos.x === 'number' ? t.pos : null,
-        size: typeof t.size === 'number' ? t.size : null,
+        cols:
+          typeof t.cols === 'number'
+            ? Math.min(20, Math.max(1, Math.round(t.cols)))
+            : typeof (t as { size?: unknown }).size === 'number'
+              ? colsFromLegacySize((t as { size: number }).size)
+              : null,
       };
     }
   } catch {
     /* fall back */
   }
-  return { orientation: 'vertical', pos: null, size: null };
+  return { orientation: 'vertical', pos: null, cols: null };
 }
 
 interface UiState {
@@ -384,7 +396,11 @@ export function setToolbarPos(pos: { x: number; y: number } | null): void {
   persistToolbar();
 }
 
-export function setToolbarSize(size: number | null): void {
-  setState('toolbar', 'size', size);
+/** The tool strip's rendered width in px (measured), for the stage's rail
+ *  padding. Not saved: it follows the column count and the button size. */
+export const [toolbarWidth, setToolbarWidth] = createSignal(0);
+
+export function setToolbarCols(cols: number | null): void {
+  setState('toolbar', 'cols', cols);
   persistToolbar();
 }

@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.258.5',
+    date: '2026-12-26',
+    title: 'A compact tool dock',
+    items: [
+      'With a mouse or pen the tool dock is compact, like Krita\u2019s: small plain icons in tight rows, so every tool fits without scrolling. The chosen tool sits in a tinted square.',
+      'Tools sit in short groups with a small gap between them: painting, transform, vector and text, layout, selection, and canvas (Pan now sits with Clear layer and Zen mode).',
+      'Its scrollbar is thin and keeps its own room, so it no longer pushes the second column of tools out.',
+      'On a touch screen the buttons stay finger-sized, and the column count you set with the grip now fits them exactly.',
+    ],
+  },
+  {
     version: '0.258.4',
     date: '2026-12-26',
     title: 'Brush tiles that fit the panel',
