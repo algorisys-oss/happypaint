@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.258.4',
+    date: '2026-12-26',
+    title: 'Brush tiles that fit the panel',
+    items: [
+      'The brush library\u2019s tiles follow the panel\u2019s width: full tiles when it is wide, shorter ones as it narrows, and finally the stroke previews only, with each name as a tooltip.',
+      'Choose the tile size with View at the top of the library (behind … when docked): Large, Compact (three or four columns) or List (one row per brush, never hides the name).',
+      'A floating library now narrows to 200 px. On a touch screen names stay much longer, and a tap on a preview-only tile shows its name.',
+      'The brush ring is easier to see: a dark line with a thin light edge, so it stands out on white, black and every colour (it was a faint grey line). The crosshair and a textured brush\u2019s outline got the same fix.',
+    ],
+  },
+  {
     version: '0.258.3',
     date: '2026-12-26',
     title: 'Soft Skin and a steady pen cursor',

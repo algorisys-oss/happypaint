@@ -129,7 +129,9 @@ export interface Layout {
 export const FLOAT_RESIZE: Record<DockPanelId, { min: Size; axes: 'both' | 'x' }> = {
   layers: { min: { w: 220, h: 220 }, axes: 'both' },
   brush: { min: { w: 240, h: 200 }, axes: 'both' },
-  library: { min: { w: 240, h: 220 }, axes: 'both' },
+  // 200: narrow enough for the previews-only tiles, wide enough for the
+  // title bar's four buttons (v0.258.4).
+  library: { min: { w: 200, h: 220 }, axes: 'both' },
   reference: { min: { w: 160, h: 160 }, axes: 'both' },
   color: { min: { w: 210, h: 0 }, axes: 'x' },
   palettes: { min: { w: 220, h: 180 }, axes: 'both' },

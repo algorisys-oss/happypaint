@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.258.4](0.258.4.md) — Brush library tiles follow the panel's width, down to previews only; Large / Compact / List view; the brush ring shows on any colour
 - [0.258.3](0.258.3.md) — Soft Skin paints where you draw; the pen cursor keeps the brush's full size, with an inner ring for your usual mark
 - [0.258.2](0.258.2.md) — Tool options sized for your finger on touch screens; faded edge on a row that scrolls; iPad landing notice removed
 - [0.258.1](0.258.1.md) — QuickShape settings: turn draw-and-hold off, a longer hold, pen only; Lasso Fill cancel on tablets

@@ -75,6 +75,9 @@ export function autosaveMinutes(mode: AutosaveMode): number | null {
 /** How the animation timeline counts: frame numbers or elapsed seconds. */
 export type TimelineMetric = 'frames' | 'seconds';
 
+/** Brushes panel tiles (v0.258.4). */
+export type BrushLibView = 'large' | 'compact' | 'list';
+
 interface SettingsState {
   /** Per-action override; absent = use the action's built-in default. */
   keybindings: Partial<Record<ActionId, string>>;
@@ -101,6 +104,8 @@ interface SettingsState {
    *  out at light pressure). Off by default: it cannot tell a dip from a short
    *  slow hop, so it fuses close marks into one stroke (`input/pointer-router`). */
   penDipRecovery: boolean;
+  /** Brushes panel tiles: Large (default), Compact or List (v0.258.4). */
+  brushLibView: BrushLibView;
   /** QuickShape (v0.258.1): draw and hold to snap a stroke into a line,
    *  circle, ellipse or other shape. On by default; off for artists who pause
    *  mid-stroke (an XP-Pen user's slow strokes kept turning into lines). */
@@ -248,6 +253,16 @@ export function clampQuickShapeHold(ms: unknown): number {
   return Math.round(Math.min(QUICKSHAPE_HOLD_MAX_MS, Math.max(QUICKSHAPE_HOLD_MIN_MS, n)));
 }
 
+const BRUSH_LIB_VIEWS: readonly BrushLibView[] = ['large', 'compact', 'list'];
+function coerceBrushLibView(v: unknown): BrushLibView {
+  return BRUSH_LIB_VIEWS.includes(v as BrushLibView) ? (v as BrushLibView) : 'large';
+}
+
+export function setBrushLibView(v: BrushLibView): void {
+  setState('brushLibView', coerceBrushLibView(v));
+  persist();
+}
+
 function load(): SettingsState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -263,6 +278,7 @@ function load(): SettingsState {
           forceSizePressure: !!parsed.forceSizePressure,
           forceOpacityPressure: !!parsed.forceOpacityPressure,
           penDipRecovery: parsed.penDipRecovery === true,
+          brushLibView: coerceBrushLibView(parsed.brushLibView),
           quickShape: parsed.quickShape !== false,
           quickShapeHoldMs: clampQuickShapeHold(parsed.quickShapeHoldMs ?? DEFAULT_QUICKSHAPE_HOLD_MS),
           quickShapeMouse: parsed.quickShapeMouse !== false,
@@ -297,6 +313,7 @@ function load(): SettingsState {
     forceSizePressure: false,
     forceOpacityPressure: false,
     penDipRecovery: false,
+    brushLibView: 'large',
     quickShape: true,
     quickShapeHoldMs: DEFAULT_QUICKSHAPE_HOLD_MS,
     quickShapeMouse: true,

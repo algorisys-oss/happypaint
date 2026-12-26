@@ -12268,7 +12268,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                     <path
                       d={path()}
                       fill="none"
-                      stroke={tint() ?? 'rgba(128,128,128,0.9)'}
+                      stroke={tint() ?? 'rgba(0,0,0,0.85)'}
                       stroke-width={settingsState.cursorThickness}
                       vector-effect="non-scaling-stroke"
                     />

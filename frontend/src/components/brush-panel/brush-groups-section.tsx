@@ -30,6 +30,8 @@ import { customBrushes } from '../../state/custom-brushes';
 import { isSectionCollapsed, noteRecentBrush, toggleSectionCollapsed } from '../../state/brush-library-prefs';
 import { toolState } from '../../state/tool-store';
 import { flashNotice } from '../../state/ui-store';
+import { brushLibCurrentStage } from './brush-lib-stage';
+import { settingsState } from '../../state/settings-store';
 import { pushEscape } from '../../utils/escape-stack';
 import { brushThumbnail } from './brush-thumbnail';
 import { cancelPenScroll, penScrolls } from '../../input/pen-scroll';
@@ -445,9 +447,14 @@ export const BrushTile: Component<{
       <button
         class="brush-lib__item"
         classList={{ 'is-active': brushState.presetId === props.id, 'brush-lib__item--custom': props.custom }}
-        onClick={() => {
+        aria-label={props.name}
+        // Preview only (a narrow panel): the name is the tooltip (v0.258.4).
+        data-tip={brushLibCurrentStage() === 'icons' || settingsState.brushLibView === 'compact' ? props.name : undefined}
+        onClick={(e) => {
           if (performance.now() < suppressClickUntil) return;
           noteRecentBrush(toolState.tool, props.id);
+          // A finger has no hover: say which brush it was.
+          if (brushLibCurrentStage() === 'icons' && (e as MouseEvent & { pointerType?: string }).pointerType === 'touch') flashNotice(props.name, 1200);
           props.onPick();
         }}
         onContextMenu={(e) => {

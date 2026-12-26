@@ -66,6 +66,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Stabilizer slider', 'Drag above 0 to turn the stabilizer on at that strength, to 0 to turn it off. The curve button toggles it and keeps the last strength'],
       ['E then a brush', 'The eraser keeps its own brush — pick one while erasing and the brush tool is untouched'],
       ['Brush groups (brush library)', 'Your own sections above the categories. Drag a brush onto a group to add it (touch: press and hold, then drag), drag within or between groups to reorder or move it, or use ⋯ on any brush. New brush group sits under the groups; ⋯ on a group renames, reorders or deletes it'],
+      ['Tile size (brush library)', 'Tiles shrink as the panel narrows, then show the previews only (the name is the tooltip; on touch a tap shows it). View at the top (… when docked): Large, Compact or List'],
       ['Recent (brush library)', 'The last 8 brushes you picked, newest first; the brush and the eraser keep their own lists'],
       ['Section names (brush library)', 'Tap a section name or its arrow to fold it (Recent, groups, categories, My brushes). Folded sections stay folded; a search still finds brushes inside them'],
       ['Hold E', 'Temporary eraser — erase while held, spring back to your drawing tool on release. Tap E instead to stay on the eraser'],

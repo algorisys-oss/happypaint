@@ -26,6 +26,41 @@ import { flashNotice, isCompact } from '../../state/ui-store';
 import { toolState } from '../../state/tool-store';
 import { BrushDragGhost, BrushGroupMenu, BrushGroupsSection, BrushTile, resolveBrush, SectionHead, sectionOpen, type GroupableBrush } from './brush-groups-section';
 import { recentBrushIds } from '../../state/brush-library-prefs';
+import { setBrushLibView, settingsState, type BrushLibView } from '../../state/settings-store';
+import { brushLibCurrentStage, brushLibStage, setBrushLibCurrentStage } from './brush-lib-stage';
+
+const BRUSH_LIB_VIEW_LABELS: [BrushLibView, string][] = [
+  ['large', 'Large'],
+  ['compact', 'Compact'],
+  ['list', 'List'],
+];
+
+/**
+ * Tiles follow the panel's own width (v0.258.4): watch the box the library
+ * is laid out in (modal, floating window or dock section) and mark it with
+ * the view and stage; CSS sizes the tiles from those (global.css
+ * `[data-lib-stage]`).
+ */
+function watchLibraryWidth(pin: HTMLElement): () => void {
+  const box = pin.parentElement;
+  if (!box) return () => {};
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const apply = () => {
+    const view = settingsState.brushLibView;
+    const stage = brushLibStage(box.clientWidth, view, coarse);
+    box.dataset.libView = view;
+    box.dataset.libStage = stage;
+    setBrushLibCurrentStage(stage);
+  };
+  apply();
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(apply) : null;
+  ro?.observe(box);
+  return () => {
+    ro?.disconnect();
+    delete box.dataset.libView;
+    delete box.dataset.libStage;
+  };
+}
 import { fallbackNote, saveRendered } from '../../storage/save-file';
 
 /**
@@ -154,6 +189,9 @@ export const BrushLibraryBody: Component = () => {
   // ⋯ button: it took ~200px before the first brush (pro-workspace spec,
   // phase 3). The modal and the floating window keep it open, as before.
   const docked = () => placement('library').kind === 'dock' && !isCompact();
+  // Save · Export · Capture · Import sit behind the … button when docked, and
+  // in a window narrowed to previews only, where they would fill it (v0.258.4).
+  const tucked = () => docked() || brushLibCurrentStage() === 'icons';
   const [manageOpen, setManageOpen] = createSignal(false);
 
   // Land on the search box when the library opens so you can just start typing
@@ -293,7 +331,19 @@ export const BrushLibraryBody: Component = () => {
                 is the only drag handle, and it scrolled out of reach (artist
                 feedback round 32). Sticky to whichever box scrolls: the modal,
                 the floating window's inner scroller, or the dock section. */}
-            <div class="brush-lib__pin">
+            <div
+              class="brush-lib__pin"
+              ref={(el) => {
+                // Re-measure when the view changes, not only on resize.
+                let stop = () => {};
+                createEffect(() => {
+                  void settingsState.brushLibView;
+                  stop();
+                  stop = watchLibraryWidth(el);
+                });
+                onCleanup(() => stop());
+              }}
+            >
             <header
               class="brush-lib__header brush-lib__header--drag panel-title"
               onPointerDown={(e) => {
@@ -349,7 +399,7 @@ export const BrushLibraryBody: Component = () => {
                   else closeBrushLibrary();
                 }}
               />
-              <Show when={docked()}>
+              <Show when={tucked()}>
                 <button
                   class="button button--icon brush-lib__manage"
                   classList={{ 'is-active': manageOpen() }}
@@ -397,7 +447,24 @@ export const BrushLibraryBody: Component = () => {
             <Show
               when={captured()}
               fallback={
-                <Show when={!docked() || manageOpen()}>
+                <Show when={!tucked() || manageOpen()}>
+                <div class="brush-lib__view" role="radiogroup" aria-label="Brush tile size">
+                  <span class="brush-lib__view-label">View</span>
+                  <For each={BRUSH_LIB_VIEW_LABELS}>
+                    {([v, label]) => (
+                      <button
+                        class="brush-lib__view-btn"
+                        classList={{ 'is-active': settingsState.brushLibView === v }}
+                        role="radio"
+                        aria-checked={settingsState.brushLibView === v}
+                        data-testid={`brush-lib-view-${v}`}
+                        onClick={() => setBrushLibView(v)}
+                      >
+                        {label}
+                      </button>
+                    )}
+                  </For>
+                </div>
                 <div class="brush-lib__save" data-testid="brush-lib-save">
                   <input
                     class="brush-lib__name"
