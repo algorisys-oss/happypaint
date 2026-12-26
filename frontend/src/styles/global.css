@@ -1255,9 +1255,10 @@ body {
    sideways when it runs out of room instead of wrapping, so the header never
    changes height when you switch tools. */
 .editor__optionsrow {
+  --optionsrow-gap: 0.6rem;
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: var(--optionsrow-gap);
   min-height: 36px;
   min-width: 0;
   overflow-x: auto;
@@ -1270,6 +1271,37 @@ body {
 }
 .editor__optionsrow > * {
   flex-shrink: 0;
+}
+/* A fade at an edge that hides controls, so a hidden scrollbar does not hide
+   that the row scrolls (v0.258.2; `data-more-*` from utils/scroll-edges.ts).
+   Sticky overlays, not a mask: a mask would also fade popovers in the row. */
+.editor__optionsrow::before,
+.editor__optionsrow::after {
+  content: '';
+  position: sticky;
+  z-index: 3;
+  flex: 0 0 28px;
+  align-self: stretch;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.editor__optionsrow::before {
+  order: -1;
+  left: 0;
+  /* Its width and the row's gap, so the first control does not move. */
+  margin-right: calc(-28px - var(--optionsrow-gap));
+  background: linear-gradient(to left, transparent, var(--bg-elevated) 85%);
+}
+.editor__optionsrow::after {
+  order: 9999;
+  right: 0;
+  margin-left: calc(-28px - var(--optionsrow-gap));
+  background: linear-gradient(to right, transparent, var(--bg-elevated) 85%);
+}
+.editor__optionsrow[data-more-start]::before,
+.editor__optionsrow[data-more-end]::after {
+  opacity: 1;
 }
 
 /* Slim, icon-sized topbar buttons. */
@@ -3918,6 +3950,56 @@ select.toolbar__fill-select {
 @media (pointer: coarse) {
   .button--icon {
     padding: 0.6rem;
+  }
+
+  /* The options row's text controls (v0.258.2, user rule 2026-12-26: every
+     feature seamless on a tablet). Measured at iPad size before this:
+     checkboxes 19 px, selects 19–30 px, number fields 23 px, against ~44 px
+     for a finger. Only touch screens grow; a mouse keeps the 36 px row. */
+  .editor__optionsrow {
+    min-height: 48px;
+  }
+  .editor__optionsrow select,
+  .editor__optionsrow input[type='number'],
+  .editor__optionsrow input[type='text'],
+  .editor__optionsrow button:not(.button--icon):not(.toolbar__color-button):not(.toolbar__fgbg-swap):not(.toolbar__fgbg-reset) {
+    min-height: 40px;
+  }
+  /* A checkbox's label is its target: the whole word, 40 px tall. */
+  .editor__optionsrow label:has(> input[type='checkbox']) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 0.15rem;
+  }
+  .editor__optionsrow input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+  }
+  /* Foreground / background chips, swap and reset. */
+  .toolbar__fgbg {
+    width: 3.9rem;
+    height: 2.75rem;
+  }
+  .toolbar__fgbg .toolbar__color-button {
+    width: 1.85rem;
+    height: 1.85rem;
+  }
+  .toolbar__color-button--bg {
+    left: 0.75rem;
+    top: 0.75rem;
+  }
+  .toolbar__fgbg .toolbar__fgbg-swap,
+  .toolbar__fgbg .toolbar__fgbg-reset {
+    width: 1.3rem;
+    height: 1.3rem;
+  }
+  /* The tap area reaches past the drawn icon, toward the row's edge. */
+  .toolbar__fgbg .toolbar__fgbg-swap::after,
+  .toolbar__fgbg .toolbar__fgbg-reset::after {
+    content: '';
+    position: absolute;
+    inset: -4px -6px -4px -2px;
   }
 
   .layer-row__grip {

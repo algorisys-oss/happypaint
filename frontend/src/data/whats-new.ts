@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.258.2',
+    date: '2026-12-26',
+    title: 'Tool options sized for your finger',
+    items: [
+      'On an iPad or other touch screen, every dropdown, number field, button and checkbox in the tool options row is now big enough to tap: at least 40 px tall, where some were under 20.',
+      'A tool with more options than fit across the screen shows a faded edge. Swipe the row to reach the rest.',
+      'With a mouse, the row looks exactly as before.',
+    ],
+  },
+  {
     version: '0.258.1',
     date: '2026-12-26',
     title: 'QuickShape settings',

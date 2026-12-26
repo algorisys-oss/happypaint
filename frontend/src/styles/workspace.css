@@ -14,7 +14,7 @@
   }
   :root[data-density='dense'] .editor__optionsrow {
     min-height: 32px;
-    gap: 0.45rem;
+    --optionsrow-gap: 0.45rem;
   }
   :root[data-density='dense'] .dock__section-strip,
   :root[data-density='dense'] .layer-panel__header {

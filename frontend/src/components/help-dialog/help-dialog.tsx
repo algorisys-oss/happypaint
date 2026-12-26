@@ -621,6 +621,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Second finger while dragging', 'Constrain — Shape, marquee and Pen handles, with no keyboard'],
       ['Three-finger scrub ↔', 'Clear active layer'],
       ['Four-finger tap', 'Toggle UI (fullscreen canvas)'],
+      ['Swipe the options row ↔', 'Reach a tool’s options that do not fit across the screen; a faded edge shows more that way'],
     ],
   },
 ];

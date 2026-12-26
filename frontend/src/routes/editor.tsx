@@ -6,6 +6,7 @@ import { zipStore } from '../storage/happypaint-book';
 import { vectorStyle } from '../state/vector-style-store';
 import { A, Navigate, useBeforeLeave, useNavigate, useParams } from '@solidjs/router';
 import type { Component } from 'solid-js';
+import { watchScrollEdges } from '../utils/scroll-edges';
 import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
 import SwatchBook from 'lucide-solid/icons/swatch-book';
@@ -1265,6 +1266,8 @@ const Editor: Component = () => {
                   // The row scrolls sideways when a tool's options overflow it,
                   // and its scrollbar is hidden (it would change the row's
                   // height). Touch swipes it; a mouse wheel scrolls it here.
+                  // An edge that hides controls fades (utils/scroll-edges.ts).
+                  ref={(el) => onCleanup(watchScrollEdges(el))}
                   onWheel={(e) => {
                     const row = e.currentTarget;
                     if (row.scrollWidth <= row.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;

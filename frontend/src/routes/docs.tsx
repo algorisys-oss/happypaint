@@ -2545,8 +2545,15 @@ for (let i = 0; i < 5; i++) {
                   { k: 'Touch & hold', v: 'Eyedropper (loupe). Suppressed under the Pan tool so a paused finger keeps panning.' },
                   { k: 'Three-finger scrub', v: 'Clear layer.' },
                   { k: 'Four-finger tap', v: 'Toggle UI (zen mode).' },
+                  { k: 'Swipe the options row', v: 'A tool with more options than fit across the screen (Selection, Mixer, Shape, Artboard) scrolls its options row sideways: swipe it left or right with a finger. A faded edge shows that more controls are hidden that way.' },
                 ]}
               />
+              <p class="docs__note">
+                On a touch screen the tool options grow to finger size: the row
+                is taller, and every dropdown, number field and button in it is
+                at least 40 px tall. A checkbox’s whole label is its tap target,
+                not just the box. With a mouse the row keeps its compact size.
+              </p>
               <p class="docs__note">
                 Palm rejection ignores touches while a pen is active, so you can
                 rest your hand on the screen while drawing with a stylus.
