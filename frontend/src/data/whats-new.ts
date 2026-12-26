@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.258.3',
+    date: '2026-12-26',
+    title: 'Soft Skin and a steady pen cursor',
+    items: [
+      'Soft Skin (Portrait) paints where you draw: one smooth soft stroke, no longer a spray of dots up to four brush widths away, and no faint boxes around each dab.',
+      'A hovering pen shows the brush at its full size, so the ring no longer shrinks to a dot after a light stroke or grows after a hard one. A faint dashed ring inside shows the mark you usually make.',
+    ],
+  },
+  {
     version: '0.258.2',
     date: '2026-12-26',
     title: 'Tool options sized for your finger',

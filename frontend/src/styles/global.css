@@ -5692,6 +5692,12 @@ select.toolbar__fill-select {
   border-radius: 0;
 }
 
+/* A hovering pen's usual mark (v0.258.3), inside the full-size ring. */
+.brush-cursor--usual {
+  border-style: dashed;
+  opacity: 0.7;
+}
+
 /* Brush-shape cursor (Photoshop's "Normal Brush Tip"): the tip's own silhouette,
    traced from its coverage mask and scaled to the brush size. Replaces the ring
    for image tips; round/square tips keep the cheaper CSS outline above. */

@@ -808,7 +808,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
    * full pressure (as before) it was often several times the real dab, and
    * with a big brush larger than the canvas (tester report 2026-12-05).
    */
+  /** The smallest ring drawn (px): a 1–2 px ring under a pen tip is invisible. */
+  const CURSOR_MIN_D = 6;
   const [typicalPenPressure, setTypicalPenPressure] = createSignal(0.5);
+  /** How much one stroke moves the usual pressure (the rest is the past). */
+  const USUAL_PRESSURE_WEIGHT = 0.25;
   /** The drawing's graphics were lost and the browser has not given them
    *  back (v0.253.1): the error screen takes over, instead of a blank canvas
    *  that answers nothing (iPad, 2026-12-20). */
@@ -819,7 +823,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     strokePenPressures = null;
     if (!ps || ps.length < 4) return;
     const sorted = [...ps].sort((a, b) => a - b);
-    setTypicalPenPressure(Math.min(1, Math.max(0.05, sorted[sorted.length >> 1])));
+    // Averaged over recent strokes (v0.258.3): one light stroke shrank the
+    // ring to a dot and one hard stroke grew it (XP-Pen, user 2026-12-26).
+    const median = Math.min(1, Math.max(0.05, sorted[sorted.length >> 1]));
+    setTypicalPenPressure((prev) => prev + (median - prev) * USUAL_PRESSURE_WEIGHT);
   };
   // Hover-travel tracking for the drawing-angle preview (below). Kept as plain refs
   // — only the committed angle needs to be reactive (it rides on the cursor signal).
@@ -12218,14 +12225,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         {(c) => {
           // Cursor diameter in screen px. docBrushSize() folds in the scaling
           // mode, so in 'screen' mode the ring stays a constant size on screen.
-          // A hovering pen (v0.241.12): the dab at its usual pressure
-          // (dabDiameterAt — the dab loop's own size paths), not at full
-          // pressure. A mouse has no pressure to go by: full size, as ever.
-          const fullD = () => Math.max(2, docBrushSize(brushState.size, viewportState.scale) * viewportState.scale);
-          const d = () => {
-            if (!c().pen || toolState.tool === 'smudge' || toolState.tool === 'mixer') return fullD();
+          // The ring is the brush's full size for a pen too (v0.258.3; user's
+          // pick 2026-12-26): sized at the last stroke's pressure (v0.241.12)
+          // it shrank to a dot after a light stroke and grew after a hard
+          // one. A hovering pen adds a faint inner ring at its usual pressure
+          // (dabDiameterAt — the dab loop's own size paths), averaged over
+          // recent strokes, so the real mark size is still shown.
+          const fullD = () => Math.max(CURSOR_MIN_D, docBrushSize(brushState.size, viewportState.scale) * viewportState.scale);
+          const d = fullD;
+          const usualD = () => {
+            if (!c().pen || toolState.tool === 'smudge' || toolState.tool === 'mixer') return null;
             const eb = effectiveBrush();
-            return Math.max(2, dabDiameterAt({ ...eb, size: docBrushSize(eb.size, viewportState.scale) }, typicalPenPressure()) * viewportState.scale);
+            const u = dabDiameterAt({ ...eb, size: docBrushSize(eb.size, viewportState.scale) }, typicalPenPressure()) * viewportState.scale;
+            // Only when it says something: clearly smaller than the ring, and big enough to see.
+            return u < d() * 0.85 && u >= CURSOR_MIN_D ? u : null;
           };
           // A ring wider than the view says nothing: past that, the crosshair.
           const tooBig = () => d() > Math.min(canvasRef?.clientWidth || Infinity, canvasRef?.clientHeight || Infinity);
@@ -12280,6 +12293,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                     'border-width': `${settingsState.cursorThickness}px`,
                   }}
                 />
+              </Show>
+              <Show when={showRing() && style() !== 'dot' ? usualD() : null}>
+                {(u) => (
+                  <div
+                    class="brush-cursor brush-cursor--usual"
+                    classList={{ 'brush-cursor--square': cursorSquare(), 'brush-cursor--tinted': settingsState.cursorUseColor }}
+                    data-testid="brush-cursor-usual"
+                    style={{
+                      left: `${c().x}px`,
+                      top: `${c().y}px`,
+                      width: `${u()}px`,
+                      height: `${u()}px`,
+                      transform: cursorTransform(),
+                      ...(tint() ? { 'border-color': tint() } : {}),
+                      'border-width': `${settingsState.cursorThickness}px`,
+                    }}
+                  />
+                )}
               </Show>
               <Show when={showCross()}>
                 <div
