@@ -11,10 +11,30 @@
  */
 
 let lastProgress = Date.now();
+/**
+ * The step the pending route is in, and when it began. A stuck navigation
+ * logged only "still pending" (2026-12-25: twice in browser-suite runs, never
+ * reproduced in ~130 scripted hops at idle, CPU and GPU load), so the
+ * watchdog's message now names the step it stalled in.
+ */
+let step = 'navigation started';
+let stepAt = lastProgress;
 
 /** Something the pending route is waiting on just moved forward. */
 export function noteRouteProgress(now = Date.now()): void {
   lastProgress = now;
+}
+
+/** The pending route begins a named step (also counts as progress). */
+export function noteRouteStep(name: string, now = Date.now()): void {
+  step = name;
+  stepAt = now;
+  lastProgress = now;
+}
+
+/** "<last step>, <ms> ms ago": for the stuck-navigation log line. */
+export function routeStepReport(now = Date.now()): string {
+  return `${step}, ${now - stepAt} ms ago`;
 }
 
 /** True when nothing has reported progress for `windowMs`. */

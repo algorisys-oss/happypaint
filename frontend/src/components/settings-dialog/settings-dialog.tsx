@@ -26,6 +26,10 @@ import {
   setCursorTipShape,
   setCursorUseColor,
   setPenDipRecovery,
+  setQuickShape,
+  setQuickShapeHoldMs,
+  setQuickShapeMouse,
+  DEFAULT_QUICKSHAPE_HOLD_MS,
   setKeybinding,
   setAutosave,
   setCompactLayers,
@@ -51,6 +55,9 @@ import {
 import PenPressureSetting from './pen-pressure-setting';
 import { checkStorage, describeStorage, requestPersistentStorage, type StorageReading } from '../../storage/storage-health';
 import './settings-dialog.css';
+
+/** QuickShape hold times offered in Settings (ms). */
+const QUICKSHAPE_HOLD_CHOICES = [400, 600, 800, 1000, 1500, 2000];
 
 /** How much browser storage the drawings use (2026-12-24). */
 const StorageRow: Component = () => {
@@ -520,6 +527,53 @@ const SettingsDialog: Component = () => {
                 />
                 Rejoin after a brief lift
               </label>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              QuickShape
+              <span class="settings__sublabel">
+                Draw and hold the pen still at the end of a stroke, and it snaps
+                into a straight line, circle, ellipse, rectangle or polygon you can
+                adjust. If your strokes turn into shapes when you only paused or
+                drew slowly, give it a longer hold, or turn it off. On a laptop
+                trackpad, lifting your finger to reposition it mid-drag counts as
+                a hold: untick “Also with a mouse or trackpad” to keep QuickShape
+                for the pen only.
+              </span>
+            </span>
+            <div class="settings__binding settings__binding--stack">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.quickShape}
+                  onChange={(e) => setQuickShape(e.currentTarget.checked)}
+                />
+                Snap to a shape when you hold
+              </label>
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.quickShapeMouse}
+                  disabled={!settingsState.quickShape}
+                  onChange={(e) => setQuickShapeMouse(e.currentTarget.checked)}
+                />
+                Also with a mouse or trackpad
+              </label>
+              <select
+                class="settings__select"
+                value={String(settingsState.quickShapeHoldMs)}
+                disabled={!settingsState.quickShape}
+                onChange={(e) => setQuickShapeHoldMs(Number(e.currentTarget.value))}
+                aria-label="QuickShape hold time"
+              >
+                <For each={QUICKSHAPE_HOLD_CHOICES}>
+                  {(ms) => <option value={String(ms)}>{`Hold ${(ms / 1000).toFixed(1)} s${ms === DEFAULT_QUICKSHAPE_HOLD_MS ? ' (default)' : ''}`}</option>}
+                </For>
+                <Show when={!QUICKSHAPE_HOLD_CHOICES.includes(settingsState.quickShapeHoldMs)}>
+                  <option value={String(settingsState.quickShapeHoldMs)}>{`Hold ${(settingsState.quickShapeHoldMs / 1000).toFixed(2)} s`}</option>
+                </Show>
+              </select>
             </div>
           </div>
           <PenPressureSetting />

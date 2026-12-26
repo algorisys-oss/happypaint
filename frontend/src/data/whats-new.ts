@@ -23,6 +23,34 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.258.1',
+    date: '2026-12-26',
+    title: 'QuickShape settings',
+    items: [
+      'Strokes turning into lines or circles by themselves? Settings ▸ Brush ▸ QuickShape now turns draw-and-hold off, or gives it a longer hold (0.4 to 2 s; 0.6 s as before).',
+      'A laptop trackpad pauses mid-drag when you move your finger. Untick “Also with a mouse or trackpad” to keep QuickShape for the pen only.',
+      'Lasso Fill on a tablet: a second finger cancels a shape drawn with a finger; with a Pencil, lift and two-finger tap to undo.',
+    ],
+  },
+  {
+    version: '0.258.0',
+    date: '2026-12-26',
+    title: 'Lasso Fill and Lasso Erase',
+    items: [
+      'Fill tool ▸ Method ▸ Lasso Fill: draw a freehand shape and its inside fills with your colour when you lift the pen. One undo per shape, the fastest way to lay in flats.',
+      'Lasso Erase does the same in reverse: everything inside the shape you draw is erased.',
+      'Both have Opacity and an Anti-alias switch (off for a hard pixel edge), stay inside a selection, and cancel with Esc. Search “Lasso” in the command palette to jump to them.',
+    ],
+  },
+  {
+    version: '0.257.1',
+    date: '2026-12-26',
+    title: 'A stuck drawing open recovers sooner',
+    items: [
+      'If opening a drawing ever stalls, HappyPaint now notices after 12 seconds (it could take up to 24) and reopens it for you.',
+    ],
+  },
+  {
     version: '0.257.0',
     date: '2026-12-25',
     title: 'Paint that mixes like real pigment',

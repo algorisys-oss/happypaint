@@ -50,7 +50,7 @@ import type { PaintDocument } from './document';
 import { createDocument, destroyDocument, ENGINE_DEFAULT_DPI, flattenPaintLayers } from './document';
 import type { Rgb } from './color/color';
 import { hexToRgb01, linearToSrgb, linearToSrgbByte, rgbBytesToHex, rgbToLinear } from './color/color';
-import { blendCoverageFill } from './color/fill-blend';
+import { blendCoverageErase, blendCoverageFill, hardCoverage } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileHashSliced, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
@@ -2431,13 +2431,27 @@ export class PaintEngine {
    * as translucent and overlapping fills build up (v0.164.4 — before that it
    * always committed opaque and the slider did nothing here). It defaults to a
    * fully opaque fill, which is what recordings made before then replay as.
+   *
+   * `erase` (Lasso Erase, v0.258.0) erases the enclosed area instead, at
+   * coverage × opacity; it does nothing on an alpha-locked layer, like the
+   * eraser brush. `antialias: false` gives the shape a hard edge. Both are
+   * recorded only when set, so older recordings replay as they were made.
    */
-  fillShape(points: { x: number; y: number }[], color: Rgb, symmetry?: SymmetryTransform[], opacity = 1): void {
+  fillShape(
+    points: { x: number; y: number }[],
+    color: Rgb,
+    symmetry?: SymmetryTransform[],
+    opacity = 1,
+    opts: { erase?: boolean; antialias?: boolean } = {},
+  ): void {
     if (this.contextLost || this.interactionActive) return;
     if (points.length < 3) return;
     const layer = this.activeLayer();
     if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
-    this.record('fillShape', { points, color, symmetry, opacity });
+    const erase = opts.erase === true;
+    const antialias = opts.antialias !== false;
+    if (erase && layer.alphaLock) return;
+    this.record('fillShape', { points, color, symmetry, opacity, ...(erase ? { erase: true } : {}), ...(antialias ? {} : { antialias: false }) });
     const { width: w, height: h } = this.doc;
 
     // Rasterize the closed path (and each symmetry copy) into one anti-aliased
@@ -2452,6 +2466,7 @@ export class PaintEngine {
     } else {
       rasterizePolygonCoverage(mask, w, h, points);
     }
+    if (!antialias) hardCoverage(mask);
     const sel = this.selectionCoverage();
     let minX = w;
     let minY = h;
@@ -2481,10 +2496,11 @@ export class PaintEngine {
     // Premultiplied source-over at coverage × opacity; alpha lock recolours in
     // place. Works in the buffer's native scale (float 0..1 linear-light, bytes
     // 0..255 sRGB) — see engine/color/fill-blend.ts.
-    blendCoverageFill(pixels, rect, mask, w, color, opacity, layer.alphaLock);
+    if (erase) blendCoverageErase(pixels, rect, mask, w, opacity);
+    else blendCoverageFill(pixels, rect, mask, w, color, opacity, layer.alphaLock);
     this.writeLayerRegion(layer, rect, pixels);
     this.history.push(
-      this.buildRegionEntry(layer, rect, before, pixels), 'Fill shape',
+      this.buildRegionEntry(layer, rect, before, pixels), erase ? 'Lasso erase' : 'Fill shape',
     );
     this.contentChanged();
   }
@@ -4767,7 +4783,9 @@ export class PaintEngine {
         this.fillShape(a.points as { x: number; y: number }[], a.color as Rgb,
           a.symmetry as SymmetryTransform[] | undefined,
           // Recordings made before v0.164.4 carry no opacity — they replay opaque.
-          (a.opacity as number | undefined) ?? 1);
+          (a.opacity as number | undefined) ?? 1,
+          // Before v0.258.0 every shape filled, anti-aliased.
+          { erase: a.erase === true, antialias: a.antialias !== false });
         break;
       case 'addLayer': this.addLayer(a.id as string); break;
       case 'deleteLayer': this.deleteLayer(a.id as string); break;

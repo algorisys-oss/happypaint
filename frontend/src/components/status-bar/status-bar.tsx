@@ -248,7 +248,7 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
       </div>
 
       {/* Fill threshold + grow (shown for Fill tool / ColorDrop) */}
-      <Show when={toolState.tool === 'fill'}>
+      <Show when={toolState.tool === 'fill' && toolState.fillMethod === 'bucket'}>
         <div class="statusbar__section statusbar__hide-sm" data-tip="ColorDrop / fill threshold">
           <span class="statusbar__muted">Threshold</span>
           <input

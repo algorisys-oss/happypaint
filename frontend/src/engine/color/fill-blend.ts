@@ -74,3 +74,36 @@ export function blendCoverageFill(
     }
   }
 }
+
+/**
+ * Lasso Erase (v0.258.0): erase `pixels` wherever `coverage` is non-zero, by
+ * `coverage/255 × opacity`. Premultiplied destination-out: every channel
+ * scales by (1 − alpha), so a half-erased pixel keeps its colour at half
+ * alpha. Callers skip alpha-locked layers (erasing is blocked there, as for
+ * the eraser brush).
+ */
+export function blendCoverageErase(
+  pixels: Uint8Array | Float32Array,
+  rect: FillRect,
+  coverage: Uint8Array,
+  docWidth: number,
+  opacity: number,
+): void {
+  const op = Math.max(0, Math.min(1, opacity));
+  if (op <= 0) return;
+  const float = pixels instanceof Float32Array;
+  for (let y = 0; y < rect.height; y++) {
+    for (let x = 0; x < rect.width; x++) {
+      const cov = coverage[(rect.y + y) * docWidth + (rect.x + x)];
+      if (!cov) continue;
+      const keep = 1 - (cov / 255) * op;
+      const i = (y * rect.width + x) * 4;
+      for (let c = 0; c < 4; c++) pixels[i + c] = float ? pixels[i + c] * keep : Math.round(pixels[i + c] * keep);
+    }
+  }
+}
+
+/** Anti-alias off: coverage of half or more becomes full, the rest none. */
+export function hardCoverage(coverage: Uint8Array): void {
+  for (let i = 0; i < coverage.length; i++) coverage[i] = coverage[i] >= 128 ? 255 : 0;
+}

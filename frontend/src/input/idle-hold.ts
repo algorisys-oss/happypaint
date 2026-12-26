@@ -38,7 +38,10 @@ export interface IdleHold {
   clear(): void;
 }
 
-export function createIdleHold(holdMs: number, onHold: () => void, clock: IdleHoldClock = browserClock): IdleHold {
+/** `holdMs` may be a function, read on every arm and check, so a setting
+ *  changed between strokes applies to the next one (Settings ▸ QuickShape). */
+export function createIdleHold(holdMs: number | (() => number), onHold: () => void, clock: IdleHoldClock = browserClock): IdleHold {
+  const hold = typeof holdMs === 'function' ? holdMs : () => holdMs;
   let lastMove = 0;
   let timer: unknown = null;
   let frame: number | null = null;
@@ -58,15 +61,16 @@ export function createIdleHold(holdMs: number, onHold: () => void, clock: IdleHo
   const confirm = () => {
     frame = null;
     const still = clock.now() - lastMove;
-    if (still >= holdMs) onHold();
-    else schedule(holdMs - still);
+    const ms = hold();
+    if (still >= ms) onHold();
+    else schedule(ms - still);
   };
 
   return {
     arm(at) {
       clear();
       lastMove = at;
-      schedule(holdMs - (clock.now() - at));
+      schedule(hold() - (clock.now() - at));
     },
     clear,
   };

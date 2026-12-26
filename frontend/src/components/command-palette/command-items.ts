@@ -32,7 +32,7 @@ import {
   toggleTheme,
   toggleToolbarOrientation,
 } from '../../state/ui-store';
-import { setShapeKind, setTool, setTextPanelOpen, toggleTextPanel } from '../../state/tool-store';
+import { setFillMethod, setShapeKind, setTool, setTextPanelOpen, toggleTextPanel } from '../../state/tool-store';
 import { setSwatchesPanelOpen } from '../../state/swatch-store';
 import { openRecolorArtwork } from '../../state/shape-ops-store';
 import { openImageTrace } from '../../state/image-trace-action';
@@ -178,9 +178,15 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     shortcut: keyFor('tool-eraser'),
     keywords: ['delete', 'remove', 'rub', 'clear'],
   });
-  add('tool:fill', 'Fill (bucket) Tool', 'TOOLS', () => setTool('fill'), {
+  add('tool:fill', 'Fill (bucket) Tool', 'TOOLS', () => { setTool('fill'); setFillMethod('bucket'); }, {
     shortcut: keyFor('tool-fill'),
     keywords: ['bucket', 'flood', 'color fill', 'paint bucket', 'screentone', 'wash'],
+  });
+  add('tool:lasso-fill', 'Lasso Fill', 'TOOLS', () => { setTool('fill'); setFillMethod('lasso'); }, {
+    keywords: ['lasso', 'fill shape', 'freehand fill', 'flat', 'silhouette'],
+  });
+  add('tool:lasso-erase', 'Lasso Erase', 'TOOLS', () => { setTool('fill'); setFillMethod('lasso-erase'); }, {
+    keywords: ['lasso', 'erase shape', 'freehand erase', 'cut out'],
   });
   add('tool:eyedropper', 'Eyedropper Tool', 'TOOLS', () => setTool('eyedropper'), {
     shortcut: keyFor('tool-eyedropper'),

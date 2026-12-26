@@ -33,6 +33,9 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.258.1](0.258.1.md) — QuickShape settings: turn draw-and-hold off, a longer hold, pen only; Lasso Fill cancel on tablets
+- [0.258.0](0.258.0.md) — Lasso Fill and Lasso Erase (Fill tool ▸ Method): draw a shape, its inside fills or is erased
+- [0.257.1](0.257.1.md) — A stalled drawing open is caught after 12 s (was up to 24), and its log names the step it hung in
 - [0.257.0](0.257.0.md) — Spectral pigment mixing for new drawings (Classic kept for old ones, switch in Document properties); Mix grid Pigment space
 - [0.256.5](0.256.5.md) — Wet brushes cover thick paint's ridges; colour, brush and guides panels on 601–900 px screens
 - [0.256.4](0.256.4.md) — A border per manga panel; Move moves a panel with its art

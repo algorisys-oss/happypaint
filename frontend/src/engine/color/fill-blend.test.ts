@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { blendCoverageFill } from './fill-blend';
+import { blendCoverageErase, blendCoverageFill, hardCoverage } from './fill-blend';
 import { rgbToLinear, type Rgb } from './color';
 
 /**
@@ -147,5 +147,43 @@ describe('blendCoverageFill — region addressing', () => {
     expect(Array.from(pixels.slice(4, 8))).toEqual([255, 0, 0, 255]);
     expect(Array.from(pixels.slice(0, 4))).toEqual([0, 0, 0, 0]);
     expect(Array.from(pixels.slice(8, 16))).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+});
+
+/**
+ * Lasso Erase (v0.258.0): the enclosed area is erased at coverage × opacity —
+ * premultiplied destination-out, so every channel scales by (1 − alpha) and a
+ * pixel keeps its colour as it fades.
+ */
+describe('blendCoverageErase (Lasso Erase)', () => {
+  const erase1 = (dst: number[], coverage: number, opacity: number): number[] => {
+    const pixels = new Uint8Array(dst);
+    blendCoverageErase(pixels, rect, new Uint8Array([coverage]), 1, opacity);
+    return Array.from(pixels);
+  };
+  test('full coverage at full opacity clears the pixel', () => {
+    expect(erase1([200, 100, 50, 255], 255, 1)).toEqual([0, 0, 0, 0]);
+  });
+  test('half opacity halves every premultiplied channel', () => {
+    expect(erase1([200, 100, 50, 255], 255, 0.5)).toEqual([100, 50, 25, 128]);
+  });
+  test('an anti-aliased edge pixel is erased by its coverage', () => {
+    expect(erase1([200, 100, 50, 255], 64, 1)).toEqual([150, 75, 37, 191]);
+  });
+  test('no coverage leaves the pixel alone', () => {
+    expect(erase1([200, 100, 50, 255], 0, 1)).toEqual([200, 100, 50, 255]);
+  });
+  test('float buffers erase in the same proportion', () => {
+    const px = new Float32Array([0.8, 0.4, 0.2, 1]);
+    blendCoverageErase(px, rect, new Uint8Array([255]), 1, 0.25);
+    expect(Array.from(px).map((v) => Math.round(v * 1000) / 1000)).toEqual([0.6, 0.3, 0.15, 0.75]);
+  });
+});
+
+describe('hardCoverage (Lasso Fill / Erase with Anti-alias off)', () => {
+  test('coverage of half or more becomes full, below half becomes none', () => {
+    const m = new Uint8Array([0, 1, 127, 128, 200, 255]);
+    hardCoverage(m);
+    expect(Array.from(m)).toEqual([0, 0, 0, 255, 255, 255]);
   });
 });

@@ -132,7 +132,7 @@ import {
 } from '../state/press-profile-store';
 import { separateThroughLut } from '../engine/color/press-profile';
 import { ExportPreview } from '../components/export-preview/export-preview';
-import { noteRouteProgress } from '../utils/route-progress';
+import { noteRouteProgress, noteRouteStep } from '../utils/route-progress';
 import { mapPool } from '../utils/map-pool';
 import { registerStoredBrushAssets } from '../storage/brush-assets';
 import { layerTexts, loadTextFonts, registerDrawingFonts, renameLayerFonts } from '../state/drawing-fonts';
@@ -226,7 +226,9 @@ async function loadForRoute(id: string): Promise<LoadedDoc | null> {
   returningTo = null;
   // One tab edits a drawing at a time (review F11): take it before reading it,
   // so no other tab can save it between this read and this tab's first save.
+  noteRouteStep('taking the drawing (tab lock)');
   const owned = await docOwnership().acquire(id);
+  noteRouteStep('reading the drawing');
   const stored = owned ? await getDocument(id) : null;
   const otherTabs = owned ? null : await getDocumentMeta(id);
   if (!stored && !otherTabs) {
@@ -240,6 +242,7 @@ async function loadForRoute(id: string): Promise<LoadedDoc | null> {
   // showing it is still mounted (round 21: switching files lost recent work).
   const leavingId = documentState.documentId;
   const leaving = leavingId !== null && leavingId !== id;
+  if (leaving) noteRouteStep('saving the drawing being left');
   if (leaving && !(await leaveDocument()) && shown?.id === documentState.documentId) {
     // Its last changes could not be written. Opening the next drawing would
     // dispose the only copy of them, so stay: the editor puts the URL back.
@@ -343,8 +346,11 @@ async function applyLoadedDoc(
   // The next save records the real size. See storage/stored-extent.ts.
   let stored = storedAsSaved;
   // The custom tips, grains and fonts it carries, before anything draws (R5).
+  noteRouteStep('registering brush assets');
   await registerStoredBrushAssets(stored.meta.brushAssets);
+  noteRouteStep('registering fonts');
   const fontRenames = await registerDrawingFonts(stored.meta.brushAssets, stored.meta.fontLinks);
+  noteRouteStep('measuring tiles');
   const reach = await storedTileExtent(stored.data.layers).catch(() => ({ width: 0, height: 0 }));
   noteRouteProgress();
   if (reach.width > stored.meta.width || reach.height > stored.meta.height) {
@@ -379,9 +385,12 @@ async function applyLoadedDoc(
   // after setTool/applyBrush, which both touch the live size.
   restoreToolMemory(ws?.sizeByTool, ws?.opacityByTool, ws?.brushByTool);
 
+  noteRouteStep(`decoding ${storedAsSaved.data.layers.length} layers`);
   const layers = renameLayerFonts(await decodeStoredLayers(storedAsSaved, stored.meta.width, stored.meta.height), fontRenames);
   // Its text's faces, loaded before anything redraws it (bundled faces load on demand).
+  noteRouteStep('loading text fonts');
   await loadTextFonts(layerTexts(layers));
+  noteRouteStep('drawing loaded');
   return {
     id: stored.meta.id,
     name: stored.meta.name,

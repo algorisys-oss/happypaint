@@ -122,6 +122,19 @@
   gap: 0.4rem;
 }
 
+/* Several controls for one setting (QuickShape): one per line, so the
+ * description keeps its width on a tablet (820 px) and nothing runs off. */
+.settings__binding--stack {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+@media (pointer: coarse) {
+  .settings__binding--stack .settings__toggle {
+    min-height: 44px;
+  }
+}
+
 .settings__dup {
   font-size: 0.66rem;
   text-transform: uppercase;

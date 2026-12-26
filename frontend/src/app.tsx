@@ -1,9 +1,9 @@
 import type { ParentComponent } from 'solid-js';
 import { createEffect, ErrorBoundary, onCleanup, Show, Suspense } from 'solid-js';
 import { useBeforeLeave, useIsRouting, useLocation } from '@solidjs/router';
-import { clearNavigationNote, moveToNavigationTarget, noteNavigation } from './utils/route-chunk';
+import { clearNavigationNote, moveToNavigationTarget, navigationTarget, noteNavigation } from './utils/route-chunk';
 import { flashNotice } from './state/ui-store';
-import { noteRouteProgress, routeStalled } from './utils/route-progress';
+import { noteRouteProgress, noteRouteStep, routeStalled, routeStepReport } from './utils/route-progress';
 import PwaUpdate from './components/pwa-update/pwa-update';
 import Notice from './components/notice/notice';
 import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
@@ -52,10 +52,13 @@ const RouteLoading: ParentComponent = () => (
  * A 50-layer 2048² drawing takes ~20 s to open, and a reload at 12 s made it 43.
  */
 const STUCK_ROUTE_MS = 12_000;
+const STUCK_CHECK_MS = 1_000;
 const STUCK_RELOAD_KEY = 'happypaint-route-reload';
 
 function recoverStuckRoute(): void {
-  console.error('[route] navigation still pending after', STUCK_ROUTE_MS, 'ms');
+  // The step it stalled in, and where it was going: a bare "still pending"
+  // could not be traced (2026-12-25).
+  console.error('[route] navigation still pending after', STUCK_ROUTE_MS, 'ms; last step:', routeStepReport(), '; going to', navigationTarget() ?? location.hash);
   let reloaded = false;
   try {
     reloaded = sessionStorage.getItem(STUCK_RELOAD_KEY) === '1';
@@ -120,23 +123,26 @@ const App: ParentComponent = (props) => {
     // The silence window starts now, not at the last report from some earlier
     // load (or page load): otherwise a slow first step, like reading a big
     // drawing out of IndexedDB, counts time from before the click.
-    noteRouteProgress();
+    noteRouteStep('navigation started');
+    // Looked at every second, so it acts after 12 s of silence: looking every
+    // 12 s let a step reported just after the start push it to 24 s (measured
+    // 2026-12-26 with a hung tab lock).
     let timer: ReturnType<typeof setTimeout>;
-    let due = Date.now() + STUCK_ROUTE_MS;
+    let due = Date.now() + STUCK_CHECK_MS;
     const check = () => {
       if (!isRouting()) return;
       // A timer that fires well past its due time means the main thread was
       // busy (building a big drawing's textures blocks it for seconds): that is
       // work, not the idle wait of a hung chunk or request this guards against.
-      if (Date.now() - due > 1000) noteRouteProgress();
+      if (Date.now() - due > 1000) noteRouteProgress(); // keeps the step's name
       if (routeStalled(STUCK_ROUTE_MS)) {
         recoverStuckRoute();
         return;
       }
-      due = Date.now() + STUCK_ROUTE_MS; // still moving: look again later
-      timer = setTimeout(check, STUCK_ROUTE_MS);
+      due = Date.now() + STUCK_CHECK_MS; // still moving: look again soon
+      timer = setTimeout(check, STUCK_CHECK_MS);
     };
-    timer = setTimeout(check, STUCK_ROUTE_MS);
+    timer = setTimeout(check, STUCK_CHECK_MS);
     onCleanup(() => clearTimeout(timer));
   });
   return (

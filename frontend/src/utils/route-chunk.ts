@@ -30,6 +30,7 @@
  * first is retried with `force`, which skips leave listeners: the note from
  * its first pass still applies.
  */
+import { noteRouteStep } from './route-progress';
 
 export const CHUNK_RELOAD_KEY = 'happypaint-chunk-reload';
 
@@ -64,6 +65,11 @@ export function noteNavigation(to: string, replace = false): void {
   heading = { to, replace };
 }
 
+/** Where the navigation in progress is going, if noted (for the stuck-route log). */
+export function navigationTarget(): string | null {
+  return heading?.to ?? null;
+}
+
 export function clearNavigationNote(): void {
   heading = null;
 }
@@ -93,14 +99,16 @@ function moveToTarget(env: ChunkEnv): void {
 }
 
 export function routeChunk<T>(load: () => Promise<T>, env: ChunkEnv = browserEnv()): () => Promise<T> {
-  return () =>
-    load().then(
+  return () => {
+    noteRouteStep('loading the page code');
+    return load().then(
       (mod) => {
         try {
           env.storage.removeItem(CHUNK_RELOAD_KEY); // a chunk loaded: re-arm
         } catch {
           /* storage unavailable */
         }
+        noteRouteStep('page code loaded');
         return mod;
       },
       (err) => {
@@ -119,4 +127,5 @@ export function routeChunk<T>(load: () => Promise<T>, env: ChunkEnv = browserEnv
         throw err; // ErrorBoundary shows the recoverable screen if we don't reload
       },
     );
+  };
 }

@@ -20,6 +20,7 @@ import { hostedElsewhere } from './dock-store';
  *  an editable path with neither, pixels = straight onto the active layer. */
 /** What a Gradient drag makes. */
 export type GradientOutput = 'pixels' | 'fill';
+export type FillMethod = 'bucket' | 'lasso' | 'lasso-erase';
 
 export type PenOutput = 'shape' | 'path' | 'pixels';
 
@@ -76,6 +77,14 @@ const [state, setState] = createStore<{
    *  colour (v0.198.0): it spreads out from the tap, then blooms, granulates
    *  and dries. Same tap, tolerance and grow as a fill; exclusive with Tone. */
   fillWash: boolean;
+  /** How the Fill tool fills (v0.258.0): 'bucket' floods from a tap (colour,
+   *  Tone or Wash); 'lasso' fills the freehand shape you draw (Lasso Fill);
+   *  'lasso-erase' erases inside it (Lasso Erase). One undo each. */
+  fillMethod: FillMethod;
+  /** Lasso Fill / Lasso Erase opacity, 0..1. */
+  lassoOpacity: number;
+  /** Lasso Fill / Lasso Erase anti-aliased edge (off: a hard pixel edge). */
+  lassoAntialias: boolean;
   /** Wash settings, all 0..1 (see washFillOptions for the mapping). */
   wash: { water: number; pigment: number; grade: number; soft: number; speed: number; sampleAll: boolean; waterOnly: boolean };
   liquifyMode: LiquifyMode;
@@ -198,6 +207,9 @@ const [state, setState] = createStore<{
   eyedropperSample: 5,
   fillTone: false,
   fillWash: false,
+  fillMethod: 'bucket',
+  lassoOpacity: 1,
+  lassoAntialias: true,
   wash: { water: 0.6, pigment: 0.7, grade: 0, soft: 0.2, speed: 0.5, sampleAll: true, waterOnly: false },
   liquifyMode: 'push',
   liquifyStrength: 0.5,
@@ -368,6 +380,18 @@ export function toggleFillTone(on?: boolean): void {
   const next = on ?? !state.fillTone;
   setState('fillTone', next);
   if (next) setState('fillWash', false);
+}
+
+export function setFillMethod(method: FillMethod): void {
+  setState('fillMethod', method);
+}
+
+export function setLassoOpacity(opacity: number): void {
+  setState('lassoOpacity', Math.min(1, Math.max(0.01, opacity)));
+}
+
+export function toggleLassoAntialias(on?: boolean): void {
+  setState('lassoAntialias', (current) => on ?? !current);
 }
 
 export function toggleFillWash(on?: boolean): void {

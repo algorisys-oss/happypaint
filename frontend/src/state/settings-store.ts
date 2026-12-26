@@ -101,6 +101,15 @@ interface SettingsState {
    *  out at light pressure). Off by default: it cannot tell a dip from a short
    *  slow hop, so it fuses close marks into one stroke (`input/pointer-router`). */
   penDipRecovery: boolean;
+  /** QuickShape (v0.258.1): draw and hold to snap a stroke into a line,
+   *  circle, ellipse or other shape. On by default; off for artists who pause
+   *  mid-stroke (an XP-Pen user's slow strokes kept turning into lines). */
+  quickShape: boolean;
+  /** How long the pen must stay still before QuickShape snaps, in ms. */
+  quickShapeHoldMs: number;
+  /** QuickShape also for mouse and trackpad strokes (on by default, as
+   *  before). A trackpad drag pauses while the finger is repositioned. */
+  quickShapeMouse: boolean;
   /** App-wide pen pressure response, applied before any brush's own curve
    *  (`input/pen-pressure-curve.ts`). Lets a pen that reports low raw values
    *  reach full pressure without pressing hard (round 40). */
@@ -230,6 +239,15 @@ export function documentTabsFrom(parsed: unknown): boolean {
   return Number(o.version) >= 1 ? !!o.documentTabs : true;
 }
 
+/** QuickShape's hold time: 0.6 s by default (as before v0.258.1), 0.4–2 s. */
+export const DEFAULT_QUICKSHAPE_HOLD_MS = 600;
+export const QUICKSHAPE_HOLD_MIN_MS = 400;
+export const QUICKSHAPE_HOLD_MAX_MS = 2000;
+export function clampQuickShapeHold(ms: unknown): number {
+  const n = typeof ms === 'number' && Number.isFinite(ms) ? ms : DEFAULT_QUICKSHAPE_HOLD_MS;
+  return Math.round(Math.min(QUICKSHAPE_HOLD_MAX_MS, Math.max(QUICKSHAPE_HOLD_MIN_MS, n)));
+}
+
 function load(): SettingsState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -245,6 +263,9 @@ function load(): SettingsState {
           forceSizePressure: !!parsed.forceSizePressure,
           forceOpacityPressure: !!parsed.forceOpacityPressure,
           penDipRecovery: parsed.penDipRecovery === true,
+          quickShape: parsed.quickShape !== false,
+          quickShapeHoldMs: clampQuickShapeHold(parsed.quickShapeHoldMs ?? DEFAULT_QUICKSHAPE_HOLD_MS),
+          quickShapeMouse: parsed.quickShapeMouse !== false,
           penPressure: coercePenCurve(parsed.penPressure),
           brushCursor: coerceCursor(parsed.brushCursor),
           cursorUseColor: !!parsed.cursorUseColor,
@@ -276,6 +297,9 @@ function load(): SettingsState {
     forceSizePressure: false,
     forceOpacityPressure: false,
     penDipRecovery: false,
+    quickShape: true,
+    quickShapeHoldMs: DEFAULT_QUICKSHAPE_HOLD_MS,
+    quickShapeMouse: true,
     penPressure: { ...DEFAULT_PEN_CURVE },
     brushCursor: DEFAULT_BRUSH_CURSOR,
     cursorUseColor: false,
@@ -411,6 +435,21 @@ export function setMaxOpenTabs(n: number): void {
 /** Set how brush size is measured (canvas/doc px vs screen px). */
 export function setBrushSizeScaling(mode: BrushSizeScaling): void {
   setState('brushSizeScaling', coerceScaling(mode));
+  persist();
+}
+
+export function setQuickShape(on: boolean): void {
+  setState('quickShape', on);
+  persist();
+}
+
+export function setQuickShapeMouse(on: boolean): void {
+  setState('quickShapeMouse', on);
+  persist();
+}
+
+export function setQuickShapeHoldMs(ms: number): void {
+  setState('quickShapeHoldMs', clampQuickShapeHold(ms));
   persist();
 }
 

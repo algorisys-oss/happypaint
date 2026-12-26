@@ -129,4 +129,23 @@ describe('createIdleHold', () => {
     c.frame();
     expect(fired).toBe(0);
   });
+
+  test('a hold time read live: a longer setting waits longer (Settings ▸ QuickShape, v0.258.1)', () => {
+    const c = fakeClock();
+    let fired = 0;
+    let ms = 1500;
+    const hold = createIdleHold(() => ms, () => fired++, c.clock);
+    hold.arm(c.now());
+    c.advance(700);
+    c.frame();
+    expect(fired).toBe(0); // 0.6 s would have snapped here
+    c.advance(800);
+    c.frame();
+    expect(fired).toBe(1);
+    ms = 400; // changed in Settings: the next stroke uses it
+    hold.arm(c.now());
+    c.advance(400);
+    c.frame();
+    expect(fired).toBe(2);
+  });
 });

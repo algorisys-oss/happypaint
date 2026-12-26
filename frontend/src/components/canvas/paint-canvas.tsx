@@ -4361,8 +4361,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           color: ReturnType<typeof hexToRgb01>;
           sym: ReturnType<typeof strokeSymmetry>;
           opacity: number;
+          /** Lasso Erase (Fill tool method, or the Eraser in Fill mode). */
+          erase?: boolean;
+          /** Off: a hard pixel edge (Lasso Fill / Erase option). */
+          antialias?: boolean;
         }
       | null = null;
+    /** Set by Esc mid-lasso: the pointerup that follows commits nothing. */
+    let fillCancelled = false;
 
     // ── Text drag (Text tool): press on a text layer to move it; a tap (no
     // meaningful drag) opens the editor instead. ──
@@ -4551,7 +4557,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     // ── QuickShape (draw-and-hold to snap, then edit handles) ──
     // Works for brush/eraser strokes and the smudge/wet pickup path.
-    const HOLD_MS = 600;
+    // Hold time and on/off come from Settings ▸ QuickShape (v0.258.1).
+    const holdMs = () => settingsState.quickShapeHoldMs;
     type ShapeCtx =
       | {
           kind: 'brush';
@@ -4598,7 +4605,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     // Idle is judged from the moves' own timestamps, so a long frame mid-stroke
     // can't pass for a hold (see input/idle-hold.ts).
-    const shapeHold = createIdleHold(HOLD_MS, () => fireQuickShape());
+    const shapeHold = createIdleHold(holdMs, () => fireQuickShape());
     let lastShift = false;
     // Last collected client position — quick-shape snaps after the pointer goes
     // idle (no re-arm) for HOLD_MS. A mouse held still emits no moves; a stylus
@@ -4661,6 +4668,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       shapeDrag = null;
     };
     const armShapeHold = (at = performance.now()) => shapeHold.arm(at);
+    /** The device the shape stroke began with: a trackpad reports 'mouse'. A
+     *  trackpad drag often pauses while the finger is repositioned with the
+     *  click held, which reads as a hold (user, 2026-12-26). */
+    let shapePointerType = '';
     /** Collect a quick-shape sample, re-arming the idle timer — but only when the
      * pointer has actually moved past the jitter dead-zone, so a held stylus can
      * still go "idle" and snap (a mouse just stops emitting moves). */
@@ -4735,7 +4746,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const shapeStrokeActive = () => engine.strokeActive || engine.smudgeActive;
     function fireQuickShape(): void {
-      if (!shapeCtx || shapeEdit || !shapeStrokeActive() || !debugHooks.quickShapeHold) return;
+      if (!shapeCtx || shapeEdit || !shapeStrokeActive() || !debugHooks.quickShapeHold || !settingsState.quickShape) return;
+      if (shapePointerType === 'mouse' && !settingsState.quickShapeMouse) return;
       const shape = recognizeShape(shapePts, lastShift);
       if (!shape) return;
       // The stroke became a shape: moving or resizing it is not drawing.
@@ -8292,7 +8304,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.moveTo(pts[0].x, pts[0].y);
         for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
         ctx.closePath();
-        ctx.fill('evenodd');
+        if (fillStroke.erase) {
+          // Lasso Erase: a light veil and a dashed outline show the area that
+          // goes, without painting a colour over it.
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.35 * fillStroke.opacity})`;
+          ctx.fill('evenodd');
+          ctx.lineWidth = 1;
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+          ctx.stroke();
+          ctx.lineDashOffset = 4.5;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.stroke();
+        } else {
+          ctx.fill('evenodd');
+        }
       }
       ctx.restore();
     };
@@ -10056,6 +10082,29 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (tool === 'fill') {
+          fillCancelled = false;
+          // Lasso Fill / Lasso Erase (v0.258.0): draw a freehand shape; on
+          // release the inside fills with the colour (or is erased), one undo.
+          // The same silhouette fill as the brush's Fill mode.
+          if (toolState.fillMethod !== 'bucket') {
+            const erase = toolState.fillMethod === 'lasso-erase';
+            if (erase && findLayerMeta(documentState.activeLayerId ?? '')?.alphaLock) {
+              flashNotice('Alpha lock is on — Lasso Erase cannot erase this layer.');
+              return;
+            }
+            const hex = currentHex();
+            fillStroke = {
+              pts: [toDocRaw(e.clientX, e.clientY)],
+              color: hexToRgb01(hex),
+              sym: strokeSymmetry(),
+              opacity: toolState.lassoOpacity,
+              erase,
+              antialias: toolState.lassoAntialias,
+            };
+            if (!erase) pushRecent(hex);
+            markDirty();
+            return;
+          }
           // Tone mode: deposit a screentone layer masked to the region rather
           // than paint. Same click, tolerance and grow — it is a bucket fill in
           // every way that matters, so it rides the Fill tool.
@@ -10161,6 +10210,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             shapeCtx = { kind: 'smudge', size: smSize, opacity: strength, color: null, dab, sym };
             shapePts = [p];
             startPressure(fp.x, fp.y, fp.pressure);
+            shapePointerType = e.pointerType;
             armShapeHold();
           }
           markDirty();
@@ -10197,6 +10247,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // silhouette. Collect the raw path; a live preview renders on the overlay
         // and the fill commits on release. Eraser keeps its normal behaviour.
         if (tool === 'brush' && toolState.fillShapeMode) {
+          fillCancelled = false;
           const hex = currentHex();
           fillStroke = {
             pts: [toDocRaw(e.clientX, e.clientY)],
@@ -10264,6 +10315,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             shapeCtx = { kind: 'smudge', size: eb.size, opacity: wetStrength, color: wetColor, wet, sym };
             shapePts = [p];
             startPressure(fp.x, fp.y, fp.pressure);
+            shapePointerType = e.pointerType;
             armShapeHold();
           }
           markDirty();
@@ -10320,6 +10372,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             armSnap({ x: fp.x, y: fp.y });
             // Arm QuickShape: collect points; a hold snaps them to a shape.
             shapePts = [{ x: fp.x, y: fp.y }];
+            shapePointerType = e.pointerType;
             armShapeHold();
           }
         }
@@ -10692,11 +10745,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         snapCurve = null;
         perspLine = null; // the active line (last restroke) commits via endStroke below
         perspArc = null;
+        // Esc dropped the lasso mid-drag: this release commits nothing.
+        if (fillCancelled) {
+          fillCancelled = false;
+          return;
+        }
         // Fill mode: commit the solid silhouette (needs 3+ points to enclose area).
         if (fillStroke) {
           const fs = fillStroke;
           fillStroke = null;
-          if (fs.pts.length >= 3) engine.fillShape(fs.pts, fs.color, fs.sym, fs.opacity);
+          if (fs.pts.length >= 3) engine.fillShape(fs.pts, fs.color, fs.sym, fs.opacity, { erase: fs.erase, antialias: fs.antialias });
           markDirty();
           return;
         }
@@ -11874,6 +11932,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (e.key === 'Enter' && toolState.tool === 'vselect' && !activeNodeTarget() && selectedNow().length === 1) {
         e.preventDefault();
         vectorSelectionActions()?.toggleNodes();
+        return;
+      }
+      // Esc drops a Lasso Fill / Erase (or Fill mode) shape still being drawn.
+      if (e.key === 'Escape' && fillStroke) {
+        fillStroke = null;
+        fillCancelled = true;
+        e.preventDefault();
+        markDirty();
         return;
       }
       if (e.key === 'Escape' && toolState.tool === 'vselect' && activeCut()) {

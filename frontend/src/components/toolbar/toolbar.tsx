@@ -237,6 +237,10 @@ import {
   setFillCloseGap,
   toggleFillTone,
   toggleFillWash,
+  setFillMethod,
+  setLassoOpacity,
+  toggleLassoAntialias,
+  type FillMethod,
   setWash,
   setLiquifyMode,
   setLiquifyStrength,
@@ -3523,92 +3527,131 @@ const Toolbar: Component<{
               </Show>
 
               <Show when={toolState.tool === 'fill'}>
-                <label class="toolbar__control" data-tip="Fill tolerance">
-                  Tolerance
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={Math.round(toolState.fillTolerance * 100)}
-                    onInput={(e) => setFillTolerance(Number(e.currentTarget.value) / 100)}
-                  />
-                  <span class="toolbar__value">{Math.round(toolState.fillTolerance * 100)}</span>
-                </label>
                 <label
                   class="toolbar__control"
-                  data-tip="Close gaps: openings up to this size in the lines count as closed, so the fill does not leak out of a shape that is not quite shut (0 = off). Also applies to ColorDrop."
+                  data-tip="Bucket fills the area you tap. Lasso Fill fills a shape you draw; Lasso Erase erases inside it. One undo each."
                 >
-                  Close gaps
-                  <input
-                    type="range"
-                    min="0"
-                    max={MAX_CLOSE_GAP}
-                    value={toolState.fillCloseGap}
-                    onInput={(e) => setFillCloseGap(Number(e.currentTarget.value))}
-                    aria-label="Close gaps"
-                  />
-                  <span class="toolbar__value">{toolState.fillCloseGap > 0 ? `${toolState.fillCloseGap}px` : 'Off'}</span>
+                  Method
+                  <select
+                    value={toolState.fillMethod}
+                    onChange={(e) => setFillMethod(e.currentTarget.value as FillMethod)}
+                    aria-label="Fill method"
+                  >
+                    <option value="bucket">Bucket</option>
+                    <option value="lasso">Lasso Fill</option>
+                    <option value="lasso-erase">Lasso Erase</option>
+                  </select>
                 </label>
-                <label class="toolbar__control" data-tip="Fill with a screentone layer instead of colour">
-                  <input
-                    type="checkbox"
-                    checked={toolState.fillTone}
-                    onChange={(e) => toggleFillTone(e.currentTarget.checked)}
-                  />
-                  Tone
-                </label>
-                <label class="toolbar__control" data-tip="Flood a watercolour wash that spreads from where you tap, then blooms and dries">
-                  <input
-                    type="checkbox"
-                    checked={toolState.fillWash}
-                    onChange={(e) => toggleFillWash(e.currentTarget.checked)}
-                  />
-                  Wash
-                </label>
-                <Show when={toolState.fillWash}>
-                  {(() => {
-                    const slider = (key: 'water' | 'pigment' | 'grade' | 'soft' | 'speed', label: string, tip: string) => (
-                      <label class="toolbar__control" data-tip={tip}>
-                        {label}
-                        <input
-                          type="range"
-                          min="0"
-                          max="100"
-                          aria-label={`Wash ${label.toLowerCase()}`}
-                          value={Math.round(toolState.wash[key] * 100)}
-                          onInput={(e) => setWash({ [key]: Number(e.currentTarget.value) / 100 })}
-                        />
-                        <span class="toolbar__value">{Math.round(toolState.wash[key] * 100)}</span>
-                      </label>
-                    );
-                    return (
-                      <>
-                        <label class="toolbar__control" data-tip="Wet the area with clear water, then paint into it wet-in-wet: colour blooms across the wet area and stops at its edge">
+                <Show when={toolState.fillMethod !== 'bucket'}>
+                  <label class="toolbar__control" data-tip="How strongly the shape fills (or erases)">
+                    Opacity
+                    <input
+                      type="range"
+                      min="1"
+                      max="100"
+                      value={Math.round(toolState.lassoOpacity * 100)}
+                      onInput={(e) => setLassoOpacity(Number(e.currentTarget.value) / 100)}
+                      aria-label="Lasso opacity"
+                    />
+                    <span class="toolbar__value">{Math.round(toolState.lassoOpacity * 100)}%</span>
+                  </label>
+                  <label class="toolbar__control" data-tip="Smooth the shape's edge. Off: a hard pixel edge, for flats and pixel art.">
+                    <input
+                      type="checkbox"
+                      checked={toolState.lassoAntialias}
+                      onChange={(e) => toggleLassoAntialias(e.currentTarget.checked)}
+                    />
+                    Anti-alias
+                  </label>
+                </Show>
+                <Show when={toolState.fillMethod === 'bucket'}>
+                  <label class="toolbar__control" data-tip="Fill tolerance">
+                    Tolerance
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={Math.round(toolState.fillTolerance * 100)}
+                      onInput={(e) => setFillTolerance(Number(e.currentTarget.value) / 100)}
+                    />
+                    <span class="toolbar__value">{Math.round(toolState.fillTolerance * 100)}</span>
+                  </label>
+                  <label
+                    class="toolbar__control"
+                    data-tip="Close gaps: openings up to this size in the lines count as closed, so the fill does not leak out of a shape that is not quite shut (0 = off). Also applies to ColorDrop."
+                  >
+                    Close gaps
+                    <input
+                      type="range"
+                      min="0"
+                      max={MAX_CLOSE_GAP}
+                      value={toolState.fillCloseGap}
+                      onInput={(e) => setFillCloseGap(Number(e.currentTarget.value))}
+                      aria-label="Close gaps"
+                    />
+                    <span class="toolbar__value">{toolState.fillCloseGap > 0 ? `${toolState.fillCloseGap}px` : 'Off'}</span>
+                  </label>
+                  <label class="toolbar__control" data-tip="Fill with a screentone layer instead of colour">
+                    <input
+                      type="checkbox"
+                      checked={toolState.fillTone}
+                      onChange={(e) => toggleFillTone(e.currentTarget.checked)}
+                    />
+                    Tone
+                  </label>
+                  <label class="toolbar__control" data-tip="Flood a watercolour wash that spreads from where you tap, then blooms and dries">
+                    <input
+                      type="checkbox"
+                      checked={toolState.fillWash}
+                      onChange={(e) => toggleFillWash(e.currentTarget.checked)}
+                    />
+                    Wash
+                  </label>
+                  <Show when={toolState.fillWash}>
+                    {(() => {
+                      const slider = (key: 'water' | 'pigment' | 'grade' | 'soft' | 'speed', label: string, tip: string) => (
+                        <label class="toolbar__control" data-tip={tip}>
+                          {label}
                           <input
-                            type="checkbox"
-                            checked={toolState.wash.waterOnly}
-                            onChange={(e) => setWash({ waterOnly: e.currentTarget.checked })}
+                            type="range"
+                            min="0"
+                            max="100"
+                            aria-label={`Wash ${label.toLowerCase()}`}
+                            value={Math.round(toolState.wash[key] * 100)}
+                            onInput={(e) => setWash({ [key]: Number(e.currentTarget.value) / 100 })}
                           />
-                          Water only
+                          <span class="toolbar__value">{Math.round(toolState.wash[key] * 100)}</span>
                         </label>
-                        {slider('water', 'Water', 'How wet the wash is: wetter spreads and blooms more')}
-                        <Show when={!toolState.wash.waterOnly}>
-                          {slider('pigment', 'Pigment', 'How strong the colour is at the tap')}
-                          {slider('grade', 'Graded', 'Fade the wash out towards the far side of the area (a graded wash)')}
-                        </Show>
-                        {slider('soft', 'Soft', 'Feather the wash inside the edge of the area')}
-                        {slider('speed', 'Speed', 'How fast the wash spreads')}
-                        <label class="toolbar__control" data-tip="Find the area in everything you can see (line art on another layer), not only this layer">
-                          <input
-                            type="checkbox"
-                            checked={toolState.wash.sampleAll}
-                            onChange={(e) => setWash({ sampleAll: e.currentTarget.checked })}
-                          />
-                          All layers
-                        </label>
-                      </>
-                    );
-                  })()}
+                      );
+                      return (
+                        <>
+                          <label class="toolbar__control" data-tip="Wet the area with clear water, then paint into it wet-in-wet: colour blooms across the wet area and stops at its edge">
+                            <input
+                              type="checkbox"
+                              checked={toolState.wash.waterOnly}
+                              onChange={(e) => setWash({ waterOnly: e.currentTarget.checked })}
+                            />
+                            Water only
+                          </label>
+                          {slider('water', 'Water', 'How wet the wash is: wetter spreads and blooms more')}
+                          <Show when={!toolState.wash.waterOnly}>
+                            {slider('pigment', 'Pigment', 'How strong the colour is at the tap')}
+                            {slider('grade', 'Graded', 'Fade the wash out towards the far side of the area (a graded wash)')}
+                          </Show>
+                          {slider('soft', 'Soft', 'Feather the wash inside the edge of the area')}
+                          {slider('speed', 'Speed', 'How fast the wash spreads')}
+                          <label class="toolbar__control" data-tip="Find the area in everything you can see (line art on another layer), not only this layer">
+                            <input
+                              type="checkbox"
+                              checked={toolState.wash.sampleAll}
+                              onChange={(e) => setWash({ sampleAll: e.currentTarget.checked })}
+                            />
+                            All layers
+                          </label>
+                        </>
+                      );
+                    })()}
+                  </Show>
                 </Show>
               </Show>
 
