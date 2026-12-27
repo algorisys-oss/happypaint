@@ -55,3 +55,14 @@ export function TextPathIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** Distort (v0.261.0): a grid bent out of square, with corner points. */
+export function DistortIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <path d="M4 5 Q12 1 20 5 Q23 12 19 20 Q12 17 5 20 Q1 12 4 5Z" />
+      <path d="M12 3.2 Q14 11 12 18.3" stroke-width="1.5" />
+      <path d="M2.6 12.5 Q12 10 21.2 12.5" stroke-width="1.5" />
+    </Svg>
+  );
+}

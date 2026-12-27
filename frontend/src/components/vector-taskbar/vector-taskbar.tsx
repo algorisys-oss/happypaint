@@ -25,6 +25,7 @@ import {
 } from '../../state/vector-selection-store';
 import { setShapeMenuAt } from '../../state/shape-ops-store';
 import { vectorSpecBounds } from '../../engine/vector/vector-paths';
+import { envelopeOf } from '../../engine/vector/envelope';
 import { documentToScreen } from '../../utils/coords';
 
 const ICON = 16;
@@ -74,21 +75,27 @@ export const VectorTaskBar: Component = () => {
     const vp = { ...viewportState };
     const view = { width: r.width, height: r.height };
     const doc = { width: documentState.docWidth, height: documentState.docHeight };
+    const distort = toolState.vselectMode === 'distort';
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const i of selected()) {
       const spec = m.paths?.[i];
       const b = spec ? vectorSpecBounds(spec) : null;
       if (!b) continue;
-      for (const [px, py] of [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]]) {
+      // Distort (v0.261.0): its grid points can sit outside the outline.
+      const grid = distort ? (envelopeOf(spec!)?.pts ?? []).map((q) => [q.x, q.y]) : [];
+      for (const [px, py] of [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height], ...grid]) {
         const p = documentToScreen({ x: px, y: py }, vp, view, doc);
         x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
       }
     }
     if (!Number.isFinite(x0)) return null;
-    const barH = matchMedia('(pointer: coarse)').matches ? 52 : 40;
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const barH = coarse ? 52 : 40;
+    // Distort: clear of a finger aimed at a grid point (it reaches 16 px).
+    const gap = distort ? GAP + (coarse ? 20 : 10) : GAP;
     const cx = r.left + (x0 + x1) / 2;
-    let top = r.top + y1 + GAP;
-    if (top + barH > r.bottom - 4) top = r.top + y0 - GAP - barH;
+    let top = r.top + y1 + gap;
+    if (top + barH > r.bottom - 4) top = r.top + y0 - gap - barH;
     top = Math.max(r.top + 4, Math.min(r.bottom - barH - 4, top));
     return { cx: Math.max(r.left + 8, Math.min(r.right - 8, cx)), top, left: r.left + 8, right: r.right - 8 };
   });

@@ -24,6 +24,7 @@
 
 import { affinePathSpec, flattenSubpath, type PathAnchor, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
 import { mapPaints } from './appearance';
+import { affineEnvelope, type EnvelopeEffect } from './envelope';
 
 type Rgb = [number, number, number];
 
@@ -52,7 +53,8 @@ export interface ShadowEffect {
   hidden?: boolean;
 }
 
-export type ShapeEffect = RoughenEffect | ShadowEffect;
+/** Free Distort / Perspective / Envelope (v0.261.0, `envelope.ts`). */
+export type ShapeEffect = RoughenEffect | ShadowEffect | EnvelopeEffect;
 
 export const ROUGHEN_DEFAULT: Omit<RoughenEffect, 'seed'> = { kind: 'roughen', size: 5, detail: 10, smooth: false };
 export const SHADOW_DEFAULT: ShadowEffect = { kind: 'shadow', dx: 7, dy: 7, blur: 5, color: [0, 0, 0], opacity: 0.75 };
@@ -170,12 +172,15 @@ export function roughenSubpaths(subs: readonly Subpath[], e: RoughenEffect): Sub
 
 /** Effects under an affine map whose linear part is (a b c d): lengths scale
  *  by k = √|det|, the shadow's offset takes the linear map. */
-export function affineEffects(list: readonly ShapeEffect[], m: { a: number; b: number; c: number; d: number }): ShapeEffect[] {
+export function affineEffects(list: readonly ShapeEffect[], m: { a: number; b: number; c: number; d: number; e?: number; f?: number }): ShapeEffect[] {
   const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
   return list.map((e) =>
     e.kind === 'roughen'
       ? { ...e, size: e.size * k }
-      : { ...e, dx: m.a * e.dx + m.c * e.dy, dy: m.b * e.dx + m.d * e.dy, blur: e.blur * k, color: [...e.color] as Rgb },
+      : e.kind === 'envelope'
+        ? // The lattice moves with the shape, translation included (v0.261.0).
+          affineEnvelope(e, { a: m.a, b: m.b, c: m.c, d: m.d, e: m.e ?? 0, f: m.f ?? 0 })
+        : { ...e, dx: m.a * e.dx + m.c * e.dy, dy: m.b * e.dx + m.d * e.dy, blur: e.blur * k, color: [...e.color] as Rgb },
   );
 }
 

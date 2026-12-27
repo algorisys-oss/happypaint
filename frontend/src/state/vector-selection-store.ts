@@ -329,6 +329,16 @@ export interface VectorSelectionActions {
   /** The selected shapes' own opacity (0–1) and blend mode (v0.260.0), one
    *  undo step. 1 and normal clear the field, so the shape saves as before. */
   setShapeLook(patch: { opacity?: number; blend?: import('../engine/stroke/bezier-path').ShapeBlend }): boolean;
+  /** Distort (v0.261.0): the selection's shared envelope (mode and cells),
+   *  or null when the selected shapes have none in common. */
+  distortInfo(): { mode: import('../engine/vector/envelope').EnvelopeMode; rows: number; cols: number } | null;
+  /** Change the selection's envelope to another mode / cell count, keeping
+   *  its look as far as the new lattice can; one undo step. */
+  relatticeDistort(mode: import('../engine/vector/envelope').EnvelopeMode, rows: number, cols: number): boolean;
+  /** Take the envelope off the selected shapes (back to their own outline). */
+  resetDistort(): boolean;
+  /** Make the distortion real points (Illustrator's Expand); one undo step. */
+  expandDistort(): boolean;
   /** Shape Builder on or off for the selection (two or more shapes). */
   toggleShapeBuilder(): void;
   /** Combine the selection (Unite, Minus Front, Intersect, Exclude, Divide). */

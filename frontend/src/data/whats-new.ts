@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.261.0',
+    date: '2026-12-27',
+    title: 'Distort vector shapes',
+    items: [
+      'New: Distort in the vector Modify group. Drag a point of the grid over the selected shapes to bend them.',
+      'Three kinds: Free distort (four corners), Perspective (straight lines stay straight, for signs and floors at an angle) and Mesh (a grid of up to 8 × 8 points that bends smoothly).',
+      'It stays editable: move or resize the shape and the distortion comes along; change the grid later, Reset it, or Expand it to plain points.',
+    ],
+  },
+  {
     version: '0.260.1',
     date: '2026-12-27',
     title: 'Shapes keep their opacity when moved',

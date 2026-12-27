@@ -13,6 +13,7 @@ import { SAME_KINDS, selectSame as sameAs } from '../../engine/vector/select-sam
 import { mergeNotice } from '../../engine/vector/merge-vectors';
 import { deleteSelectedText, noteTextEditorOpen, setTextEditorHooks } from '../../state/text-delete-action';
 import { rng as rngFrom } from '../../engine/vector/effects';
+import { boxFrame, envelopeOf, flatEnvelope, latticeLines, relattice, withEnvelope, withoutEnvelope, type EnvelopeEffect } from '../../engine/vector/envelope';
 import { dabDiameterAt } from '../../engine/brush/brush-engine';
 import { requireFeature, requireLayerRoom } from '../../state/features';
 import type { Component } from 'solid-js';
@@ -33,7 +34,7 @@ import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from 
 import { setGlobalSwatchesView } from '../../state/swatch-store';
 import { collectColors, remapColors } from '../../engine/vector/recolor-artwork';
 import { cleanWidths, locateOnStroke, pointAlong, removeWidthPoint, setWidthPoint, widthAt, withWidths, WIDTH_PROFILES } from '../../engine/vector/stroke-width';
-import { allCorners, centreDistance, cornerInfo, geometryOf, radiusAtDistance, setCornerRadius, type CornerInfo } from '../../engine/vector/live-corners';
+import { allCorners, bakeCorners, centreDistance, cornerInfo, geometryOf, radiusAtDistance, setCornerRadius, type CornerInfo } from '../../engine/vector/live-corners';
 import { applySwatch as applySwatchTo, linkedSwatch, newSwatchId, nextSwatchName, recolorLinked, sameColor, type GlobalSwatch } from '../../engine/vector/global-swatches';
 import { objectsInRect } from '../../engine/vector/object-ops';
 import { clipInfo, expandToUnits, flattenIds, groupAbove, inScope, lockedShapeIds, scopeItems, unitGroupOf, unitsOf, type VectorNode } from '../../engine/vector/vector-tree';
@@ -5324,6 +5325,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       tool?: 'rotate' | 'scale' | 'reflect';
       origin?: Pt;
     } | null = null;
+    /** Distort (v0.261.0): a drag on one lattice point of the selection's
+     *  envelope. `env` is what the drag shows now. */
+    let vselDistort: {
+      layerId: string;
+      pt: number;
+      start: Pt;
+      env0: EnvelopeEffect;
+      env: EnvelopeEffect;
+      base: { index: number; spec: PathSpec }[];
+      moved: boolean;
+    } | null = null;
     /** Transform Again (Ctrl+D, v0.252.11): the last transform of the selection. */
     let againStep: AgainStep | null = null;
     const rememberMap = (map: Affine, base: { spec: PathSpec }[], copy: boolean): void => {
@@ -5630,6 +5642,28 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       vselOrigin && vselOrigin.layerId === layerId && vselOrigin.key === sel.join(',')
         ? vselOrigin.p
         : { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    /**
+     * Distort (v0.261.0): the lattice the selection shows. The selected
+     * shapes' shared envelope (all with the same one, or one group), else a
+     * new flat one over their undistorted box in the toolbar's mode, not
+     * stored until a point is dragged.
+     */
+    const distortLattice = (): { layerId: string; sel: number[]; env: EnvelopeEffect; stored: boolean } | null => {
+      const v = activeVector();
+      const sel = v ? selectedNow() : [];
+      if (!v || !sel.length) return null;
+      if (vselDistort && vselDistort.layerId === v.id) return { layerId: v.id, sel, env: vselDistort.env, stored: true };
+      const specs = sel.map((i) => livePath(v, i));
+      const envs = specs.map((sp) => envelopeOf(sp));
+      const first = envs[0];
+      const same = (e: EnvelopeEffect | null) =>
+        !!e && !!first && (e === first || (!!first.group && e.group === first.group) || JSON.stringify([e.frame, e.pts, e.mode]) === JSON.stringify([first.frame, first.pts, first.mode]));
+      if (first && envs.every(same)) return { layerId: v.id, sel, env: first, stored: true };
+      const box = geometryBox(specs.map(withoutEnvelope));
+      if (!box) return null;
+      const frame = boxFrame({ x: box.x, y: box.y, w: box.width, h: box.height });
+      return { layerId: v.id, sel, env: flatEnvelope(frame, toolState.distortMode, toolState.distortRows, toolState.distortCols), stored: false };
+    };
     const unpickable = (v: { tree?: VectorNode[]; paths: PathSpec[] }): Set<string> => {
       const out = lockedShapeIds(v.tree);
       for (const id of clipInfo(v.tree)?.hiddenIds ?? []) out.add(id);
@@ -5807,6 +5841,41 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      if (mode === 'distort') {
+        // Distort (v0.261.0): a press on a lattice point bends the selection;
+        // anywhere else selects as Select Shape does.
+        const t = distortLattice();
+        if (t && !locked) {
+          const r = (VSEL_HANDLE_PX * (e.pointerType === 'touch' ? 2 : 1.25)) / viewportState.scale;
+          let best = -1;
+          let bd = Infinity;
+          t.env.pts.forEach((p, k) => {
+            const dd = Math.hypot(p.x - at.x, p.y - at.y);
+            if (dd <= r && dd < bd) {
+              bd = dd;
+              best = k;
+            }
+          });
+          if (best >= 0) {
+            beginPathEdit(v.id);
+            const group = t.env.group ?? (t.sel.length > 1 ? (crypto.randomUUID?.() ?? `env-${Math.random().toString(36).slice(2, 10)}`) : undefined);
+            const env0: EnvelopeEffect = { ...t.env, ...(group ? { group } : {}), pts: t.env.pts.map((p) => ({ x: p.x, y: p.y })), frame: { ...t.env.frame } };
+            vselDistort = {
+              layerId: v.id,
+              pt: best,
+              start: at,
+              env0,
+              env: env0,
+              base: t.sel.map((index) => ({ index, spec: structuredClone(unwrap(v.paths[index])) })),
+              moved: false,
+            };
+            markDirty();
+            return;
+          }
+        } else if (!t && hitTestSpecs(v.paths, at, 6 / viewportState.scale) < 0) {
+          flashNotice('Distort: select shapes first, then drag a point of the grid over them', 2600);
+        }
+      }
       if (mode === 'rotate' || mode === 'scale' || mode === 'reflect') {
         const sel = selectedNow();
         if (!sel.length) {
@@ -5952,7 +6021,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (vselDblPending) vselLastTap = null;
       // The selection's handles: scale from a corner or an edge, or rotate
       // from the knob. Hidden while its points are being edited.
-      const box = nt ? null : vselBox();
+      const box = nt || mode === 'distort' ? null : vselBox();
       if (box && !locked) {
         const handle = handleAt(box, at, VSEL_HANDLE_PX / viewportState.scale, VSEL_KNOB_PX / viewportState.scale);
         if (handle) {
@@ -6109,6 +6178,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           breakSmooth: e.altKey,
         });
         previewPathObject(d.layerId, d.index, d.preview);
+        markDirty();
+        return;
+      }
+      if (vselDistort) {
+        const d = vselDistort;
+        const p = toDocRaw(e.clientX, e.clientY);
+        const dx = p.x - d.start.x;
+        const dy = p.y - d.start.y;
+        if (!d.moved && Math.hypot(dx, dy) * viewportState.scale < 2) return;
+        d.moved = true;
+        d.env = { ...d.env0, pts: d.env0.pts.map((q, k) => (k === d.pt ? { x: q.x + dx, y: q.y + dy } : q)) };
+        vselLive = new Map(d.base.map((b) => [b.index, withEnvelope(b.spec, d.env)]));
+        previewPathObjects(d.layerId, vselLive);
         markDirty();
         return;
       }
@@ -6401,6 +6483,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (dbl) {
         if (vselMove) cancelPathEdit(vselMove.layerId);
         if (vselXform) cancelPathEdit(vselXform.layerId);
+        if (vselDistort) cancelPathEdit(vselDistort.layerId);
+        vselDistort = null;
         vselMove = null;
         vselLive = null;
         endSmart();
@@ -6463,6 +6547,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const b = vselBrush;
         vselBrush = null;
         endPathBrush(b);
+        markDirty();
+        return;
+      }
+      if (vselDistort) {
+        const d = vselDistort;
+        vselDistort = null;
+        vselLive = null;
+        if (d.moved) commitPathEdit(d.layerId, d.base.map((b) => b.index));
+        else cancelPathEdit(d.layerId);
         markDirty();
         return;
       }
@@ -7499,6 +7592,25 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
           return out.opacity === spec.opacity && out.blend === spec.blend ? spec : out;
         }),
+      distortInfo: () => {
+        void documentState.layers; // track edits
+        const t = distortLattice();
+        return t?.stored ? { mode: t.env.mode, rows: t.env.rows, cols: t.env.cols } : null;
+      },
+      relatticeDistort: (mode, rows, cols) => {
+        const t = distortLattice();
+        if (!t?.stored) return false;
+        const next = relattice(t.env, mode, rows, cols);
+        return editVSelectionAt(t.sel, (spec) => (envelopeOf(spec) ? withEnvelope(spec, next) : spec));
+      },
+      resetDistort: () => editVSelectionAt(selectedNow(), (spec) => withoutEnvelope(spec)),
+      expandDistort: () =>
+        editVSelectionAt(selectedNow(), (spec) => {
+          if (!envelopeOf(spec)) return spec;
+          // The outline as drawn becomes the points: live corners and Roughen
+          // are under the envelope, so they are made real with it.
+          return bakeCorners(spec);
+        }),
       transformShapes: (map) => {
         const v = activeVector();
         const sel = selectedNow();
@@ -7943,6 +8055,37 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         drawCornerWidgets(ctx, spec);
         return;
       }
+      // Distort (v0.261.0): the lattice over the selection, its lines bent
+      // as the warp bends them, a handle on each point.
+      if (toolState.tool === 'vselect' && toolState.vselectMode === 'distort' && !vselMove?.moved) {
+        const t = distortLattice();
+        if (t && !findLayerMeta(v.id)?.locked) {
+          const view = viewSize();
+          const doc = docSize();
+          const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
+          ctx.save();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+          if (!t.stored) ctx.setLineDash([4, 3]);
+          for (const line of latticeLines(t.env)) {
+            ctx.beginPath();
+            line.map(toS).forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+          const hr = 4;
+          for (const p of t.env.pts.map(toS)) {
+            ctx.beginPath();
+            ctx.rect(p.x - hr, p.y - hr, hr * 2, hr * 2);
+            ctx.fillStyle = 'rgba(255,255,255,0.95)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(40,110,220,1)';
+            ctx.stroke();
+          }
+          ctx.restore();
+          return;
+        }
+      }
       // Alt-drag: the originals stay put; show where they are.
       if (vselMove?.copy && vselMove.moved) for (const b of vselMove.base) drawPathOutline(ctx, b.spec);
       const view = viewSize();
@@ -7970,7 +8113,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Cut mode, where a press cuts rather than scales).
       // Rotate / Scale / Reflect / Lasso / Type on a path (v0.259.1) take
       // every press, so the handles would only mislead.
-      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join'].includes(toolState.vselectMode);
+      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort'].includes(toolState.vselectMode);
       const box = vselMarquee || vselLasso || activeCut() || activeWidth() || handleFree ? null : vselBox();
       if (!box || findLayerMeta(v.id)?.locked) return;
       const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
@@ -10831,7 +10974,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePanelDrag(e);
           return;
         }
-        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           moveVSelect(e);
           return;
         }
@@ -11197,7 +11340,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPanelDrag();
           return;
         }
-        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           endVSelect();
           return;
         }
@@ -11358,11 +11501,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (artTool.active()) artTool.cancel();
         // A gesture took over mid-drag on the selection: put the shapes back.
-        if (vselMove || vselXform || vselMarquee || vselLasso || vselBrush || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselXform || vselDistort || vselMarquee || vselLasso || vselBrush || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           sbDrag = null;
           vselCut = null;
           vselAnchorBox = null;
-          const id = vselMove?.layerId ?? vselXform?.layerId ?? vselNodeDrag?.layerId ?? vselCornerDrag?.layerId ?? vselWidthDrag?.layerId ?? vselGradDrag?.layerId;
+          const id = vselMove?.layerId ?? vselXform?.layerId ?? vselDistort?.layerId ?? vselNodeDrag?.layerId ?? vselCornerDrag?.layerId ?? vselWidthDrag?.layerId ?? vselGradDrag?.layerId;
           vselCornerDrag = null;
           vselWidthDrag = null;
           vselGradDrag = null;
@@ -11370,6 +11513,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           vselLive = null;
           endSmart();
           vselXform = null;
+          vselDistort = null;
           vselNodeDrag = null;
           vselDblPending = null;
           vselMarquee = null;

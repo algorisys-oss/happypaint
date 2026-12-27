@@ -381,7 +381,17 @@ const EffectsSection: Component<{ spec: PathSpec }> = (props) => {
                     />
                   )}
                 </Show>
-                <span class="appearance-panel__label">{e.kind === 'shadow' ? 'Drop shadow' : 'Roughen'}</span>
+                <span class="appearance-panel__label">
+                  {e.kind === 'shadow'
+                    ? 'Drop shadow'
+                    : e.kind === 'roughen'
+                      ? 'Roughen'
+                      : e.mode === 'perspective'
+                        ? 'Perspective distort'
+                        : e.mode === 'mesh'
+                          ? `Mesh distort ${e.rows}×${e.cols}`
+                          : 'Free distort'}
+                </span>
                 <Show when={e.kind === 'roughen' && e}>
                   {(r) => (
                     <label class="appearance-panel__check" data-tip="Smooth: a wobbly edge instead of a jagged one">

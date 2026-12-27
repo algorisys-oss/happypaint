@@ -3,6 +3,7 @@ import { allStrokes, paintsOf } from './appearance';
 import { headReach, isHeadPart, paintGroups } from './arrowheads';
 import { jumpedShapes, jumpRadius, jumps } from './connector-jumps';
 import { geometryOf } from './live-corners';
+import { envelopeOf } from './envelope';
 import { roughenPad, shadowOf, withoutShadow, type ShadowEffect } from './effects';
 import { linearStops, periodicStops } from './gradient';
 import {
@@ -134,7 +135,10 @@ export function vectorSpecBounds(spec: PathSpec): { x: number; y: number; width:
     if (x > maxX) maxX = x;
     if (y > maxY) maxY = y;
   };
-  for (const sub of spec.subpaths) {
+  // A distortion (v0.261.0) can take the outline far past its own points:
+  // measure the drawn outline, which already has Roughen in it.
+  const env = !!envelopeOf(spec);
+  for (const sub of env ? geometryOf(spec) : spec.subpaths) {
     for (const a of sub.anchors) {
       add(a.x, a.y);
       if (a.inX !== undefined || a.inY !== undefined) add(a.x + (a.inX ?? 0), a.y + (a.inY ?? 0));
@@ -149,7 +153,7 @@ export function vectorSpecBounds(spec: PathSpec): { x: number; y: number; width:
   // A line jump (v0.255.0) bulges out of the line.
   if (jumps(spec)) reach = Math.max(reach, jumpRadius(spec.stroke?.size ?? 1) + (spec.stroke?.size ?? 1));
   // Roughen (v0.251.0) moves the drawn points by up to its size.
-  const pad = reach + roughenPad(spec) + 1;
+  const pad = reach + (env ? 0 : roughenPad(spec)) + 1;
   const own = { x: minX - pad, y: minY - pad, width: maxX - minX + 2 * pad, height: maxY - minY + 2 * pad };
   const sh = shadowOf(spec);
   if (!sh) return own;

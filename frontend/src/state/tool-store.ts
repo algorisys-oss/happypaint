@@ -9,6 +9,7 @@ import {
 } from '../engine/vector/shape-extra';
 import type { ShapeKind } from '../engine/stroke/shape-tool';
 import type { ConnectorRoute } from '../engine/vector/connectors';
+import { MAX_MESH, type EnvelopeMode } from '../engine/vector/envelope';
 import type { SelMode } from '../engine/selection/selection';
 import { recordUiAction } from './recording-store';
 import { syncBrushMemoryOnToolChange } from './brush-store';
@@ -56,7 +57,7 @@ export type Tool =
   | 'select-wand';
 
 export type { LiquifyMode };
-export type VselectMode = 'select' | 'direct' | 'group' | 'lasso' | 'rotate' | 'scale' | 'reflect' | 'typepath' | 'smooth' | 'erase' | 'join' | 'free';
+export type VselectMode = 'select' | 'direct' | 'group' | 'lasso' | 'rotate' | 'scale' | 'reflect' | 'typepath' | 'smooth' | 'erase' | 'join' | 'free' | 'distort';
 export type { ShapeKind };
 
 export function isSelectTool(tool: Tool): boolean {
@@ -196,6 +197,12 @@ const [state, setState] = createStore<{
    *  on a path puts text along it). Cut, Width and Shape Builder stay modes
    *  of their own (vector-selection-store). */
   vselectMode: VselectMode;
+  /** Distort (v0.261.0): the lattice a new distortion starts with — Free
+   *  (four corners, bilinear), Perspective (four corners, straight lines stay
+   *  straight) or Mesh (rows × cols cells). */
+  distortMode: EnvelopeMode;
+  distortRows: number;
+  distortCols: number;
   /** Shape tool's Pencil: how far (screen px) the fitted path may stray from
    *  the drawn one (0.5..20, v0.244.0). */
   pencilSmooth: number;
@@ -275,6 +282,9 @@ const [state, setState] = createStore<{
   gridCols: DEFAULT_GRID_DIV,
   gridRows: DEFAULT_GRID_DIV,
   vselectMode: 'select',
+  distortMode: 'free',
+  distortRows: 2,
+  distortCols: 2,
   pencilSmooth: DEFAULT_PENCIL_SMOOTH,
   pencilPressure: true,
   connectorRoute: 'elbow',
@@ -547,6 +557,13 @@ export function setGridRows(n: number): void {
 }
 export function setVselectMode(mode: VselectMode): void {
   setState('vselectMode', mode);
+}
+/** Distort's lattice for new distortions (v0.261.0); cells clamped 1..MAX_MESH. */
+export function setDistortLattice(mode: EnvelopeMode, rows?: number, cols?: number): void {
+  const clamp = (n: number) => Math.max(1, Math.min(MAX_MESH, Math.round(n) || 1));
+  setState('distortMode', mode);
+  if (rows !== undefined) setState('distortRows', clamp(rows));
+  if (cols !== undefined) setState('distortCols', clamp(cols));
 }
 /** Is Select Shape working as `mode`? */
 export const vselectIs = (mode: VselectMode): boolean => state.tool === 'vselect' && state.vselectMode === mode;

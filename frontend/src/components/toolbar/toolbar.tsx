@@ -54,6 +54,7 @@ import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Eraser from 'lucide-solid/icons/eraser';
 import Merge from 'lucide-solid/icons/merge';
 import Move3d from 'lucide-solid/icons/move-3d';
+import type { EnvelopeMode } from '../../engine/vector/envelope';
 import Pipette from 'lucide-solid/icons/pipette';
 import Waves from 'lucide-solid/icons/waves-horizontal';
 import Triangle from 'lucide-solid/icons/triangle';
@@ -292,12 +293,13 @@ import {
   toggleTransformUniform,
   toolState,
   setEyedropperSample,
+  setDistortLattice,
 } from '../../state/tool-store';
 import type { PathSpec } from '../../engine/stroke/bezier-path';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { canDeleteText, deleteSelectedText } from '../../state/text-delete-action';
 import { isExtraShapeKind, type ShapeKind, MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
-import { ArcIcon, SpiralIcon, TextPathIcon } from './vector-icons';
+import { ArcIcon, DistortIcon, SpiralIcon, TextPathIcon } from './vector-icons';
 import { dockHidden, openCustomiseDock } from '../../state/vector-dock-prefs';
 import {
   combosFor,
@@ -2374,6 +2376,7 @@ const Toolbar: Component<{
             { key: 'width', label: 'Width', tip: 'Width (Shift+W) — drag on a stroke to make it wider or thinner there', icon: () => <MoveHorizontal size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && widthing(), choose: () => { setTool('vselect'); setVselectMode('select'); if (!widthing()) vectorSelectionActions()?.toggleWidth(); } },
             { key: 'builder', label: 'Shape Builder', tip: 'Shape Builder (Shift+M) — select shapes, then drag across their pieces to merge them; Alt deletes pieces', icon: () => <ShapesIcon size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && shapeBuilderLayer() === documentState.activeLayerId, choose: () => { setTool('vselect'); setVselectMode('select'); if (shapeBuilderLayer() !== documentState.activeLayerId) vectorSelectionActions()?.toggleShapeBuilder(); } },
             { key: 'free', label: 'Free Transform', tip: 'Free Transform — drag a corner to resize, beyond it (or the top knob) to turn, a side handle across to stretch or along to slant (shear). Shift: keep proportions / scale or shear only · Alt: from the centre', icon: () => <Move3d size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'free', choose: () => pickVselMode('free') },
+            { key: 'distort', label: 'Distort', tip: 'Distort — drag a point of the grid over the selected shapes to bend them: Free (four corners), Perspective (four corners; straight lines stay straight) or Mesh (a grid of points). It stays editable: change or reset it later, or Expand it to plain points', icon: () => <DistortIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'distort', choose: () => pickVselMode('distort') },
             { key: 'rotate', label: 'Rotate', tip: 'Rotate — drag to turn the selected shapes about their centre; click first to set another centre. Shift: 15° steps', icon: () => <RotateCw size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'rotate', choose: () => pickVselMode('rotate') },
             { key: 'reflect', label: 'Reflect', tip: 'Reflect — drag to mirror the selected shapes across a line through their centre, pointing at the cursor; click first to move the line. Shift: 45° steps', icon: () => <FlipHorizontal2 size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'reflect', choose: () => pickVselMode('reflect') },
             { key: 'scale', label: 'Scale', tip: 'Scale — drag away from or towards the centre to grow or shrink the selected shapes; click first to set another centre. Shift: keep proportions', icon: () => <Scaling size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'scale', choose: () => pickVselMode('scale') },
@@ -2864,6 +2867,9 @@ const Toolbar: Component<{
                         ? `${vselCount()} selected`
                         : 'Click a shape'}
                   </span>
+                  <Show when={toolState.vselectMode === 'distort' && activeIsVector()}>
+                    <DistortOptions />
+                  </Show>
                   <Show when={vselCount() === 1}>
                     <button
                       class="button button--icon"
@@ -4763,3 +4769,52 @@ const Toolbar: Component<{
 };
 
 export default Toolbar;
+
+/**
+ * Distort's options (v0.261.0): the lattice kind and mesh size, and Reset /
+ * Expand for the selection's distortion. With a distortion selected, a new
+ * kind or size changes it (keeping its look as far as the new grid can);
+ * otherwise they set what the next distortion starts with.
+ */
+function DistortOptions() {
+  const info = () => vectorSelectionActions()?.distortInfo() ?? null;
+  const mode = (): EnvelopeMode => info()?.mode ?? toolState.distortMode;
+  const rows = () => info()?.rows ?? toolState.distortRows;
+  const cols = () => info()?.cols ?? toolState.distortCols;
+  const apply = (m: EnvelopeMode, r: number, c: number) => {
+    setDistortLattice(m, r, c);
+    if (info()) vectorSelectionActions()?.relatticeDistort(m, toolState.distortRows, toolState.distortCols);
+  };
+  return (
+    <>
+      <select
+        class="brush-panel__select"
+        value={mode()}
+        aria-label="Distort kind"
+        data-testid="distort-mode"
+        title="Free: four corners. Perspective: four corners, straight lines stay straight. Mesh: a grid of points"
+        onChange={(e) => apply(e.currentTarget.value as EnvelopeMode, rows(), cols())}
+      >
+        <option value="free">Free distort</option>
+        <option value="perspective">Perspective</option>
+        <option value="mesh">Mesh</option>
+      </select>
+      <Show when={mode() === 'mesh'}>
+        <label class="toolbar__control" data-tip="Mesh rows (1–8)">
+          Rows
+          <input class="toolbar__value toolbar__value--edit" type="number" min="1" max="8" step="1" value={rows()} data-testid="distort-rows" onChange={(e) => apply('mesh', Number(e.currentTarget.value), cols())} />
+        </label>
+        <label class="toolbar__control" data-tip="Mesh columns (1–8)">
+          Cols
+          <input class="toolbar__value toolbar__value--edit" type="number" min="1" max="8" step="1" value={cols()} data-testid="distort-cols" onChange={(e) => apply('mesh', rows(), Number(e.currentTarget.value))} />
+        </label>
+      </Show>
+      <button class="button" disabled={!info()} data-testid="distort-reset" data-tip="Reset: take the distortion off the selected shapes" onClick={() => vectorSelectionActions()?.resetDistort()}>
+        Reset
+      </button>
+      <button class="button" disabled={!info()} data-testid="distort-expand" data-tip="Expand: make the distorted outline the shape's own points (no longer editable as a distortion)" onClick={() => vectorSelectionActions()?.expandDistort()}>
+        Expand
+      </button>
+    </>
+  );
+}
