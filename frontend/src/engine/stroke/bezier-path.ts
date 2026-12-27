@@ -160,6 +160,14 @@ export interface PathGradient {
  * JSON (serializes like a TextSpec). The layer rasterizes it into its texture
  * for compositing while keeping the spec for re-editing (resolution-independent).
  */
+/** Blend modes a shape can take within its layer (v0.260.0): the ones a 2D
+ *  canvas, CSS `mix-blend-mode` and PDF `/BM` all have under one meaning. */
+export const SHAPE_BLENDS = [
+  'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn',
+  'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity',
+] as const;
+export type ShapeBlend = (typeof SHAPE_BLENDS)[number];
+
 export interface PathSpec {
   subpaths: Subpath[];
   stroke?: PathStrokeStyle;
@@ -192,6 +200,16 @@ export interface PathSpec {
    *  attach, each a point on the outline (subpath, segment, its t), so they
    *  follow anything done to the shape. Absent = none. */
   glue?: { sub: number; seg: number; t: number }[];
+  /** The whole shape's opacity, 0–1 (v0.260.0, Phase 2b; user approved the
+   *  field 2026-12-27). Fill, strokes, arrowheads and shadow are drawn
+   *  together, then put down at this opacity, so their overlaps do not show
+   *  darker. Absent = 1, as every shape before it. */
+  opacity?: number;
+  /** How the whole shape blends with the shapes below it on its layer
+   *  (v0.260.0). Absent = normal, as before. A layer is drawn on its own, so
+   *  a shape blends with its own layer only; the layer's blend mode blends
+   *  with the layers below. */
+  blend?: ShapeBlend;
   /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
   hidden?: boolean;
   /** Locked from the Layers panel: not selectable on the canvas. */

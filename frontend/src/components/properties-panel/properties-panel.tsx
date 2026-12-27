@@ -18,10 +18,12 @@ import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { AdjustmentEditor } from './adjustment-editor';
 import { LayerLookEditor } from './layer-look-editor';
+import { activeVectorSel, VectorProperties } from './vector-properties';
 import './properties-panel.css';
 
 /**
- * Properties — the selected adjustment layer's settings, in a panel of their
+ * Properties — the selected shapes on a vector layer (v0.260.0,
+ * vector-properties.tsx) and the selected adjustment layer's settings, in a panel of their
  * own (artist feedback round 25, v0.189.0; Photoshop's Properties panel). They
  * used to fill the Layers panel's footer, which crowded the layer list as soon
  * as an adjustment had a curve or a few sliders. Same dockable shell as Align:
@@ -118,6 +120,9 @@ export const PropertiesPanelBody: Component<{ docked?: boolean }> = (props) => (
     </div>
 
     <div class="properties-panel__body" data-testid="properties-body">
+      {/* A vector layer: the selected shapes first (v0.260.0), then the
+          layer's own look below. */}
+      <Show when={activeVectorSel()}>{(sel) => <VectorProperties sel={sel()} />}</Show>
       <Show when={activeAdjustment()?.id} keyed>
         {/* Keyed on the layer id: switching layers mounts a fresh editor, so
             one layer's undo baseline never leaks into the next. */}

@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.260.0',
+    date: '2026-12-27',
+    title: 'Properties for vector shapes',
+    items: [
+      'The Properties panel now follows the shapes you pick on a vector layer. Open it from the new sliders button on the shape task bar.',
+      'Type X, Y, W and H about a reference point to place and size shapes exactly, or an angle to turn them. Keep proportions, units and arithmetic work as in the Move tool.',
+      'Fill, Stroke (width, ends, corners, dashes, arrowheads, width profile) and corner radius in one place, with “Mixed” when the shapes differ.',
+      'Connector and symbol details, and the path operations (Offset, Outline, Simplify, Round Corners, Transform Each, Recolour Artwork and more) as buttons.',
+      'New: Opacity and Blend mode for each shape. Fill, stroke and arrowheads fade together, with no darker overlap, and a shape can Multiply, Screen, Overlay… with the shapes below it.',
+    ],
+  },
+  {
     version: '0.259.2',
     date: '2026-12-27',
     title: 'V selects shapes on a vector layer',

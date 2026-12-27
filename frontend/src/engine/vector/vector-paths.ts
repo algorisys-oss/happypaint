@@ -189,6 +189,7 @@ export interface VectorContext extends PathSink {
   createLinearGradient?(x0: number, y0: number, x1: number, y1: number): CanvasGradient;
   createRadialGradient?(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): CanvasGradient;
   globalAlpha?: number;
+  globalCompositeOperation?: string;
   // A drop shadow (v0.251.0) needs these; without them the shape is drawn
   // without its shadow.
   canvas?: { width: number; height: number };
@@ -297,6 +298,11 @@ export function drawVectorSpecs(
       ctx.restore();
       continue;
     }
+    // The shape's own opacity and blend mode (v0.260.0): drawn as one image.
+    if (parts === 'all' && isolatesShape(spec)) {
+      drawIsolated(ctx, spec);
+      continue;
+    }
     const sh = parts === 'all' ? shadowOf(spec) : null;
     if (sh && drawWithShadow(ctx, spec, sh)) continue;
     // An appearance stack (v0.250.0) draws as its parts, bottom first; a
@@ -372,6 +378,89 @@ function drawGroup(ctx: VectorContext, group: readonly PathSpec[], opacity: numb
   );
   ctx.restore();
   return true;
+}
+
+/** Does the shape need drawing as one image: its own opacity below 1, or a
+ *  blend mode (v0.260.0)? */
+export function isolatesShape(spec: PathSpec): boolean {
+  return (spec.opacity !== undefined && spec.opacity < 1) || (!!spec.blend && spec.blend !== 'normal');
+}
+
+/** The shape without its own opacity and blend. */
+export function withoutShapeLook(spec: PathSpec): PathSpec {
+  const { opacity: _o, blend: _b, ...rest } = spec;
+  return rest;
+}
+
+let isoScratch: HTMLCanvasElement | OffscreenCanvas | null = null;
+
+/**
+ * A shape with its own opacity or blend mode (v0.260.0): everything it
+ * paints (fills, strokes, arrowheads, shadow) goes into a scratch canvas the
+ * size of its bounds on the device, then that image is drawn at the shape's
+ * opacity with its blend mode. A context that cannot (a test fake) draws the
+ * shape at its opacity, part by part.
+ */
+function drawIsolated(ctx: VectorContext, spec: PathSpec): void {
+  const plain = withoutShapeLook(spec);
+  const opacity = Math.max(0, Math.min(1, spec.opacity ?? 1));
+  if (opacity <= 0) return;
+  const op = spec.blend && spec.blend !== 'normal' ? spec.blend : 'source-over';
+  const fallback = () => {
+    if (ctx.save && ctx.restore) ctx.save();
+    if (ctx.globalAlpha !== undefined) ctx.globalAlpha *= opacity;
+    if (ctx.globalCompositeOperation !== undefined) ctx.globalCompositeOperation = op;
+    drawVectorSpecs(ctx, [plain]);
+    if (ctx.save && ctx.restore) ctx.restore();
+  };
+  if (!ctx.getTransform || !ctx.setTransform || !ctx.drawImage || !ctx.save || !ctx.restore || !ctx.canvas) return fallback();
+  const b0 = vectorSpecBounds(withoutShadow(plain));
+  if (!b0) return;
+  // A drop shadow reaches past the shape: by its offset and blur.
+  const sh = shadowOf(plain);
+  const pad = sh ? 1.5 * Math.max(0, sh.blur) + 2 : 2;
+  const b = sh
+    ? {
+        x: Math.min(b0.x, b0.x + sh.dx) - pad,
+        y: Math.min(b0.y, b0.y + sh.dy) - pad,
+        width: b0.width + Math.abs(sh.dx) + 2 * pad,
+        height: b0.height + Math.abs(sh.dy) + 2 * pad,
+      }
+    : { x: b0.x - pad, y: b0.y - pad, width: b0.width + 2 * pad, height: b0.height + 2 * pad };
+  const m = ctx.getTransform();
+  const xs = [b.x, b.x + b.width].flatMap((x) => [b.y, b.y + b.height].map((y) => m.a * x + m.c * y + m.e));
+  const ys = [b.x, b.x + b.width].flatMap((x) => [b.y, b.y + b.height].map((y) => m.b * x + m.d * y + m.f));
+  const x0 = Math.floor(Math.max(0, Math.min(...xs)));
+  const y0 = Math.floor(Math.max(0, Math.min(...ys)));
+  const x1 = Math.ceil(Math.min(ctx.canvas.width, Math.max(...xs)));
+  const y1 = Math.ceil(Math.min(ctx.canvas.height, Math.max(...ys)));
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w <= 0 || h <= 0) return;
+  if (w * h > 64e6) return fallback();
+  if (!isoScratch) {
+    if (typeof OffscreenCanvas !== 'undefined') isoScratch = new OffscreenCanvas(w, h);
+    else if (typeof document !== 'undefined') isoScratch = document.createElement('canvas');
+    else return fallback();
+  }
+  if (isoScratch.width < w || isoScratch.height < h) {
+    isoScratch.width = Math.max(isoScratch.width, w);
+    isoScratch.height = Math.max(isoScratch.height, h);
+  }
+  const sc = isoScratch.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (!sc) return fallback();
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.clearRect(0, 0, w, h);
+  sc.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0);
+  drawVectorSpecs(sc as unknown as VectorContext, [plain]);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = (ctx.globalAlpha ?? 1) * opacity;
+  ctx.globalCompositeOperation = op;
+  (ctx.drawImage as (i: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number) => void)(
+    isoScratch as CanvasImageSource, 0, 0, w, h, x0, y0, w, h,
+  );
+  ctx.restore();
 }
 
 /** Reused scratch canvas for drop shadows (one shape at a time). */

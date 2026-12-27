@@ -322,6 +322,13 @@ export interface VectorSelectionActions {
   typeOnPath(): void;
   /** Move shapes by index (the Align panel), one undo step; false if none moved. */
   moveShapes(offsets: Map<number, { dx: number; dy: number }>): boolean;
+  /** Map the selected shapes by one affine (the Properties panel's typed
+   *  X / Y / W / H / angle, v0.260.0), one undo step; Transform Again repeats
+   *  it. False if nothing changed. */
+  transformShapes(map: { a: number; b: number; c: number; d: number; e: number; f: number }): boolean;
+  /** The selected shapes' own opacity (0–1) and blend mode (v0.260.0), one
+   *  undo step. 1 and normal clear the field, so the shape saves as before. */
+  setShapeLook(patch: { opacity?: number; blend?: import('../engine/stroke/bezier-path').ShapeBlend }): boolean;
   /** Shape Builder on or off for the selection (two or more shapes). */
   toggleShapeBuilder(): void;
   /** Combine the selection (Unite, Minus Front, Intersect, Exclude, Divide). */

@@ -6,7 +6,7 @@ import { jumpedShapes } from '../engine/vector/connector-jumps';
 import { geometryOf } from '../engine/vector/live-corners';
 import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
 import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vector/vector-tree';
-import { clipLookup, vectorSpecBounds } from '../engine/vector/vector-paths';
+import { clipLookup, isolatesShape, vectorSpecBounds, withoutShapeLook } from '../engine/vector/vector-paths';
 import { invertAffine, linearStops } from '../engine/vector/gradient';
 import { DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isPlainStroke, subpathsToSvgD } from '../engine/vector/vector-paths';
 
@@ -126,6 +126,17 @@ export function gradientElement(id: string, g: PathGradient): string {
  * id; without it a gradient fill goes out as its first colour.
  */
 export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) => string, defineFilter?: DefineFilter): string {
+  // The shape's own opacity and blend mode (v0.260.0): a group around it, so
+  // its parts fade and blend as one.
+  if (isolatesShape(spec)) {
+    const inner = pathElement(withoutShapeLook(spec), defineGradient, defineFilter);
+    if (!inner) return '';
+    const a: string[] = [];
+    if (spec.opacity !== undefined && spec.opacity < 1) a.push(`opacity="${num(Math.max(0, spec.opacity))}"`);
+    const blend = spec.blend ? CSS_BLEND[spec.blend] : undefined;
+    if (blend) a.push(`style="mix-blend-mode:${blend}"`);
+    return a.length ? `<g ${a.join(' ')}>${inner}</g>` : inner;
+  }
   // A drop shadow (v0.251.0): the shape in a group with an feDropShadow
   // filter. Without `defineFilter` (no <defs> to put it in) it is left out.
   const sh = shadowOf(spec);

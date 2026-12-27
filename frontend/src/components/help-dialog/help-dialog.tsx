@@ -229,6 +229,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Bookmark (selection strip)', 'Saved selections — click a name to load it with the current mode (New / Add / Subtract / Intersect); the bin deletes it'],
       ['Ctrl/⌘ + click layer thumbnail', 'Select that layer’s pixels by opacity, soft (+Shift add · +Alt subtract · +Shift+Alt intersect)'],
       ['Ctrl/⌘ + click mask thumbnail', 'Load the mask as a soft selection — grey = partly selected (same modifiers)'],
+      ['Properties ▸ shapes (vector layer)', 'With shapes picked (Select Shape), type X / Y / W / H about the reference point, ∠ to turn; the shape’s own Opacity and Blend mode (with the shapes below on its layer); Fill, Stroke, Corners, connector and symbol details, and the path operations. The sliders button on the shape task bar opens it'],
       ['Properties ▸ Mask', 'Density (how strongly the mask hides) and Feather (soft edges) — non-destructive'],
       ['Properties ▸ Vector mask', 'Apply / Invert / Delete a vector mask (made with the Pen’s Create Vector Mask, or from a Photoshop file)'],
       ['Properties ▸ Knockout', 'Punch the layer’s shape through the layers under it — Shallow to below its group, Deep to the Background; lower the Fill to see the hole'],

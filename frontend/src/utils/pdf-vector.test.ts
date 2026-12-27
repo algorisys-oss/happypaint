@@ -74,6 +74,16 @@ describe('buildVectorPdf', () => {
     expect(t).toContain('/Group << /S /Transparency');
   });
 
+  test('a shape with its own opacity and Screen blend is a transparency group (v0.260.0)', async () => {
+    const t = await text(await buildVectorPdf([page([{ kind: 'vector', visible: true, opacity: 1, specs: [{ ...red, opacity: 0.25, blend: 'screen' }] }])]));
+    expect(t).toContain('/BM /Screen');
+    expect(t).toContain('/ca 0.25 /CA 0.25');
+    expect(t).toContain('/Group << /S /Transparency');
+    // Without them, the shape is drawn straight onto the page, as before.
+    const plain = await text(await buildVectorPdf([page([{ kind: 'vector', visible: true, opacity: 1, specs: [red] }])]));
+    expect(plain).not.toContain('/Subtype /Form');
+  });
+
   test('a translucent line with a head is one transparency group, drawn opaque inside', async () => {
     const line: PathSpec = {
       subpaths: [{ closed: false, anchors: [{ x: 110, y: 80, kind: 'corner' }, { x: 210, y: 80, kind: 'corner' }] }],

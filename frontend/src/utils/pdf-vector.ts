@@ -7,7 +7,7 @@ import { geometryOf } from '../engine/vector/live-corners';
 import type { GradientStop, PathGradient, PathSpec } from '../engine/stroke/bezier-path';
 import { segmentControls } from '../engine/stroke/bezier-path';
 import { linearStops, periodicStops } from '../engine/vector/gradient';
-import { clipLookup, DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT } from '../engine/vector/vector-paths';
+import { clipLookup, DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isolatesShape, withoutShapeLook } from '../engine/vector/vector-paths';
 import { clipInfo, type VectorNode } from '../engine/vector/vector-tree';
 import type { FontkitFont, FontkitGlyph } from 'fontkit';
 import { glyphHex, PdfFontSubset, writePdfFont } from './pdf-font';
@@ -314,6 +314,22 @@ class PageWriter {
   }
 
   async drawSpec(out: Content, spec: PathSpec): Promise<void> {
+    // The shape's own opacity and blend mode (v0.260.0): a transparency group
+    // drawn through ca / CA and BM, as a layer is.
+    if (isolatesShape(spec)) {
+      const plain = withoutShapeLook(spec);
+      const o = Math.max(0, Math.min(1, spec.opacity ?? 1));
+      if (o <= 0) return;
+      const form = await this.group(async (c) => this.drawSpec(c, plain));
+      const parts = [`/ca ${pdfNum(o)} /CA ${pdfNum(o)}`];
+      const bm = PDF_BLEND[spec.blend ?? ''];
+      if (bm) parts.push(`/BM /${bm}`);
+      const gs = this.gsState(out, parts.join(' '));
+      const name = this.name('F');
+      out.xobjects.set(name, form);
+      out.ops.push(`q /${gs} gs /${name} Do Q`);
+      return;
+    }
     // A drop shadow (v0.251.0): PDF has no blur, so a sharp copy goes under.
     if (spec.effects?.some((e) => e.kind === 'shadow')) {
       const copy = shadowCopy(spec);

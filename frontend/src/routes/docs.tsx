@@ -1538,8 +1538,27 @@ const Docs: Component = () => {
             rows={[
               { k: 'Open it', v: 'View menu → Properties; Edit settings… in the Layers panel footer; double-click an adjustment layer’s thumbnail. It also opens by itself when you add an adjustment layer.' },
               { k: 'Where it lives', v: 'Docked on the right, under Layers. Like every panel, drag its title to float it, dock it to either side, or drop it on another docked panel’s header to share a tab strip; fold it to its title with its chevron.' },
-              { k: 'What it shows', v: 'The settings of whichever adjustment layer is selected — select another and it follows. For a paint, text or path layer it says there is nothing to edit. A Gradient fill layer’s colours and shape are edited in the Colour panel (its Edit gradient… button takes you there).' },
+              { k: 'What it shows', v: 'The settings of whichever adjustment layer is selected — select another and it follows. For a vector layer it shows the selected shapes (below); for a paint or text layer, the layer’s own look. A Gradient fill layer’s colours and shape are edited in the Colour panel (its Edit gradient… button takes you there).' },
               { k: 'Editing', v: 'Changes show live; each slider drag, keyboard change or curve edit is one undo step.' },
+            ]}
+          />
+          <h3>Shapes on a vector layer</h3>
+          <p>
+            On a vector layer the panel shows the shapes picked with Select Shape (V) first, then the layer's
+            own settings below. Open it from the Properties button on the task bar under the selection (the
+            sliders icon), or from View → Properties. Every change is one undo step, the same as the options
+            bar and the canvas.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Transform', v: 'X and Y are the position of the reference point (the 3×3 grid: a corner, a side middle or the centre of the selection’s box); W and H its size. Type a value and press Enter: X / Y move the selection there, W / H resize it about the reference point, which stays put. Keep proportions makes a W change H by the same factor (and the other way round); it is the same setting as the Move tool’s. ∠ turns the selection by that many degrees, clockwise, about the reference point, then reads 0 again (shapes keep no angle of their own). Lengths are in the ruler units (View ▸ Units); type 10mm, 2in or 12pt for another, and arithmetic works: *2, 50%, 120+16. Transform Again (Ctrl+D) repeats the last typed change.' },
+              { k: 'Opacity & blend', v: 'The whole shape’s opacity (slider, or type a percentage) and blend mode. Opacity fades fill, strokes, arrowheads and shadow together, so where the stroke covers the fill it is not darker (Appearance’s per-paint opacity fades each part on its own). The blend mode — Multiply, Screen, Overlay, Darken, Lighten, Color Dodge, Color Burn, Hard Light, Soft Light, Difference, Exclusion, Hue, Saturation, Color, Luminosity — mixes the shape with the shapes below it on the same layer; the layer’s own blend mode (Layers panel) mixes the whole layer with the layers below. Mixed when the selected shapes differ. SVG and PDF export keep both.' },
+              { k: 'Fill', v: 'None, Solid, Linear or Radial gradient for every selected shape; Mixed when they differ. Recolour puts the current colours on them (stroke: foreground; fill: the Fill FG / BG swatch).' },
+              { k: 'Stroke', v: 'The options bar’s stroke controls, wrapped to the panel: Brush or Plain, and for Plain the width, ends, corners, dashes and arrowheads, plus a Width profile. They show the first selected shape’s stroke and change every selected shape.' },
+              { k: 'Corners', v: 'The radius of every corner of the selection, in pixels (0 = sharp); blank when they differ. The number after px is how many corners it acts on.' },
+              { k: 'Connector · Symbol', v: 'Only when the selection holds one. Connector: the route (Straight, Elbow, Curved) and line jumps. Symbol: its name, Edit (opens the symbol for editing) and Break link.' },
+              { k: 'Operations', v: 'Offset…, Outline stroke, Simplify…, Round corners…, Release clip, Release compound, Transform each…, Transform again, Recolour artwork… and Appearance…, plus Path ▾ for the whole Path menu (groups, clipping, compound paths, symbols, Select Same).' },
+              { k: 'On a tablet', v: 'Fields, lists and buttons are finger-sized on a touch screen. Dock the panel on either side or float it, as any panel.' },
             ]}
           />
         </section>

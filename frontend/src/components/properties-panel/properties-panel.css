@@ -176,3 +176,131 @@
 .blend-if-bar__tri.is-half:not(.is-left) {
   clip-path: polygon(50% 0, 100% 100%, 50% 100%);
 }
+
+/* ── Vector section (v0.260.0) ── */
+.vprops {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+}
+.vprops__head {
+  font-weight: 600;
+  font-size: 12px;
+}
+.vprops__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vprops__title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+.vprops__transform {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.vprops__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  flex: 1;
+  min-width: 0;
+}
+.vprops__field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+.vprops__field input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  padding: 2px 4px;
+}
+.vprops__field--wide {
+  max-width: 220px;
+}
+.vprops__field-name {
+  width: 14px;
+  text-align: right;
+  opacity: 0.8;
+}
+.vprops__field--wide .vprops__field-name {
+  width: auto;
+}
+.vprops__unit {
+  font-size: 11px;
+  opacity: 0.6;
+  white-space: nowrap;
+}
+.vprops__check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.vprops__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.vprops__label {
+  font-size: 12px;
+}
+/* The options bar's stroke controls, wrapped to the panel's width. */
+.vprops__stroke .vector-style {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.vprops__ops {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 4px;
+}
+.vprops__ops .button {
+  justify-content: flex-start;
+  text-align: left;
+}
+@media (pointer: fine) {
+  .vprops .button {
+    font-size: 12px;
+    padding: 3px 8px;
+    min-height: 26px;
+  }
+  .vprops select {
+    min-height: 26px;
+  }
+}
+@media (pointer: coarse) {
+  .vprops__field input,
+  .vprops select,
+  .vprops .button {
+    min-height: 44px;
+  }
+  .vprops__check input {
+    width: 22px;
+    height: 22px;
+  }
+}
+.vprops__slider {
+  flex: 1;
+  min-width: 80px;
+}
+.vprops__field--pct {
+  flex: 0 0 72px;
+}

@@ -7485,6 +7485,33 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         });
         markDirty();
       },
+      setShapeLook: (patch) =>
+        editVSelectionAt(selectedNow(), (spec) => {
+          const out = { ...spec };
+          if (patch.opacity !== undefined) {
+            const o = Math.max(0, Math.min(1, patch.opacity));
+            if (o >= 1) delete out.opacity;
+            else out.opacity = o;
+          }
+          if (patch.blend !== undefined) {
+            if (patch.blend === 'normal') delete out.blend;
+            else out.blend = patch.blend;
+          }
+          return out.opacity === spec.opacity && out.blend === spec.blend ? spec : out;
+        }),
+      transformShapes: (map) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length || findLayerMeta(v.id)?.locked) return false;
+        if (isIdentityMap(map)) return false;
+        const base = sel.map((i) => ({ index: i, spec: structuredClone(unwrap(v.paths[i])) as PathSpec }));
+        beginPathEdit(v.id);
+        previewPathObjects(v.id, new Map(base.map((b) => [b.index, affinePathSpec(structuredClone(b.spec), map)])));
+        commitPathEdit(v.id, sel);
+        rememberMap(map, base, false);
+        markDirty();
+        return true;
+      },
       moveShapes: (offsets) => {
         const v = activeVector();
         if (!v || findLayerMeta(v.id)?.locked) return false;

@@ -10,6 +10,8 @@ import SplinePointer from 'lucide-solid/icons/spline-pointer';
 import Spline from 'lucide-solid/icons/spline';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Ellipsis from 'lucide-solid/icons/ellipsis';
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
+import { revealPropertiesPanel } from '../../state/reveal-color-panel';
 import { documentState, findLayerMeta } from '../../state/document-store';
 import { toolState } from '../../state/tool-store';
 import { viewportState } from '../../state/viewport-store';
@@ -163,6 +165,15 @@ export const VectorTaskBar: Component = () => {
             </button>
             <button class="vector-taskbar__btn" aria-label="Delete" data-tip="Delete the selected shapes (Delete)" onClick={() => act()?.remove()}>
               <Trash2 size={ICON} />
+            </button>
+            <button
+              class="vector-taskbar__btn"
+              aria-label="Properties"
+              data-testid="vector-taskbar-properties"
+              data-tip="Properties — position, size, fill, stroke and corners of the selection, typed in"
+              onClick={() => revealPropertiesPanel()}
+            >
+              <SlidersHorizontal size={ICON} />
             </button>
             <button
               class="vector-taskbar__btn"
