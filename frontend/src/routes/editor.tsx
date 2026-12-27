@@ -37,6 +37,7 @@ import SwatchesPanel from '../components/swatches-panel/swatches-panel';
 import AppearancePanel from '../components/appearance-panel/appearance-panel';
 import { RecolorArtworkDialog } from '../components/vector-style/recolor-artwork-dialog';
 import { TransformEachDialog } from '../components/vector-style/transform-each-dialog';
+import { CustomiseDockDialog } from '../components/customise-dock/customise-dock-dialog';
 import { ImageTraceDialog } from '../components/vector-style/image-trace-dialog';
 import AnimationBar from '../components/animation-bar/animation-bar';
 import { animationState, seedAnimation } from '../state/animation-store';
@@ -1569,6 +1570,7 @@ const Editor: Component = () => {
                 <PathAmountDialog />
                 <RecolorArtworkDialog />
                 <TransformEachDialog />
+                <CustomiseDockDialog />
                 <ImageTraceDialog />
                 {/* Animation Assist transport (P1; the P2 timeline grows here). */}
                 <Show when={animationState.enabled}>

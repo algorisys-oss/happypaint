@@ -1,5 +1,5 @@
 import { createEffect, createSignal, on } from 'solid-js';
-import { addLayer, documentState, findLayerMeta, rasterizePathLayer } from './document-store';
+import { addLayer, createVectorLayer, documentState, findLayerMeta, rasterizePathLayer } from './document-store';
 import { setTool, toolAvailable, toolState, type Tool } from './tool-store';
 import { flashNoticeActions } from './ui-store';
 
@@ -124,6 +124,19 @@ export function offerPaintLayer(tool: Tool): void {
         setTool(tool);
       },
     },
+  ]);
+}
+
+/** Names for the vector-only Shape kinds (v0.259.1), for the offer below. */
+export const EXTRA_NAMES = { arc: 'The Arc', spiral: 'The Spiral', grid: 'The Rectangular Grid' } as const;
+
+/**
+ * A vector-only shape (Arc, Spiral, Grid) asked for on a paint layer: keep
+ * the paint layer as it is and offer a vector layer to draw it on.
+ */
+export function offerVectorLayer(name: string): void {
+  flashNoticeActions(`Paint layer — ${name} draws editable shapes on a vector layer`, [
+    { label: 'New vector layer above', run: () => void createVectorLayer() },
   ]);
 }
 

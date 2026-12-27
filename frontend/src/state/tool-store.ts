@@ -3,6 +3,10 @@ import { featureEnabled, requireFeature, type FeatureId } from './features';
 import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
 import { clampInner, clampPencilSmooth, clampSides, DEFAULT_INNER, DEFAULT_PENCIL_SMOOTH } from '../engine/stroke/shape-tool';
+import {
+  clampGridDiv, clampSpiralDecay, clampSpiralSegments,
+  DEFAULT_GRID_DIV, DEFAULT_SPIRAL_DECAY, DEFAULT_SPIRAL_SEGMENTS,
+} from '../engine/vector/shape-extra';
 import type { ShapeKind } from '../engine/stroke/shape-tool';
 import type { ConnectorRoute } from '../engine/vector/connectors';
 import type { SelMode } from '../engine/selection/selection';
@@ -31,6 +35,8 @@ export type Tool =
   | 'eyedropper'
   | 'move'
   | 'pan'
+  /** Zoom (v0.259.1): click in, Alt-click out, drag right or left to scrub. */
+  | 'zoom'
   | 'smudge'
   | 'mixer'
   | 'gradient'
@@ -50,6 +56,7 @@ export type Tool =
   | 'select-wand';
 
 export type { LiquifyMode };
+export type VselectMode = 'select' | 'direct' | 'group' | 'lasso' | 'rotate' | 'scale' | 'reflect' | 'typepath' | 'smooth' | 'erase' | 'join' | 'free';
 export type { ShapeKind };
 
 export function isSelectTool(tool: Tool): boolean {
@@ -176,6 +183,19 @@ const [state, setState] = createStore<{
   shapeSides: number;
   /** Shape tool: star inner radius / outer radius (0.1..0.95, v0.242.0). */
   shapeInner: number;
+  /** Spiral (v0.259.1): quarter turns, and each one's radius as a fraction of the last. */
+  spiralSegments: number;
+  spiralDecay: number;
+  /** Rectangular Grid (v0.259.1): columns and rows. */
+  gridCols: number;
+  gridRows: number;
+  /** What Select Shape's press does (vector toolbox, v0.259.1): select
+   *  (plain), direct (straight to the clicked shape's points), group (one
+   *  shape inside a group; again for the group), lasso (draw round shapes),
+   *  rotate / scale / reflect (about a reference point), typepath (a click
+   *  on a path puts text along it). Cut, Width and Shape Builder stay modes
+   *  of their own (vector-selection-store). */
+  vselectMode: VselectMode;
   /** Shape tool's Pencil: how far (screen px) the fitted path may stray from
    *  the drawn one (0.5..20, v0.244.0). */
   pencilSmooth: number;
@@ -250,6 +270,11 @@ const [state, setState] = createStore<{
   shapeKind: 'line',
   shapeSides: 6,
   shapeInner: DEFAULT_INNER,
+  spiralSegments: DEFAULT_SPIRAL_SEGMENTS,
+  spiralDecay: DEFAULT_SPIRAL_DECAY,
+  gridCols: DEFAULT_GRID_DIV,
+  gridRows: DEFAULT_GRID_DIV,
+  vselectMode: 'select',
   pencilSmooth: DEFAULT_PENCIL_SMOOTH,
   pencilPressure: true,
   connectorRoute: 'elbow',
@@ -507,6 +532,24 @@ export function setShapeSides(n: number): void {
 export function setShapeInner(n: number): void {
   setState('shapeInner', clampInner(n));
 }
+
+export function setSpiralSegments(n: number): void {
+  setState('spiralSegments', clampSpiralSegments(n));
+}
+export function setSpiralDecay(n: number): void {
+  setState('spiralDecay', clampSpiralDecay(n));
+}
+export function setGridCols(n: number): void {
+  setState('gridCols', clampGridDiv(n));
+}
+export function setGridRows(n: number): void {
+  setState('gridRows', clampGridDiv(n));
+}
+export function setVselectMode(mode: VselectMode): void {
+  setState('vselectMode', mode);
+}
+/** Is Select Shape working as `mode`? */
+export const vselectIs = (mode: VselectMode): boolean => state.tool === 'vselect' && state.vselectMode === mode;
 
 /** Set the Pencil's smoothing (screen px the path may stray), clamped. */
 export function setPencilSmooth(n: number): void {

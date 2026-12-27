@@ -1516,6 +1516,17 @@ body {
   text-transform: uppercase;
   user-select: none;
 }
+.toolbar__kind {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.toolbar__kind:hover,
+.toolbar__kind:focus-visible {
+  text-decoration: underline;
+}
 
 /* A tool button that holds a group shows a small mark in its corner, as in
    Illustrator's toolbox. */
@@ -5972,6 +5983,9 @@ select.toolbar__fill-select {
 }
 /* Pan tool / held Space / middle-drag: open hand when armed, closed while
    dragging. Listed after the others so pan wins when both classes apply. */
+.paint-canvas--zoom {
+  cursor: zoom-in;
+}
 .paint-canvas--pan {
   cursor: grab;
 }

@@ -111,6 +111,34 @@ export function scaleMap(b: Box, handle: Exclude<HandleId, 'rot'>, p: Pt, opts: 
  * The map a rotate drag means: about the box centre, by the angle the pointer
  * swept from `start` to `p` (`snap` rounds it to 15°).
  */
+/**
+ * Free Transform's side handle (v0.259.1): a drag across the side scales
+ * that axis, a drag along it shears, both at once, about the opposite side
+ * (Alt: the centre). Shift keeps only the larger of the two.
+ *
+ * East handle, fixed x0, span = hx − x0: sx = (p.x − x0)/span and
+ * k = (p.y − hy)/span, so x' = x0 + sx·(x − x0) and y' = y + k·(x − x0).
+ */
+export function sideShearMap(b: Box, handle: 'n' | 'e' | 's' | 'w', p: Pt, opts: { fromCenter?: boolean; constrain?: boolean } = {}): Affine {
+  const pts = handlePoints(b, 0);
+  const h = pts[handle];
+  const fixed = opts.fromCenter ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : pts[OPPOSITE[handle]];
+  const horizontal = handle === 'e' || handle === 'w';
+  const span = horizontal ? h.x - fixed.x : h.y - fixed.y;
+  if (Math.abs(span) < 1e-9) return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  const size = horizontal ? b.width : b.height;
+  let s = ((horizontal ? p.x - fixed.x : p.y - fixed.y) / span);
+  const min = MIN_SIDE / Math.max(size, MIN_SIDE);
+  if (Math.abs(s) < min) s = s < 0 ? -min : min;
+  let k = (horizontal ? p.y - h.y : p.x - h.x) / span;
+  if (opts.constrain) {
+    if (Math.abs(k) > Math.abs(s - 1)) s = 1;
+    else k = 0;
+  }
+  if (horizontal) return { a: s, b: k, c: 0, d: 1, e: fixed.x - s * fixed.x, f: -k * fixed.x };
+  return { a: 1, b: 0, c: k, d: s, e: -k * fixed.y, f: fixed.y - s * fixed.y };
+}
+
 export function rotateMap(b: Box, start: Pt, p: Pt, snap = false): { map: Affine; angle: number } {
   const cx = b.x + b.width / 2;
   const cy = b.y + b.height / 2;

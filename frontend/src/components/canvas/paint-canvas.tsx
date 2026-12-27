@@ -36,10 +36,10 @@ import { cleanWidths, locateOnStroke, pointAlong, removeWidthPoint, setWidthPoin
 import { allCorners, centreDistance, cornerInfo, geometryOf, radiusAtDistance, setCornerRadius, type CornerInfo } from '../../engine/vector/live-corners';
 import { applySwatch as applySwatchTo, linkedSwatch, newSwatchId, nextSwatchName, recolorLinked, sameColor, type GlobalSwatch } from '../../engine/vector/global-swatches';
 import { objectsInRect } from '../../engine/vector/object-ops';
-import { clipInfo, expandToUnits, flattenIds, inScope, lockedShapeIds, scopeItems, unitGroupOf, unitsOf, type VectorNode } from '../../engine/vector/vector-tree';
+import { clipInfo, expandToUnits, flattenIds, groupAbove, inScope, lockedShapeIds, scopeItems, unitGroupOf, unitsOf, type VectorNode } from '../../engine/vector/vector-tree';
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
 import { buildSnapTargets, NO_HINT, snapMove, snapPoint, snapRotation, straightEdges, type Edge, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
-import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
+import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, sideShearMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
 import { widthModeLayer, startWidthMode, endWidthMode } from '../../state/vector-selection-store';
 import { cutModeLayer, endCutMode, selectedAnchors, setSelectedAnchors, startCutMode, clearVectorSelection, enterIsolation, enterSymbolIsolation, exitIsolation, isolationScope, symbolEditScope, vectorIsolation, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind } from '../../engine/vector/gradient';
@@ -301,8 +301,8 @@ import { drawSmartHint } from './smart-guides-overlay';
 import { createOutlinesHere } from '../../state/text-outlines-action';
 import { artboardAt, fitCanvasToArtboards, MIN_ARTBOARD, moveArtboard, newArtboardId, nextArtboardName, nextArtboardSpot, type Artboard } from '../../engine/artboards';
 import { artboardList, registerArtboardActions, selectArtboard, selectedArtboardId, setArtboardList, artboardMovesArt } from '../../state/artboard-store';
-import { activeIsVectorLayer, offerPaintLayer, pickTool } from '../../state/tool-dock';
-import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setShapeKind, setTextPanelOpen, setTool, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
+import { activeIsVectorLayer, EXTRA_NAMES, offerPaintLayer, offerVectorLayer, pickTool } from '../../state/tool-dock';
+import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setShapeKind, setTextPanelOpen, setTool, setVselectMode, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
 import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon, drawTextSpecs, pathTextGlyphs, textSpecContains } from '../../engine/text/text-renderer';
 import { docTextPath, nearestLength, pathCaret, pathOffsetAt, pointAtLength, textPathEndPoint, textPathStartPoint, toTextPath } from '../../engine/text/text-on-path';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
@@ -339,7 +339,11 @@ import {
 import { documentToScreen, mirrorAngle, screenToDocument } from '../../utils/coords';
 import { addPressureSample, newPressureProfile, pathPressures, type PressureProfile } from '../../engine/stroke/pressure-profile';
 import { holdDragShape, moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
-import { dragShape, isFreehandKind } from '../../engine/stroke/shape-tool';
+import { dragShape, isExtraShapeKind, isFreehandKind } from '../../engine/stroke/shape-tool';
+import { extraShapePaths, type ExtraKind } from '../../engine/vector/shape-extra';
+import { objectsInLasso } from '../../engine/vector/lasso-select';
+import { eraseAlong, joinEnds, openEndNear, smoothAlong } from '../../engine/vector/path-brushes';
+import { reflectToolMap, rotateToolMap, scaleToolMap } from '../../engine/vector/transform-tools';
 import { shapeContains, translateShape } from '../../engine/stroke/quick-shape';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
 import type { StampPoint } from '../../engine/stroke/stroke';
@@ -3473,6 +3477,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // by the raw screen delta — correct at any zoom or canvas rotation, and the
     // document never changes (no stroke, no history entry).
     let panDrag: { x: number; y: number } | null = null;
+    /** Zoom tool (v0.259.1): the press point (kept fixed on screen) and the
+     *  scale and x at press; `moved` once the drag passed a few pixels. */
+    let zoomDrag: { at: { x: number; y: number }; x0: number; scale0: number; out: boolean; moved: boolean } | null = null;
 
     const drawEyedropperLoupe = (ctx: CanvasRenderingContext2D) => {
       if (!loupe) return;
@@ -4921,6 +4928,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       blob?: BlobPaint;
       /** The Connector (v0.254.0): the shapes under the press and the pointer. */
       conn?: { from: ConnHit | null; to: ConnHit | null };
+      /** Arc, Spiral, Rectangular Grid (v0.259.1): the subpaths so far. */
+      extra?: Subpath[] | null;
     } | null = null;
     /** A shape a connector end is over: its index, and the attach point it is
      *  on when the pointer is near one (else the end is picked on release). */
@@ -5104,6 +5113,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       vecShapeDrag.last = cur;
       vecShapeDrag.constrain = e.shiftKey || touchConstrain;
       vecShapeDrag.fromCenter = e.altKey;
+      if (isExtraShapeKind(toolState.shapeKind)) {
+        vecShapeDrag.extra = extraShapePaths(toolState.shapeKind as ExtraKind, vecShapeDrag.origin, cur, {
+          constrain: vecShapeDrag.constrain,
+          fromCenter: vecShapeDrag.fromCenter,
+          spiralSegments: toolState.spiralSegments,
+          spiralDecay: toolState.spiralDecay,
+          gridCols: toolState.gridCols,
+          gridRows: toolState.gridRows,
+        });
+        markDirty();
+        return;
+      }
       vecShapeDrag.shape = dragShape(toolState.shapeKind, vecShapeDrag.origin, cur, {
         constrain: vecShapeDrag.constrain,
         fromCenter: vecShapeDrag.fromCenter,
@@ -5112,6 +5133,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       });
       markDirty();
     };
+    /** Arc, Spiral or Grid subpaths as one new object (never filled: the arc
+     *  and spiral are open, and a grid's fill would hide its lines). */
+    const extraShapeSpec = (sps: Subpath[]): PathSpec => ({ ...vectorPathSpec(sps[0], false), subpaths: sps });
     const endVectorShapeDrag = () => {
       const d = vecShapeDrag;
       vecShapeDrag = null;
@@ -5149,7 +5173,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
-      if (d?.shape) {
+      if (d?.extra?.length) {
+        addPathObject(d.layerId, extraShapeSpec(d.extra));
+        pushRecent(currentHex());
+      } else if (d?.shape) {
         addPathObject(d.layerId, vectorShapeSpec(d.shape));
         pushRecent(currentHex());
       }
@@ -5175,11 +5202,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         drawConnectorDraft(ctx, vecShapeDrag);
         return;
       }
-      if (!vecShapeDrag?.shape && !(pts && pts.length > 1)) return;
+      const extra = vecShapeDrag?.extra;
+      if (!vecShapeDrag?.shape && !extra?.length && !(pts && pts.length > 1)) return;
       // The Pencil previews the raw stroke (the fit happens on release).
       const spec = pts
         ? vectorPathSpec({ closed: false, anchors: pts.map((p) => ({ x: p.x, y: p.y, kind: 'corner' as const })) }, false)
-        : vectorShapeSpec(vecShapeDrag!.shape!);
+        : extra?.length
+          ? extraShapeSpec(extra)
+          : vectorShapeSpec(vecShapeDrag!.shape!);
       if (spec.stroke && spec.stroke.kind !== 'plain') spec.stroke = { ...spec.stroke, kind: 'plain', cap: 'round', join: 'round' };
       // The Blob Brush previews its fill colour at its width, with no fill.
       const bp = vecShapeDrag?.blob;
@@ -5249,6 +5279,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     /** A marquee dragged from empty canvas: picks every object it touches
      *  (Shift adds them to what was selected). */
     let vselMarquee: { layerId: string; from: Pt; to: Pt; base: number[]; shift: boolean } | null = null;
+    /** Lasso (v0.259.1): the loop drawn so far; shapes it takes are selected live. */
+    let vselLasso: { layerId: string; pts: Pt[]; base: number[]; shift: boolean } | null = null;
+    /** Smooth, Path Eraser and Join (v0.259.1): the drag in document space and
+     *  its brush radius in screen px. */
+    let vselBrush: { layerId: string; mode: 'smooth' | 'erase' | 'join'; pts: Pt[]; r: number } | null = null;
+    /** Rotate / Scale / Reflect (v0.259.1): the reference point a click set,
+     *  for the selection it was set on (`key`); else the selection's centre. */
+    let vselOrigin: { layerId: string; key: string; p: Pt } | null = null;
     /** A scale / rotate drag on the selection's handles. */
     let vselXform: {
       layerId: string;
@@ -5262,6 +5300,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       rot?: { own: Edge[]; targets: Edge[] };
       /** The map the drag shows now (for Transform Again). */
       map?: Affine;
+      /** Rotate / Scale / Reflect tools (v0.259.1): which, and about where. */
+      tool?: 'rotate' | 'scale' | 'reflect';
+      origin?: Pt;
     } | null = null;
     /** Transform Again (Ctrl+D, v0.252.11): the last transform of the selection. */
     let againStep: AgainStep | null = null;
@@ -5553,6 +5594,22 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const units = expandToUnits(v.tree, v.paths, expandToInstances(v.paths, indices.filter((i) => !off.has(v.paths[i]?.id ?? ''))), isolationScope(v.id));
       return units.filter((i) => !off.has(v.paths[i]?.id ?? ''));
     };
+    /** Group Select (v0.259.1): the selection a plain click on `hit` makes.
+     *  First the shape alone; clicked again while it is the selection, the
+     *  smallest group holding it; again, that group's parent, and so on. */
+    const groupSelectNext = (v: { id: string; paths: PathSpec[]; tree?: VectorNode[] }, before: readonly number[], hit: number): number[] => {
+      const off = unpickable(v);
+      if (off.has(v.paths[hit]?.id ?? '')) return [...before];
+      if (!before.includes(hit)) return [hit];
+      const grown = groupAbove(v.tree, v.paths, before);
+      return grown ? grown.filter((i) => !off.has(v.paths[i]?.id ?? '')) : [...before];
+    };
+    /** Rotate / Scale / Reflect: the reference point a click set for this
+     *  selection, or the centre of its box. */
+    const transformOrigin = (layerId: string, sel: readonly number[], box: Box): Pt =>
+      vselOrigin && vselOrigin.layerId === layerId && vselOrigin.key === sel.join(',')
+        ? vselOrigin.p
+        : { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     const unpickable = (v: { tree?: VectorNode[]; paths: PathSpec[] }): Set<string> => {
       const out = lockedShapeIds(v.tree);
       for (const id of clipInfo(v.tree)?.hiddenIds ?? []) out.add(id);
@@ -5713,6 +5770,56 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      // The vector toolbox's Select modes (v0.259.1).
+      const mode = toolState.vselectMode;
+      if (mode === 'lasso') {
+        const before = selectedNow();
+        if (!e.shiftKey) setVectorSelection(v.id, []);
+        vselLasso = { layerId: v.id, pts: [at], base: before, shift: e.shiftKey };
+        markDirty();
+        return;
+      }
+      if (mode === 'smooth' || mode === 'erase' || mode === 'join') {
+        if (locked) return void flashNotice('Layer is locked', 2000);
+        const touch = e.pointerType === 'touch';
+        const r = mode === 'smooth' ? (touch ? 22 : 14) : mode === 'erase' ? (touch ? 12 : 6) : touch ? 22 : 12;
+        vselBrush = { layerId: v.id, mode, pts: [at], r };
+        markDirty();
+        return;
+      }
+      if (mode === 'rotate' || mode === 'scale' || mode === 'reflect') {
+        const sel = selectedNow();
+        if (!sel.length) {
+          flashNotice(`${mode === 'rotate' ? 'Rotate' : mode === 'scale' ? 'Scale' : 'Reflect'}: select shapes first (Select or Lasso), then drag here`, 2600);
+          return;
+        }
+        if (locked) return void flashNotice('Layer is locked', 2000);
+        const box = vselBox();
+        if (!box) return;
+        beginPathEdit(v.id);
+        vselXform = {
+          layerId: v.id,
+          handle: 'rot',
+          box,
+          start: at,
+          base: sel.map((index) => ({ index, spec: structuredClone(unwrap(v.paths[index])) })),
+          moved: false,
+          tool: mode,
+          origin: transformOrigin(v.id, sel, box),
+        };
+        return;
+      }
+      if (mode === 'typepath') {
+        const hit = hitTestSpecs(v.paths, at, 6 / viewportState.scale);
+        if (hit < 0 || isConnector(v.paths[hit])) {
+          flashNotice('Type on a path: click the outline of a shape or a line to put text along it', 2600);
+          return;
+        }
+        setVectorSelection(v.id, [hit]);
+        vectorSelectionActions()?.typeOnPath();
+        markDirty();
+        return;
+      }
       // Point editing: the object's anchors and handle tips come first.
       // Ctrl/⌘ on an anchor deletes it, Alt converts it corner ⇄ smooth, Alt
       // on the outline adds one (the Pen's keys; on a tablet, the Pen's edit
@@ -5813,10 +5920,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         !locked &&
         !e.shiftKey &&
         hit !== nt?.index &&
-        !!last &&
-        last.hit === hit &&
-        e.timeStamp - last.t < VSEL_DBLCLICK_MS &&
-        Math.hypot(at.x - last.at.x, at.y - last.at.y) * viewportState.scale < 8
+        // Direct Select: one click is enough (v0.259.1).
+        (toolState.vselectMode === 'direct' ||
+          (!!last &&
+            last.hit === hit &&
+            e.timeStamp - last.t < VSEL_DBLCLICK_MS &&
+            // A finger lands less exactly than a mouse (v0.259.1: 8 → 24 px).
+            Math.hypot(at.x - last.at.x, at.y - last.at.y) * viewportState.scale < (e.pointerType === 'touch' ? 24 : 8)))
           ? { layerId: v.id, index: hit }
           : null;
       if (vselDblPending) vselLastTap = null;
@@ -5844,9 +5954,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // and a Shift-click that drops a part drops the whole instance.
       const toggled = nextSelection(before, hit, e.shiftKey);
       const parts = hit >= 0 ? selectableUnits(v, instanceParts(v.paths, hit)) : [];
-      const next = e.shiftKey && hit >= 0 && !toggled.includes(hit)
-        ? toggled.filter((i) => !parts.includes(i))
-        : selectableUnits(v, toggled);
+      // Group Select (v0.259.1): a click takes the one shape inside its group;
+      // a click on it again takes the whole group (and its parents', after).
+      const groupPick = toolState.vselectMode === 'group' && hit >= 0 && !e.shiftKey;
+      const next = groupPick
+        ? groupSelectNext(v, before, hit)
+        : e.shiftKey && hit >= 0 && !toggled.includes(hit)
+          ? toggled.filter((i) => !parts.includes(i))
+          : selectableUnits(v, toggled);
       setVectorSelection(v.id, next);
       if (hit < 0) {
         vselMarquee = { layerId: v.id, from: at, to: at, base: before, shift: e.shiftKey };
@@ -5988,7 +6103,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           smartHint = r.hint;
         } else smartHint = NO_HINT;
         let map;
-        if (x.handle === 'rot') {
+        if (x.tool && x.origin) {
+          // Rotate / Scale / Reflect about the reference point (v0.259.1).
+          const raw = toDocRaw(e.clientX, e.clientY);
+          if (x.tool === 'rotate') {
+            const r = rotateToolMap(x.origin, x.start, raw, e.shiftKey);
+            map = r.map;
+            x.angle = r.angle;
+          } else if (x.tool === 'scale') map = scaleToolMap(x.origin, x.start, raw, e.shiftKey).map;
+          else map = reflectToolMap(x.origin, raw, e.shiftKey).map;
+          smartHint = NO_HINT;
+        } else if (x.handle === 'rot') {
           const turn = rotateMap(x.box, x.start, at, e.shiftKey);
           map = turn.map;
           x.angle = turn.angle;
@@ -6004,11 +6129,36 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               smartHint = { lines: [], points: [], segs: [{ a: r.target.a, b: r.target.b }] };
             } else smartHint = NO_HINT;
           } else smartHint = NO_HINT;
+        } else if (toolState.vselectMode === 'free' && (x.handle === 'n' || x.handle === 'e' || x.handle === 's' || x.handle === 'w')) {
+          // Free Transform (v0.259.1): a side handle scales and shears.
+          map = sideShearMap(x.box, x.handle, toDocRaw(e.clientX, e.clientY), { fromCenter: e.altKey, constrain: e.shiftKey });
+          smartHint = NO_HINT;
         } else map = scaleMap(x.box, x.handle, at, { fromCenter: e.altKey, keepAspect: e.shiftKey });
         x.moved = true;
         x.map = map;
         vselLive = new Map(x.base.map((b) => [b.index, affinePathSpec(b.spec, map)]));
         previewPathObjects(x.layerId, vselLive);
+        markDirty();
+        return;
+      }
+      if (vselBrush) {
+        const p = toDocRaw(e.clientX, e.clientY);
+        const q = vselBrush.pts[vselBrush.pts.length - 1];
+        if (Math.hypot(p.x - q.x, p.y - q.y) * viewportState.scale >= 2) vselBrush.pts.push(p);
+        markDirty();
+        return;
+      }
+      if (vselLasso) {
+        const p = toDocRaw(e.clientX, e.clientY);
+        const q = vselLasso.pts[vselLasso.pts.length - 1];
+        if (Math.hypot(p.x - q.x, p.y - q.y) * viewportState.scale >= 3) {
+          vselLasso.pts.push(p);
+          const v = activeVector();
+          if (v && v.id === vselLasso.layerId) {
+            const took = selectableUnits(v, objectsInLasso(v.paths, vselLasso.pts));
+            setVectorSelection(v.id, vselLasso.shift ? [...new Set([...vselLasso.base, ...took])] : took);
+          }
+        }
         markDirty();
         return;
       }
@@ -6104,6 +6254,69 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const n = cuts.reduce((t, x) => t + x.pieces.length, 0);
       flashNotice(cuts.length === 1 ? `Cut into ${n} pieces` : `Cut ${cuts.length} shapes into ${n} pieces`, 1800);
     };
+    /** Smooth, Path Eraser and Join on release (v0.259.1). They work on the
+     *  selection if there is one, else on every shape that can be picked. */
+    const endPathBrush = (b: NonNullable<typeof vselBrush>): void => {
+      const v = activeVector();
+      if (!v || v.id !== b.layerId || findLayerMeta(v.id)?.locked) return;
+      const off = unpickable(v);
+      const sel = selectedNow();
+      const pool = (sel.length ? sel : v.paths.map((_, i) => i)).filter((i) => !off.has(v.paths[i]?.id ?? ''));
+      const plain = (i: number) => JSON.parse(JSON.stringify(v.paths[i])) as PathSpec;
+      const r = b.r / viewportState.scale;
+      const line = thinPolyline(b.pts, 0.5 / viewportState.scale);
+      endNodeEdit();
+      if (b.mode === 'join') {
+        const specs = pool.map((index) => ({ index, spec: plain(index) }));
+        const first = openEndNear(specs, b.pts[0], r);
+        const second = first && openEndNear(specs, b.pts[b.pts.length - 1], r, first);
+        if (!first || !second) return void flashNotice('Join: drag from one open end of a path to another (or to the same path’s other end to close it)', 3000);
+        const a = plain(first.index);
+        if (first.index === second.index) {
+          const closed = joinEnds(a, first.atStart, null, false);
+          if (!closed) return;
+          const added = replacePathObjects(v.id, [first.index], [closed], 'front');
+          if (added) setVectorSelection(v.id, added);
+          return void flashNotice('Closed the path', 1600);
+        }
+        const front = first.index > second.index ? 'a' : 'b';
+        const joined = joinEnds(a, first.atStart, plain(second.index), second.atStart, front);
+        if (!joined) return;
+        const added = replacePathObjects(v.id, [first.index, second.index], [joined], 'front');
+        if (added) setVectorSelection(v.id, added);
+        return void flashNotice('Joined', 1600);
+      }
+      if (b.mode === 'smooth') {
+        const done: { i: number; spec: PathSpec }[] = [];
+        for (const i of pool) {
+          const out = smoothAlong(plain(i), line, r, r / 6, r / 2);
+          if (out) done.push({ i, spec: out });
+        }
+        if (!done.length) return void flashNotice('Smooth: drag along a path’s outline to smooth it (again for smoother)', 2600);
+        batchHistory(() => {
+          for (const d of done) updatePathObject(v.id, d.i, d.spec);
+        });
+        return;
+      }
+      const cuts: { i: number; pieces: PathSpec[] }[] = [];
+      for (const i of pool) {
+        const pieces = eraseAlong(plain(i), line, r);
+        if (pieces) cuts.push({ i, pieces });
+      }
+      if (!cuts.length) return void flashNotice('Path Eraser: drag across a path’s outline to erase that part', 2600);
+      batchHistory(() => {
+        for (const { i, pieces } of [...cuts].reverse()) replacePathObjects(v.id, [i], pieces, 'front');
+      });
+      if (sel.length) {
+        const picked: number[] = [];
+        let shift = 0;
+        for (const { i, pieces } of cuts) {
+          for (let k = 0; k < pieces.length; k++) picked.push(i + shift + k);
+          shift += pieces.length - 1;
+        }
+        setVectorSelection(v.id, picked);
+      }
+    };
     const endVSelect = () => {
       if (vselCut) {
         const c = vselCut;
@@ -6125,7 +6338,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       // A drag is not a click: neither half of a double-click.
-      const dragged = !!(vselMove?.moved || vselXform?.moved || vselMarquee);
+      const dragged = !!(vselMove?.moved || vselXform?.moved || vselMarquee || vselLasso || vselBrush);
       if (dragged) vselLastTap = null;
       const dbl = dragged ? null : vselDblPending;
       vselDblPending = null;
@@ -6221,11 +6434,30 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      if (vselLasso) {
+        vselLasso = null; // the selection was kept up to date while drawing
+        markDirty();
+        return;
+      }
+      if (vselBrush) {
+        const b = vselBrush;
+        vselBrush = null;
+        endPathBrush(b);
+        markDirty();
+        return;
+      }
       if (vselXform) {
         const x = vselXform;
         vselXform = null;
         vselLive = null;
         endSmart();
+        if (x.tool && !x.moved) {
+          // A click with Rotate / Scale / Reflect sets the reference point.
+          cancelPathEdit(x.layerId);
+          vselOrigin = { layerId: x.layerId, key: x.base.map((b) => b.index).join(','), p: x.start };
+          markDirty();
+          return;
+        }
         if (x.moved) {
           commitPathEdit(x.layerId, x.base.map((b) => b.index));
           if (x.map) rememberMap(x.map, x.base, false);
@@ -7541,6 +7773,70 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.stroke();
         ctx.restore();
       }
+      // Smooth / Path Eraser: the brush's track; Join: the line between ends.
+      if (vselBrush) {
+        const pts = vselBrush.pts.map((p) => documentToScreen(p, viewportState, viewSize(), docSize()));
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (vselBrush.mode === 'join') {
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+          ctx.lineWidth = 1.5;
+        } else {
+          ctx.strokeStyle = vselBrush.mode === 'erase' ? 'rgba(255,90,90,0.35)' : 'rgba(80,160,255,0.3)';
+          ctx.lineWidth = vselBrush.r * 2;
+        }
+        ctx.beginPath();
+        pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        if (pts.length === 1) ctx.lineTo(pts[0].x + 0.01, pts[0].y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // The Lasso's loop as it is drawn (v0.259.1).
+      if (vselLasso && vselLasso.pts.length > 1) {
+        const pts = vselLasso.pts.map((p) => documentToScreen(p, viewportState, viewSize(), docSize()));
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+        ctx.fillStyle = 'rgba(80,160,255,0.08)';
+        ctx.beginPath();
+        pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Rotate / Scale / Reflect: the reference point, as Illustrator's
+      // crosshair (and, while reflecting, the mirror line).
+      const xm = toolState.tool === 'vselect' ? toolState.vselectMode : null;
+      if (xm === 'rotate' || xm === 'scale' || xm === 'reflect') {
+        const v = activeVector();
+        const sel = v ? selectedNow() : [];
+        const box = v && sel.length ? vselBox() : null;
+        if (v && box) {
+          const o = vselXform?.origin ?? transformOrigin(v.id, sel, box);
+          const q = documentToScreen(o, viewportState, viewSize(), docSize());
+          ctx.save();
+          const mark = () => {
+            ctx.beginPath();
+            ctx.arc(q.x, q.y, 6, 0, Math.PI * 2);
+            ctx.moveTo(q.x - 11, q.y);
+            ctx.lineTo(q.x + 11, q.y);
+            ctx.moveTo(q.x, q.y - 11);
+            ctx.lineTo(q.x, q.y + 11);
+            ctx.stroke();
+          };
+          // A white outline under the blue, so it shows on any colour.
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+          mark();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = 'rgba(40,120,240,1)';
+          mark();
+          ctx.restore();
+        }
+      }
       // Width mode draws with or without a selection (it works on every
       // stroke when none is selected).
       const wv = activeWidth();
@@ -7625,7 +7921,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.restore();
       // The selection's box, its eight handles and the rotate knob (not in
       // Cut mode, where a press cuts rather than scales).
-      const box = vselMarquee || activeCut() || activeWidth() ? null : vselBox();
+      // Rotate / Scale / Reflect / Lasso / Type on a path (v0.259.1) take
+      // every press, so the handles would only mislead.
+      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join'].includes(toolState.vselectMode);
+      const box = vselMarquee || vselLasso || activeCut() || activeWidth() || handleFree ? null : vselBox();
       if (!box || findLayerMeta(v.id)?.locked) return;
       const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
       const hp = handlePoints(box, VSEL_KNOB_PX / viewportState.scale);
@@ -7663,6 +7962,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (isFreehandKind(toolState.shapeKind)) {
         // The Pencil and Blob Brush make editable shapes; a paint layer has the Brush.
         flashNotice(`The ${toolState.shapeKind === 'blob' ? 'Blob Brush draws editable shapes' : 'Pencil draws editable paths'} on a vector layer — pick one or add one (Layers ▸ New vector layer), or use the Brush here`, 3600);
+        return;
+      }
+      if (isExtraShapeKind(toolState.shapeKind)) {
+        offerVectorLayer(EXTRA_NAMES[toolState.shapeKind as ExtraKind]);
         return;
       }
       const hex = currentHex();
@@ -9813,6 +10116,36 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       panDrag = null;
       setPanning(false);
     };
+    // ── Zoom tool (v0.259.1), as Photoshop's and Illustrator's: a click zooms
+    // in a step about the click (Alt: out), a drag right zooms in smoothly and
+    // left zooms out, about the press point. ──
+    const ZOOM_STEP = 2;
+    const ZOOM_DRAG_PX = 4;
+    const canvasPoint = (x: number, y: number) => {
+      const r = canvasRef?.getBoundingClientRect();
+      return r ? { x: x - r.left, y: y - r.top } : { x, y };
+    };
+    const beginZoom = (e: PointerEvent) => {
+      zoomDrag = { at: canvasPoint(e.clientX, e.clientY), x0: e.clientX, scale0: viewportState.scale, out: e.altKey, moved: false };
+    };
+    const moveZoom = (e: PointerEvent) => {
+      const z = zoomDrag;
+      if (!z) return;
+      const dx = e.clientX - z.x0;
+      if (!z.moved && Math.abs(dx) < ZOOM_DRAG_PX) return;
+      z.moved = true;
+      // 200 px right doubles the scale; left halves it.
+      const want = z.scale0 * Math.pow(2, dx / 200);
+      zoomAt(z.at, want / viewportState.scale, viewSize());
+      markDirty();
+    };
+    const endZoom = () => {
+      const z = zoomDrag;
+      zoomDrag = null;
+      if (!z || z.moved) return;
+      zoomAt(z.at, z.out ? 1 / ZOOM_STEP : ZOOM_STEP, viewSize());
+      markDirty();
+    };
 
     const paintSink: PaintSink = {
       // The pen lifted into the router's end-grace window (a possible tip-pressure
@@ -9851,6 +10184,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // layers where painting is blocked.
         if (panMode()) {
           beginPan(e.clientX, e.clientY);
+          return;
+        }
+        if (toolState.tool === 'zoom') {
+          beginZoom(e);
           return;
         }
         // A press on a ruler bar pulls out a guide, whatever the tool.
@@ -10395,6 +10732,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePan(e.clientX, e.clientY);
           return;
         }
+        if (zoomDrag) {
+          moveZoom(e);
+          return;
+        }
         if (filterDrag) {
           const at = toDocRaw(e.clientX, e.clientY);
           applyFilterPatch(dragFilterHandle(filterDrag.cur, docSize(), filterDrag.handle, at));
@@ -10443,7 +10784,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePanelDrag(e);
           return;
         }
-        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           moveVSelect(e);
           return;
         }
@@ -10712,6 +11053,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPan();
           return;
         }
+        if (zoomDrag) {
+          endZoom();
+          return;
+        }
         if (filterDrag) {
           // A session commits on Apply; an adjustment layer takes one undo
           // step per drag, like its sliders.
@@ -10805,7 +11150,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPanelDrag();
           return;
         }
-        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           endVSelect();
           return;
         }
@@ -10923,6 +11268,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPan();
           return;
         }
+        zoomDrag = null; // a second finger took over: the pinch zooms now
         if (eyedropDrag) {
           endEyedropDrag(false);
           return;
@@ -10965,7 +11311,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (artTool.active()) artTool.cancel();
         // A gesture took over mid-drag on the selection: put the shapes back.
-        if (vselMove || vselXform || vselMarquee || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselXform || vselMarquee || vselLasso || vselBrush || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           sbDrag = null;
           vselCut = null;
           vselAnchorBox = null;
@@ -10980,6 +11326,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           vselNodeDrag = null;
           vselDblPending = null;
           vselMarquee = null;
+          vselLasso = null;
+          vselBrush = null;
           if (id) cancelPathEdit(id);
           markDirty();
           return;
@@ -11477,7 +11825,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           setShapeKind('pencil');
           break;
         case 'tool-vselect':
-          setTool('vselect');
+          // A again switches Select ↔ Direct Select (v0.259.1).
+          if (toolState.tool === 'vselect') {
+            setVselectMode(toolState.vselectMode === 'direct' ? 'select' : 'direct');
+            flashNotice(toolState.vselectMode === 'direct' ? 'Direct Select — click a shape to edit its points' : 'Select Shape — click to select, double-click to edit points', 2000);
+          } else setTool('vselect');
           break;
         case 'tool-artboard':
           setTool('artboard');
@@ -12218,6 +12570,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           'paint-canvas--move': toolState.tool === 'move' || overShape(),
           'paint-canvas--sampling': adjustmentsState.sampling || toolState.tool === 'eyedropper',
           'paint-canvas--pan': panMode() && !panning(),
+          'paint-canvas--zoom': toolState.tool === 'zoom' && !panMode(),
           'paint-canvas--panning': panning(),
         }}
         onPointerMove={updateCursor}

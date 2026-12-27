@@ -6,7 +6,9 @@ import BringToFront from 'lucide-solid/icons/bring-to-front';
 import SendToBack from 'lucide-solid/icons/send-to-back';
 import MoveUp from 'lucide-solid/icons/move-up';
 import MoveDown from 'lucide-solid/icons/move-down';
-import { widthModeLayer } from '../../state/vector-selection-store';
+import { endCutMode, endShapeBuilder, endWidthMode, widthModeLayer } from '../../state/vector-selection-store';
+import MousePointerClick from 'lucide-solid/icons/mouse-pointer-click';
+import FlipHorizontal2 from 'lucide-solid/icons/flip-horizontal-2';
 import { WIDTH_PROFILES, type WidthProfile } from '../../engine/vector/stroke-width';
 import { cutModeLayer, gradientEditTarget, liveVectorSelection, nodeEditTarget, selectedAnchors, shapeBuilderLayer, vectorSelectionActions } from '../../state/vector-selection-store';
 import { LABEL_SIZE_DEFAULT, LABEL_SIZE_MAX, LABEL_SIZE_MIN } from '../../state/connector-label-action';
@@ -50,6 +52,8 @@ import Contrast from 'lucide-solid/icons/contrast';
 import Droplet from 'lucide-solid/icons/droplet';
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Eraser from 'lucide-solid/icons/eraser';
+import Merge from 'lucide-solid/icons/merge';
+import Move3d from 'lucide-solid/icons/move-3d';
 import Pipette from 'lucide-solid/icons/pipette';
 import Waves from 'lucide-solid/icons/waves-horizontal';
 import Triangle from 'lucide-solid/icons/triangle';
@@ -96,6 +100,7 @@ import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right';
 import WandSparkles from 'lucide-solid/icons/wand-sparkles';
 import Workflow from 'lucide-solid/icons/workflow';
 import RouteIcon from 'lucide-solid/icons/route';
+import SquareMousePointer from 'lucide-solid/icons/square-mouse-pointer';
 import Grid2x2 from 'lucide-solid/icons/grid-2x2';
 import Expand from 'lucide-solid/icons/expand';
 import Shrink from 'lucide-solid/icons/shrink';
@@ -265,6 +270,12 @@ import {
   setConnectorRadius,
   setShapeSides,
   setShapeInner,
+  setSpiralSegments,
+  setSpiralDecay,
+  setGridCols,
+  setGridRows,
+  setVselectMode,
+  type VselectMode,
   setPencilSmooth,
   setTool,
   toggleShapeFill,
@@ -285,7 +296,9 @@ import {
 import type { PathSpec } from '../../engine/stroke/bezier-path';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { canDeleteText, deleteSelectedText } from '../../state/text-delete-action';
-import { MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
+import { isExtraShapeKind, type ShapeKind, MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
+import { ArcIcon, SpiralIcon, TextPathIcon } from './vector-icons';
+import { dockHidden, openCustomiseDock } from '../../state/vector-dock-prefs';
 import {
   combosFor,
   settingsState,
@@ -421,6 +434,18 @@ const buildingShapes = (): boolean => shapeBuilderLayer() === documentState.acti
 /** Cut mode (Scissors + Knife) is on for the active layer (v0.243.0). */
 const cutting = (): boolean => !!documentState.activeLayerId && cutModeLayer() === documentState.activeLayerId;
 const widthing = (): boolean => !!documentState.activeLayerId && widthModeLayer() === documentState.activeLayerId;
+/** Select Shape in one of its modes (v0.259.1): Cut, Width and Shape
+ *  Builder end, so the press does what the button says. */
+function pickVselMode(mode: VselectMode): void {
+  setTool('vselect');
+  endCutMode();
+  endWidthMode();
+  endShapeBuilder();
+  setVselectMode(mode);
+}
+/** Select Shape is in use as itself, not as Cut, Width or Shape Builder. */
+const vselectPlain = (): boolean =>
+  toolState.tool === 'vselect' && !cutting() && !widthing() && shapeBuilderLayer() !== documentState.activeLayerId;
 /** Is a shape's gradient being aimed (Select Shape) on the active layer? */
 const aimingGradient = (): boolean => {
   const t = gradientEditTarget();
@@ -2262,19 +2287,22 @@ const Toolbar: Component<{
           the tools that make and edit shapes; the paint-only tools come back
           on a paint layer. Move, Text, Eyedropper, Selection and Pan are in
           both. Groups with more than one tool are flyouts. */}
-      <div class="toolbar__kind" data-tip="The active layer is a vector layer: these are the vector tools (Settings → Tool dock follows the layer)">Vector</div>
+      <button type="button" class="toolbar__kind" data-testid="vector-dock-customise" data-tip="The active layer is a vector layer: these are the vector tools. Click to customise which tools show (Settings → Tool dock follows the layer)" aria-label="Vector tools — customise toolbar" onClick={() => openCustomiseDock()}>Vector</button>
       <div class="toolbar__group" role="group" aria-label="Select">
-        <button
-          class="button button--icon"
-          classList={{ 'is-active': toolState.tool === 'vselect' && !cutting() && !widthing() && shapeBuilderLayer() !== documentState.activeLayerId, 'has-lock': true }}
-          data-tip="Select shape (A) — click a shape to select it (Shift adds), drag to move; double-click a path to edit its points"
-          aria-label="Select shape"
-          data-testid="tool-vselect"
-          onClick={() => setTool('vselect')}
-        >
-          <MousePointer2 size={ICON_SIZE} />
-          <LockBadge feature="vector-select" />
-        </button>
+        <ToolFlyout
+          id="select"
+          hide={dockHidden}
+          group="Select"
+          testid="tool-vselect"
+          badge={<LockBadge feature="vector-select" />}
+          items={[
+            { key: 'select', label: 'Select shape', tip: 'Select shape (A) — click a shape to select it (Shift adds), drag to move; double-click a path to edit its points', icon: () => <MousePointer2 size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'select', choose: () => pickVselMode('select') },
+            { key: 'direct', label: 'Direct select', tip: 'Direct select (A again) — click a shape to edit its points straight away; drag a point or handle to reshape', icon: () => <SquareMousePointer size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'direct', choose: () => pickVselMode('direct') },
+            { key: 'group', label: 'Group select', tip: 'Group select — click picks one shape inside its group; click it again for the whole group, again for the group around that', icon: () => <MousePointerClick size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'group', choose: () => pickVselMode('group') },
+            { key: 'lasso', label: 'Lasso', tip: 'Lasso — draw round shapes to select them (Shift adds)', icon: () => <Lasso size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'lasso', choose: () => pickVselMode('lasso') },
+          ]}
+        />
+        <Show when={!dockHidden('tool:move')}>
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'move' }}
@@ -2284,21 +2312,27 @@ const Toolbar: Component<{
         >
           <Move size={ICON_SIZE} />
         </button>
+        </Show>
       </div>
 
       <div class="toolbar__group" role="group" aria-label="Draw">
         <ToolFlyout
           id="draw"
+          hide={dockHidden}
           group="Draw"
           items={[
             { key: 'pen', label: 'Pen', tip: 'Pen (P) — click for corners, drag for curves', icon: () => <PenTool size={ICON_SIZE} />, active: () => toolState.tool === 'pen' && toolState.penMode === 'pen', choose: () => { setTool('pen'); setPenMode('pen'); } },
             { key: 'curvature', label: 'Curvature', tip: 'Curvature — tap through points and a smooth curve is fitted through them', icon: () => <Spline size={ICON_SIZE} />, active: () => toolState.tool === 'pen' && toolState.penMode === 'curvature', choose: () => { setTool('pen'); setPenMode('curvature'); } },
             { key: 'pencil', label: 'Pencil', tip: 'Pencil (Shift+N) — draw freehand; the line becomes an editable path', icon: () => <PencilIcon size={ICON_SIZE} />, active: () => toolState.tool === 'shape' && toolState.shapeKind === 'pencil', choose: () => { setTool('shape'); setShapeKind('pencil'); } },
+            { key: 'smooth', label: 'Smooth', tip: 'Smooth — drag along a path to smooth that part with fewer points; drag again for smoother. Works on the selection, or on any shape if none is selected', icon: () => <Waves size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'smooth', choose: () => pickVselMode('smooth') },
+            { key: 'erase', label: 'Path Eraser', tip: 'Path Eraser — drag across a path to erase that part of its outline; a closed shape opens, a line splits', icon: () => <Eraser size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'erase', choose: () => pickVselMode('erase') },
+            { key: 'join', label: 'Join', tip: 'Join — drag from one open end of a path to another to join them; to the same path’s other end to close it', icon: () => <Merge size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'join', choose: () => pickVselMode('join') },
             { key: 'blob', label: 'Blob Brush', tip: 'Blob Brush — paint a filled shape that merges with the same-coloured shape it touches', icon: () => <Paintbrush size={ICON_SIZE} />, active: () => toolState.tool === 'shape' && toolState.shapeKind === 'blob', choose: () => { setTool('shape'); setShapeKind('blob'); } },
           ]}
         />
         <ToolFlyout
           id="shapes"
+          hide={dockHidden}
           group="Shapes"
           items={(
             [
@@ -2307,16 +2341,20 @@ const Toolbar: Component<{
               ['polygon', 'Polygon', () => <Hexagon size={ICON_SIZE} />],
               ['star', 'Star', () => <StarIcon size={ICON_SIZE} />],
               ['line', 'Line', () => <Slash size={ICON_SIZE} />],
-            ] as const
-          ).map(([kind, label, icon]) => ({
+              ['arc', 'Arc', () => <ArcIcon size={ICON_SIZE} />, 'Arc — drag from one end to the other: a quarter curve; Shift: a quarter circle'],
+              ['spiral', 'Spiral', () => <SpiralIcon size={ICON_SIZE} />, 'Spiral — drag out from the centre; Segments and Decay in the tool options'],
+              ['grid', 'Rectangular grid', () => <Grid3x3 size={ICON_SIZE} />, 'Rectangular grid — drag a box split into columns and rows; Shift: square, Alt: from the centre'],
+            ] as readonly (readonly [ShapeKind, string, () => JSX.Element, string?])[]
+          ).map(([kind, label, icon, tip]) => ({
             key: kind,
             label,
-            tip: `${label} (U) — drag to draw; Shift constrains, Alt draws from the centre`,
+            tip: tip ?? `${label} (U) — drag to draw; Shift constrains, Alt draws from the centre`,
             icon,
             active: () => toolState.tool === 'shape' && toolState.shapeKind === kind,
             choose: () => { setTool('shape'); setShapeKind(kind); },
           }))}
         />
+        <Show when={!dockHidden('tool:connector')}>
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'shape' && toolState.shapeKind === 'connector' }}
@@ -2326,33 +2364,34 @@ const Toolbar: Component<{
         >
           <RouteIcon size={ICON_SIZE} />
         </button>
+        </Show>
         <ToolFlyout
           id="modify"
+          hide={dockHidden}
           group="Modify"
           items={[
-            { key: 'cut', label: 'Scissors and Knife', tip: 'Scissors and Knife — click a path to cut it there; drag across shapes to slice them', icon: () => <Scissors size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && cutting(), choose: () => { setTool('vselect'); if (!cutting()) vectorSelectionActions()?.toggleCut(); } },
-            { key: 'width', label: 'Width', tip: 'Width (Shift+W) — drag on a stroke to make it wider or thinner there', icon: () => <MoveHorizontal size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && widthing(), choose: () => { setTool('vselect'); if (!widthing()) vectorSelectionActions()?.toggleWidth(); } },
-            { key: 'builder', label: 'Shape Builder', tip: 'Shape Builder (Shift+M) — select shapes, then drag across their pieces to merge them; Alt deletes pieces', icon: () => <ShapesIcon size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && shapeBuilderLayer() === documentState.activeLayerId, choose: () => { setTool('vselect'); if (shapeBuilderLayer() !== documentState.activeLayerId) vectorSelectionActions()?.toggleShapeBuilder(); } },
+            { key: 'cut', label: 'Scissors and Knife', tip: 'Scissors and Knife — click a path to cut it there; drag across shapes to slice them', icon: () => <Scissors size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && cutting(), choose: () => { setTool('vselect'); setVselectMode('select'); if (!cutting()) vectorSelectionActions()?.toggleCut(); } },
+            { key: 'width', label: 'Width', tip: 'Width (Shift+W) — drag on a stroke to make it wider or thinner there', icon: () => <MoveHorizontal size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && widthing(), choose: () => { setTool('vselect'); setVselectMode('select'); if (!widthing()) vectorSelectionActions()?.toggleWidth(); } },
+            { key: 'builder', label: 'Shape Builder', tip: 'Shape Builder (Shift+M) — select shapes, then drag across their pieces to merge them; Alt deletes pieces', icon: () => <ShapesIcon size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && shapeBuilderLayer() === documentState.activeLayerId, choose: () => { setTool('vselect'); setVselectMode('select'); if (shapeBuilderLayer() !== documentState.activeLayerId) vectorSelectionActions()?.toggleShapeBuilder(); } },
+            { key: 'free', label: 'Free Transform', tip: 'Free Transform — drag a corner to resize, beyond it (or the top knob) to turn, a side handle across to stretch or along to slant (shear). Shift: keep proportions / scale or shear only · Alt: from the centre', icon: () => <Move3d size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'free', choose: () => pickVselMode('free') },
+            { key: 'rotate', label: 'Rotate', tip: 'Rotate — drag to turn the selected shapes about their centre; click first to set another centre. Shift: 15° steps', icon: () => <RotateCw size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'rotate', choose: () => pickVselMode('rotate') },
+            { key: 'reflect', label: 'Reflect', tip: 'Reflect — drag to mirror the selected shapes across a line through their centre, pointing at the cursor; click first to move the line. Shift: 45° steps', icon: () => <FlipHorizontal2 size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'reflect', choose: () => pickVselMode('reflect') },
+            { key: 'scale', label: 'Scale', tip: 'Scale — drag away from or towards the centre to grow or shrink the selected shapes; click first to set another centre. Shift: keep proportions', icon: () => <Scaling size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'scale', choose: () => pickVselMode('scale') },
           ]}
         />
       </div>
 
       <div class="toolbar__group" role="group" aria-label="Type and colour">
-        <button
-          class="button button--icon"
-          classList={{ 'is-active': toolState.tool === 'text' }}
-          data-tip="Text — click empty to add; tap to edit; drag to move. Click again to show/hide the options panel"
-          aria-label="Text"
-          onClick={() => {
-            if (toolState.tool === 'text') setTextPanelOpen(!toolState.textPanelOpen);
-            else {
-              setTool('text');
-              setTextPanelOpen(true);
-            }
-          }}
-        >
-          <TypeIcon size={ICON_SIZE} />
-        </button>
+        <ToolFlyout
+          id="type"
+          hide={dockHidden}
+          group="Type"
+          items={[
+            { key: 'text', label: 'Text', tip: 'Text (T) — click empty to add; tap to edit; drag to move', icon: () => <TypeIcon size={ICON_SIZE} />, active: () => toolState.tool === 'text', choose: () => { setTool('text'); setTextPanelOpen(true); } },
+            { key: 'typepath', label: 'Type on a path', tip: 'Type on a path — click the outline of a shape or line to put text along it', icon: () => <TextPathIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'typepath', choose: () => pickVselMode('typepath') },
+          ]}
+        />
+        <Show when={!dockHidden('tool:eyedropper')}>
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'eyedropper' }}
@@ -2362,6 +2401,8 @@ const Toolbar: Component<{
         >
           <Pipette size={ICON_SIZE} />
         </button>
+        </Show>
+        <Show when={!dockHidden('tool:artboard')}>
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'artboard', 'has-lock': true }}
@@ -2373,6 +2414,7 @@ const Toolbar: Component<{
           <GalleryHorizontal size={ICON_SIZE} />
           <LockBadge feature="artboards" />
         </button>
+        </Show>
       </div>
 
       </Show>
@@ -2451,15 +2493,14 @@ const Toolbar: Component<{
       </Show>
 
       <div class="toolbar__group" role="group" aria-label="Canvas">
-        <button
-          class="button button--icon"
-          classList={{ 'is-active': toolState.tool === 'pan' }}
-          data-tip="Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button"
-          aria-label="Pan"
-          onClick={() => setTool('pan')}
-        >
-          <Hand size={ICON_SIZE} />
-        </button>
+        <ToolFlyout
+          id="navigate"
+          group="Navigate"
+          items={[
+            { key: 'pan', label: 'Pan', tip: 'Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button', icon: () => <Hand size={ICON_SIZE} />, active: () => toolState.tool === 'pan', choose: () => setTool('pan') },
+            { key: 'zoom', label: 'Zoom', tip: 'Zoom — click to zoom in, Alt+click to zoom out; drag right or left to zoom smoothly about where you pressed', icon: () => <ZoomIn size={ICON_SIZE} />, active: () => toolState.tool === 'zoom', choose: () => setTool('zoom') },
+          ]}
+        />
         <button
           class="button button--icon"
           data-tip="Clear layer (Delete · clears the selection if active)"
@@ -2595,6 +2636,42 @@ const Toolbar: Component<{
                     >
                       <RouteIcon size={ICON_SIZE} />
                     </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'arc' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'arc'}
+                      data-tip="Arc — on a vector layer, drag from one end to the other: a quarter curve. Shift: a quarter circle"
+                      aria-label="Arc"
+                      data-testid="shape-kind-arc"
+                      onClick={() => setShapeKind('arc')}
+                    >
+                      <ArcIcon size={ICON_SIZE} />
+                    </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'spiral' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'spiral'}
+                      data-tip="Spiral — on a vector layer, drag out from the centre: the cursor is the outer end. Shift turns it in 45° steps"
+                      aria-label="Spiral"
+                      data-testid="shape-kind-spiral"
+                      onClick={() => setShapeKind('spiral')}
+                    >
+                      <SpiralIcon size={ICON_SIZE} />
+                    </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'grid' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'grid'}
+                      data-tip="Rectangular grid — on a vector layer, drag a box split into columns and rows (one object). Shift: square; Alt: from the centre"
+                      aria-label="Rectangular grid"
+                      data-testid="shape-kind-grid"
+                      onClick={() => setShapeKind('grid')}
+                    >
+                      <Grid3x3 size={ICON_SIZE} />
+                    </button>
                   </div>
                   <Show when={toolState.shapeKind === 'connector'}>
                     <select
@@ -2688,8 +2765,36 @@ const Toolbar: Component<{
                       />
                     </label>
                   </Show>
+                  <Show when={toolState.shapeKind === 'spiral'}>
+                    <label class="toolbar__control" data-tip="Segments — how many quarter turns the spiral makes (2–40)">
+                      Segments
+                      <input class="toolbar__value toolbar__value--edit" type="number" min="2" max="40" step="1"
+                        value={toolState.spiralSegments} aria-label="Spiral segments" data-testid="spiral-segments"
+                        onInput={(e) => setSpiralSegments(Number(e.currentTarget.value))} />
+                    </label>
+                    <label class="toolbar__control" data-tip="Decay — each quarter turn's size as a percent of the one before (5–95); lower winds in faster">
+                      Decay %
+                      <input class="toolbar__value toolbar__value--edit" type="number" min="5" max="95" step="5"
+                        value={Math.round(toolState.spiralDecay * 100)} aria-label="Spiral decay percent" data-testid="spiral-decay"
+                        onInput={(e) => setSpiralDecay(Number(e.currentTarget.value) / 100)} />
+                    </label>
+                  </Show>
+                  <Show when={toolState.shapeKind === 'grid'}>
+                    <label class="toolbar__control" data-tip="Columns — how many columns the grid has (1–50)">
+                      Columns
+                      <input class="toolbar__value toolbar__value--edit" type="number" min="1" max="50" step="1"
+                        value={toolState.gridCols} aria-label="Grid columns" data-testid="grid-cols"
+                        onInput={(e) => setGridCols(Number(e.currentTarget.value))} />
+                    </label>
+                    <label class="toolbar__control" data-tip="Rows — how many rows the grid has (1–50)">
+                      Rows
+                      <input class="toolbar__value toolbar__value--edit" type="number" min="1" max="50" step="1"
+                        value={toolState.gridRows} aria-label="Grid rows" data-testid="grid-rows"
+                        onInput={(e) => setGridRows(Number(e.currentTarget.value))} />
+                    </label>
+                  </Show>
                   {/* A blob is always a filled shape: Fill does not apply. */}
-                  <Show when={toolState.shapeKind !== 'blob'}>
+                  <Show when={toolState.shapeKind !== 'blob' && !isExtraShapeKind(toolState.shapeKind)}>
                     <button
                       class="button button--icon"
                       classList={{ 'is-active': toolState.shapeFill }}

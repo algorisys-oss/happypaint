@@ -55,6 +55,7 @@ const TOOL_LABELS: Record<Tool, string> = {
   eyedropper: 'Eyedropper',
   move: 'Move',
   pan: 'Pan',
+  zoom: 'Zoom',
   smudge: 'Smudge',
   mixer: 'Mixer',
   gradient: 'Gradient',

@@ -32,7 +32,19 @@ function loadLast(id: string): string | null {
  * a click while it is already in use opens the group, and so do a long press
  * (touch and pen) and a right-click. The open group lists every tool by name.
  */
-export const ToolFlyout: Component<{ id: string; group: string; items: FlyoutItem[] }> = (props) => {
+export const ToolFlyout: Component<{
+  id: string;
+  group: string;
+  items: FlyoutItem[];
+  /** data-testid on the button (v0.259.1). */
+  testid?: string;
+  /** Drawn inside the button after the icon, e.g. a licence lock badge. */
+  badge?: JSX.Element;
+  /** Customise toolbar (v0.259.1): items it says to hide are left out; with
+   *  none left the button goes too. Asked with `<id>:<item key>`. */
+  hide?: (key: string) => boolean;
+}> = (props) => {
+  const items = createMemo(() => props.items.filter((i) => !props.hide?.(`${props.id}:${i.key}`)));
   const [last, setLast] = createSignal(loadLast(props.id));
   const [open, setOpen] = createSignal(false);
   const [at, setAt] = createSignal({ x: 0, y: 0, side: 'right' as 'right' | 'left' | 'below' });
@@ -41,8 +53,8 @@ export const ToolFlyout: Component<{ id: string; group: string; items: FlyoutIte
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let longPressed = false;
 
-  const activeItem = createMemo(() => props.items.find((i) => i.active()) ?? null);
-  const face = createMemo(() => activeItem() ?? props.items.find((i) => i.key === last()) ?? props.items[0]);
+  const activeItem = createMemo(() => items().find((i) => i.active()) ?? null);
+  const face = createMemo(() => activeItem() ?? items().find((i) => i.key === last()) ?? items()[0]);
 
   const remember = (key: string) => {
     setLast(key);
@@ -88,12 +100,13 @@ export const ToolFlyout: Component<{ id: string; group: string; items: FlyoutIte
   };
 
   return (
-    <>
+    <Show when={items().length}>
       <button
         ref={btn}
         class="button button--icon has-flyout"
-        classList={{ 'is-active': !!activeItem(), 'is-open': open() }}
+        classList={{ 'is-active': !!activeItem(), 'is-open': open(), 'has-lock': !!props.badge }}
         data-flyout={props.id}
+        data-testid={props.testid}
         data-tip={open() ? undefined : `${face().tip} · click again, long-press or right-click for the ${props.group} tools`}
         aria-label={face().label}
         aria-haspopup="true"
@@ -128,6 +141,7 @@ export const ToolFlyout: Component<{ id: string; group: string; items: FlyoutIte
         }}
       >
         {face().icon()}
+        {props.badge}
       </button>
       <Show when={open()}>
         <Portal>
@@ -144,7 +158,7 @@ export const ToolFlyout: Component<{ id: string; group: string; items: FlyoutIte
             }
           >
             <div class="tool-flyout__title">{props.group}</div>
-            <For each={props.items}>
+            <For each={items()}>
               {(item) => (
                 <button
                   type="button"
@@ -162,6 +176,6 @@ export const ToolFlyout: Component<{ id: string; group: string; items: FlyoutIte
           </div>
         </Portal>
       </Show>
-    </>
+    </Show>
   );
 };

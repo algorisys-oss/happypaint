@@ -1,0 +1,41 @@
+/* Customise the vector toolbar (v0.259.1). */
+.customise-dock {
+  width: min(560px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+}
+.customise-dock__groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.4rem 1rem;
+}
+.customise-dock__group {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 0;
+  padding: 0.4rem 0 0.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.customise-dock__group legend {
+  padding: 0 0.3rem 0 0;
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+.customise-dock__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  min-height: 1.6rem;
+}
+@media (pointer: coarse) {
+  .customise-dock__item {
+    min-height: 44px;
+  }
+  .customise-dock__item input {
+    width: 22px;
+    height: 22px;
+  }
+}

@@ -487,3 +487,26 @@ export function moveNode(tree: readonly VectorNode[], key: string, target: strin
   };
   return put(out) ? out : null;
 }
+
+/**
+ * Group Select (vector toolbox, v0.259.1): the indexes of the smallest group
+ * that holds every shape of `indices` and more besides — the next step out
+ * from the selection. Null when no group holds more (the top level).
+ */
+export function groupAbove(tree: readonly VectorNode[] | undefined, paths: readonly PathSpec[], indices: readonly number[]): number[] | null {
+  if (!tree?.length || !indices.length) return null;
+  const want = new Set(indices.map((i) => paths[i]?.id).filter((id): id is string => !!id));
+  if (!want.size) return null;
+  let best: Set<string> | null = null;
+  const walk = (ns: readonly VectorNode[]) => {
+    for (const n of ns) {
+      if (n.kind !== 'group') continue;
+      const ids = new Set(flattenIds(n.children));
+      if (ids.size > want.size && [...want].every((id) => ids.has(id)) && (!best || ids.size < best.size)) best = ids;
+      walk(n.children);
+    }
+  };
+  walk(tree);
+  const found = best as Set<string> | null;
+  return found ? paths.flatMap((p, i) => (found.has(p.id ?? '') ? [i] : [])) : null;
+}

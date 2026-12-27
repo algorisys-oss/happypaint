@@ -23,6 +23,23 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.259.1',
+    date: '2026-12-27',
+    title: 'More vector tools',
+    items: [
+      'New in the vector Shapes group: Arc, Spiral (with Segments and Decay) and Rectangular Grid (with Columns and Rows).',
+      'Direct Select, in the Select group: one click on a shape shows its points, ready to drag. Press A again to switch between Select and Direct Select.',
+      'Group Select and Lasso in the Select group: pick one shape inside a group (click again for the group), or draw round shapes to select them.',
+      'Rotate, Reflect and Scale in the Modify group turn, mirror and resize the selection about a reference point you can move with a click.',
+      'Type on a Path is now a tool in the new Type group: click an outline and type along it.',
+      'A Zoom tool, with Pan in the new Navigate group: click to zoom in, Alt+click out, or drag to zoom smoothly.',
+      'Smooth, Path Eraser and Join in the vector Draw group: drag along an outline to smooth it, across one to erase that part, or from one open end to another to join them.',
+      'Free Transform in the Modify group: like Select, and a side handle also slants (shears) the shapes.',
+      'Customise the vector toolbar: click the VECTOR heading and untick the tools you do not use.',
+      'On a touch screen, double-tapping a shape to edit its points now works even when the two taps land a little apart.',
+    ],
+  },
+  {
     version: '0.259.0',
     date: '2026-12-27',
     title: 'A vector toolbox',

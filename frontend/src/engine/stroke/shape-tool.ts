@@ -20,14 +20,17 @@ import { ANGLE_STEP, snap45 } from './quick-shape';
 
 /** `pencil` (v0.244.0) is freehand: no drag geometry here — the canvas
  *  collects the pointer's path and fits it (`engine/vector/pencil.ts`). */
-export type ShapeKind = 'line' | 'ellipse' | 'rect' | 'polygon' | 'star' | 'pencil' | 'blob' | 'connector';
+export type ShapeKind = 'line' | 'ellipse' | 'rect' | 'polygon' | 'star' | 'pencil' | 'blob' | 'connector' | 'arc' | 'spiral' | 'grid';
 
-export const SHAPE_KINDS: readonly ShapeKind[] = ['line', 'ellipse', 'rect', 'polygon', 'star', 'pencil', 'blob', 'connector'];
+export const SHAPE_KINDS: readonly ShapeKind[] = ['line', 'ellipse', 'rect', 'polygon', 'star', 'pencil', 'blob', 'connector', 'arc', 'spiral', 'grid'];
 /** Freehand kinds: the canvas collects the pointer's path and fits it — the
  *  Pencil (v0.244.0) and the Blob Brush (v0.252.15, engine/vector/blob-brush.ts). */
 export const isFreehandKind = (k: ShapeKind): boolean => k === 'pencil' || k === 'blob';
-/** The kinds `dragShape` makes from a drag (all but the freehand ones). */
-export const DRAG_SHAPE_KINDS: readonly ShapeKind[] = SHAPE_KINDS.filter((k) => !isFreehandKind(k));
+/** Arc, Spiral and Rectangular Grid (v0.259.1): vector-only, built by
+ *  `engine/vector/shape-extra.ts`, not by `dragShape`. */
+export const isExtraShapeKind = (k: ShapeKind): boolean => k === 'arc' || k === 'spiral' || k === 'grid';
+/** The kinds `dragShape` makes from a drag (all but the freehand and extra ones). */
+export const DRAG_SHAPE_KINDS: readonly ShapeKind[] = SHAPE_KINDS.filter((k) => !isFreehandKind(k) && !isExtraShapeKind(k));
 
 /** Pencil smoothing: how far (screen px) the fitted path may stray from the
  *  drawn one. Higher is smoother, with fewer points. */
@@ -84,7 +87,7 @@ export function clampSides(n: number): number {
  * tool active is a no-op instead of a one-pixel mark.
  */
 export function dragShape(kind: ShapeKind, a: Pt, b: Pt, opts: ShapeDragOpts): QuickShape | null {
-  if (isFreehandKind(kind)) return null; // freehand: fitted by the canvas, not here
+  if (isFreehandKind(kind) || isExtraShapeKind(kind)) return null; // freehand: fitted by the canvas; extras: shape-extra.ts
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   if (Math.hypot(dx, dy) < MIN_DRAG) return null;

@@ -1,0 +1,57 @@
+/**
+ * Icons lucide has no match for (vector toolbox, v0.259.1), drawn in the same
+ * style: a 24-unit box, 2-unit round strokes in currentColor.
+ */
+
+interface IconProps {
+  size?: number;
+}
+
+function Svg(props: IconProps & { children: unknown }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={props.size ?? 24}
+      height={props.size ?? 24}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      {props.children as never}
+    </svg>
+  );
+}
+
+/** Arc: a quarter curve between two end points. */
+export function ArcIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <path d="M4 20 C4 11 11 4 20 4" />
+      <circle cx="4" cy="20" r="1.5" />
+      <circle cx="20" cy="4" r="1.5" />
+    </Svg>
+  );
+}
+
+/** Spiral: a curve winding inwards. */
+export function SpiralIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <path d="M21 12a9 9 0 1 1-4.2-7.6A7.2 7.2 0 0 1 19 12a5.8 5.8 0 0 1-11.5 1A4.6 4.6 0 0 1 12 7.5a3.6 3.6 0 0 1 3.4 4.5A2.6 2.6 0 0 1 12 14" />
+    </Svg>
+  );
+}
+
+/** Type on a path: a T over a curve. */
+export function TextPathIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <path d="M3 19c4-6 14-6 18 0" />
+      <path d="M8 4h8M12 4v9" />
+    </Svg>
+  );
+}

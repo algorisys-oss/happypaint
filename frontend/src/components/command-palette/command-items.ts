@@ -1,5 +1,6 @@
 import { buildReport, copyText } from '../../utils/diagnostics';
 import { openTransformEach } from '../vector-style/transform-each-dialog';
+import { openCustomiseDock } from '../../state/vector-dock-prefs';
 import { importSvgFile } from '../../state/svg-import-action';
 import { vectorSelectionActions } from '../../state/vector-selection-store';
 import { createOutlinesHere } from '../../state/text-outlines-action';
@@ -461,6 +462,7 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:join', 'Join paths', 'LAYERS', shapes((a) => a.join()), { shortcut: keyFor('vector-join'), keywords: ['close path', 'connect paths', 'join ends'] });
   add('shape:recolor', 'Recolour Artwork…', 'LAYERS', () => openRecolorArtwork(), { keywords: ['recolor artwork', 'edit colors', 'replace colour', 'colour scheme', 'hue shift', 'illustrator'] });
   add('layer:image-trace', 'Image Trace… (pixels to vector shapes)', 'LAYERS', () => void openImageTrace(), { keywords: ['trace bitmap', 'vectorize', 'vectorise', 'live trace', 'auto trace', 'raster to vector', 'illustrator', 'inkscape'] });
+  add('view:customise-vector-dock', 'Customise the vector toolbar…', 'VIEW', () => openCustomiseDock(), { keywords: ['customise', 'customize', 'toolbar', 'tool dock', 'hide tools', 'vector tools'] });
   add('shape:transform-each', 'Transform Each… (scale / move / rotate each object)', 'LAYERS', () => openTransformEach(), { keywords: ['transform each', 'scale each', 'rotate each', 'random', 'individually', 'illustrator'] });
   for (const k of SAME_KINDS) {
     add(`shape:same-${k.kind}`, `Select Same ${k.label}`, 'LAYERS', shapes((a) => a.selectSame(k.kind)), { keywords: ['select same', 'select similar', 'same colour', 'same color', 'magic wand', 'illustrator'] });

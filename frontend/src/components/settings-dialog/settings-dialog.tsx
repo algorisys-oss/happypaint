@@ -1,3 +1,4 @@
+import { dockHiddenCount, openCustomiseDock } from '../../state/vector-dock-prefs';
 import { drawingSoundPrefs, setDrawingSoundsOn, setDrawingSoundsVolume } from '../../state/drawing-sounds-store';
 import { dockFollowsLayer, setDockFollowsLayer } from '../../state/tool-dock';
 import { type Component, For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
@@ -435,6 +436,20 @@ const SettingsDialog: Component = () => {
                 />
                 <span>{dockFollowsLayer() ? 'On' : 'Off'}</span>
               </label>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Vector toolbar tools
+              <span class="settings__sublabel">
+                Choose which tools the vector dock shows (also: click its VECTOR heading).
+                {dockHiddenCount() ? ` ${dockHiddenCount()} hidden.` : ''}
+              </span>
+            </span>
+            <div class="settings__binding">
+              <button class="button" data-testid="settings-customise-dock" onClick={() => openCustomiseDock()}>
+                Customise…
+              </button>
             </div>
           </div>
         </section>

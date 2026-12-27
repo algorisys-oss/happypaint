@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PathSpec } from '../stroke/bezier-path';
-import { arrangeItems, clipInfo, moveNode, expandToUnits, inScope, mapScope, unitGroupOf, ensureShapeIds, makeClipGroup, releaseClipGroups, expandToGroups, flattenIds, unitsOf, groupItems, reconcileTree, treeOf, ungroupItems, type VectorNode } from './vector-tree';
+import { arrangeItems, clipInfo, groupAbove, moveNode, expandToUnits, inScope, mapScope, unitGroupOf, ensureShapeIds, makeClipGroup, releaseClipGroups, expandToGroups, flattenIds, unitsOf, groupItems, reconcileTree, treeOf, ungroupItems, type VectorNode } from './vector-tree';
 
 const shape = (id?: string): PathSpec => ({ subpaths: [], ...(id ? { id } : {}) });
 const ids = (ps: readonly PathSpec[]) => ps.map((p) => p.id);
@@ -164,5 +164,22 @@ describe('unitsOf (Transform Each, v0.252.0)', () => {
   });
   test('inside an isolated group, its members are separate objects', () => {
     expect(unitsOf(tree, paths, [1, 2], 'g')).toEqual([[1], [2]]);
+  });
+});
+
+describe('groupAbove (Group Select, v0.259.1)', () => {
+  const paths = ['a', 'b', 'c', 'd'].map((id) => ({ id, subpaths: [] }) as PathSpec);
+  const g = (id: string, children: VectorNode[]): VectorNode => ({ kind: 'group', group: { id, name: id }, children });
+  const s = (id: string): VectorNode => ({ kind: 'shape', id });
+  // outer( inner(a, b), c ), d
+  const tree = [g('outer', [g('inner', [s('a'), s('b')]), s('c')]), s('d')];
+  test('one shape → its group → the group around that → none', () => {
+    expect(groupAbove(tree, paths, [0])).toEqual([0, 1]);
+    expect(groupAbove(tree, paths, [0, 1])).toEqual([0, 1, 2]);
+    expect(groupAbove(tree, paths, [0, 1, 2])).toBeNull();
+  });
+  test('a shape in no group has none', () => {
+    expect(groupAbove(tree, paths, [3])).toBeNull();
+    expect(groupAbove(undefined, paths, [0])).toBeNull();
   });
 });
