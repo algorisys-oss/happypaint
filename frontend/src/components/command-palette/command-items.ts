@@ -33,6 +33,7 @@ import {
   toggleToolbarOrientation,
 } from '../../state/ui-store';
 import { setFillMethod, setShapeKind, setTool, setTextPanelOpen, toggleTextPanel } from '../../state/tool-store';
+import { pickTool } from '../../state/tool-dock';
 import { setSwatchesPanelOpen } from '../../state/swatch-store';
 import { openRecolorArtwork } from '../../state/shape-ops-store';
 import { openImageTrace } from '../../state/image-trace-action';
@@ -170,22 +171,22 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   };
 
   // ─── 1. TOOLS ───
-  add('tool:brush', 'Brush Tool', 'TOOLS', () => setTool('brush'), {
+  add('tool:brush', 'Brush Tool', 'TOOLS', () => pickTool('brush'), {
     shortcut: keyFor('tool-brush'),
     keywords: ['paint', 'draw', 'pencil', 'ink', 'airbrush', 'stroke'],
   });
-  add('tool:eraser', 'Eraser Tool', 'TOOLS', () => setTool('eraser'), {
+  add('tool:eraser', 'Eraser Tool', 'TOOLS', () => pickTool('eraser'), {
     shortcut: keyFor('tool-eraser'),
     keywords: ['delete', 'remove', 'rub', 'clear'],
   });
-  add('tool:fill', 'Fill (bucket) Tool', 'TOOLS', () => { setTool('fill'); setFillMethod('bucket'); }, {
+  add('tool:fill', 'Fill (bucket) Tool', 'TOOLS', () => { if (pickTool('fill')) setFillMethod('bucket'); }, {
     shortcut: keyFor('tool-fill'),
     keywords: ['bucket', 'flood', 'color fill', 'paint bucket', 'screentone', 'wash'],
   });
-  add('tool:lasso-fill', 'Lasso Fill', 'TOOLS', () => { setTool('fill'); setFillMethod('lasso'); }, {
+  add('tool:lasso-fill', 'Lasso Fill', 'TOOLS', () => { if (pickTool('fill')) setFillMethod('lasso'); }, {
     keywords: ['lasso', 'fill shape', 'freehand fill', 'flat', 'silhouette'],
   });
-  add('tool:lasso-erase', 'Lasso Erase', 'TOOLS', () => { setTool('fill'); setFillMethod('lasso-erase'); }, {
+  add('tool:lasso-erase', 'Lasso Erase', 'TOOLS', () => { if (pickTool('fill')) setFillMethod('lasso-erase'); }, {
     keywords: ['lasso', 'erase shape', 'freehand erase', 'cut out'],
   });
   add('tool:eyedropper', 'Eyedropper Tool', 'TOOLS', () => setTool('eyedropper'), {
@@ -200,18 +201,18 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     shortcut: keyFor('tool-pan'),
     keywords: ['hand', 'scroll', 'drag canvas', 'view'],
   });
-  add('tool:smudge', 'Smudge Tool', 'TOOLS', () => setTool('smudge'), {
+  add('tool:smudge', 'Smudge Tool', 'TOOLS', () => pickTool('smudge'), {
     shortcut: keyFor('tool-smudge'),
     keywords: ['smear', 'blend', 'finger', 'blur stroke'],
   });
-  add('tool:mixer', 'Mixer Brush Tool', 'TOOLS', () => setTool('mixer'), {
+  add('tool:mixer', 'Mixer Brush Tool', 'TOOLS', () => pickTool('mixer'), {
     shortcut: keyFor('tool-mixer'),
     keywords: ['wet', 'paint blend', 'mixer', 'canvas mix'],
   });
-  add('tool:gradient', 'Gradient Tool', 'TOOLS', () => setTool('gradient'), {
+  add('tool:gradient', 'Gradient Tool', 'TOOLS', () => pickTool('gradient'), {
     keywords: ['ramp', 'linear gradient', 'radial gradient', 'fade'],
   });
-  add('tool:liquify', 'Liquify Tool', 'TOOLS', () => setTool('liquify'), {
+  add('tool:liquify', 'Liquify Tool', 'TOOLS', () => pickTool('liquify'), {
     keywords: ['warp', 'push', 'twirl', 'expand', 'pinch', 'reconstruct'],
   });
   add('tool:text', 'Text Tool', 'TOOLS', () => {

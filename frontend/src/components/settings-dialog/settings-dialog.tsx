@@ -1,4 +1,5 @@
 import { drawingSoundPrefs, setDrawingSoundsOn, setDrawingSoundsVolume } from '../../state/drawing-sounds-store';
+import { dockFollowsLayer, setDockFollowsLayer } from '../../state/tool-dock';
 import { type Component, For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { canScaleUi, UI_SCALES } from '../../utils/ui-scale';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
@@ -412,6 +413,28 @@ const SettingsDialog: Component = () => {
               >
                 <For each={UI_SCALES}>{(v) => <option value={String(v)}>{Math.round(v * 100)}%</option>}</For>
               </select>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Tool dock follows the layer
+              <span class="settings__sublabel">
+                On a vector layer the tool dock shows the vector tools (shapes, the Pen,
+                cutting and point editing) and hides the tools that only paint pixels;
+                a paint layer brings them back. A tool that works on both kinds stays picked.
+                Turn off to keep one dock for every layer.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  data-testid="settings-dock-follows-layer"
+                  checked={dockFollowsLayer()}
+                  onChange={(e) => setDockFollowsLayer(e.currentTarget.checked)}
+                />
+                <span>{dockFollowsLayer() ? 'On' : 'Off'}</span>
+              </label>
             </div>
           </div>
         </section>

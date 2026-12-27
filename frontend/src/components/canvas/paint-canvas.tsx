@@ -301,6 +301,7 @@ import { drawSmartHint } from './smart-guides-overlay';
 import { createOutlinesHere } from '../../state/text-outlines-action';
 import { artboardAt, fitCanvasToArtboards, MIN_ARTBOARD, moveArtboard, newArtboardId, nextArtboardName, nextArtboardSpot, type Artboard } from '../../engine/artboards';
 import { artboardList, registerArtboardActions, selectArtboard, selectedArtboardId, setArtboardList, artboardMovesArt } from '../../state/artboard-store';
+import { activeIsVectorLayer, offerPaintLayer, pickTool } from '../../state/tool-dock';
 import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setShapeKind, setTextPanelOpen, setTool, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
 import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon, drawTextSpecs, pathTextGlyphs, textSpecContains } from '../../engine/text/text-renderer';
 import { docTextPath, nearestLength, pathCaret, pathOffsetAt, pointAtLength, textPathEndPoint, textPathStartPoint, toTextPath } from '../../engine/text/text-on-path';
@@ -10057,7 +10058,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             startVectorShapeDrag(e, id);
             return;
           }
-          flashNotice(m?.locked ? 'Layer is locked' : 'Vector layer — draw on it with the Pen or Shape tool, or “Convert to paint layer” to paint', 3200);
+          if (m?.locked) flashNotice('Layer is locked', 3200);
+          else offerPaintLayer(tool as Tool);
           return;
         }
         // Adjustment layers hold no pixels — block painting unless the mask is
@@ -11423,11 +11425,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         toolState.tool === 'shape';
       switch (action) {
         case 'tool-brush':
-          setTool('brush');
+          pickTool('brush');
           break;
         case 'tool-eraser':
           // Auto-repeat must not restart the hold, or the "from" tool would be
           // overwritten with 'eraser' and release would have nowhere to go back to.
+          // On a vector layer the Eraser is offered on a paint layer instead
+          // (checked first: the hold below must see the tool before it).
+          if (activeIsVectorLayer()) {
+            offerPaintLayer('eraser');
+            break;
+          }
           if (e && !e.repeat && toolState.tool !== 'eraser' && eraserHoldFrom === null) {
             eraserHoldFrom = toolState.tool;
             eraserHoldCode = e.code;
@@ -11437,7 +11445,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           setTool('eraser');
           break;
         case 'tool-fill':
-          setTool('fill');
+          pickTool('fill');
           break;
         case 'tool-eyedropper':
           setTool('eyedropper');
@@ -11449,10 +11457,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           setTool('pan');
           break;
         case 'tool-smudge':
-          setTool('smudge');
+          pickTool('smudge');
           break;
         case 'tool-mixer':
-          setTool('mixer');
+          pickTool('mixer');
           break;
         case 'tool-text':
           setTool('text');

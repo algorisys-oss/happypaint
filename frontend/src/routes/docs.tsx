@@ -286,7 +286,9 @@ const Docs: Component = () => {
               Zen mode. On a touch
               screen the buttons stay finger-sized and the column count you set
               still holds. Double-click the grip to go back to the default
-              columns.
+              columns. On a <strong>vector layer</strong> the dock shows the
+              vector tools instead, under a small VECTOR heading (see Vector
+              shapes ▸ The vector toolbox).
             </li>
             <li>
               <strong>Side sliders</strong> — Procreate's sidebar beside the
@@ -1922,6 +1924,18 @@ const Docs: Component = () => {
               { k: 'Draw', v: 'The Shape tool (U) on a vector layer makes a line, ellipse, rectangle, polygon or star shape; the Pen (P) draws any path from anchors and curves. The options bar says Vector layer when the tool is making shapes.' },
               { k: 'Select', v: 'Select Shape (A, the arrow in the tool strip). Click a shape: a filled one anywhere inside, an unfilled one on its line (a few pixels either side count). Shift-click adds or removes shapes. Drag on empty canvas for a marquee that selects every shape it touches. Esc, or a click on empty canvas, clears the selection.' },
               { k: 'Turn it into pixels', v: 'Layer ⋯ ▸ Convert to paint layer. Brushes, the eraser and fills do not paint on a vector layer; pixel-only operations (filters, Liquify, merging with a paint layer) convert it first.' },
+            ]}
+          />
+
+          <h3>The vector toolbox</h3>
+          <PropTable
+            rows={[
+              { k: 'It follows the layer', v: 'Pick a vector layer and the tool dock swaps to the vector tools, under a small VECTOR heading; pick a paint layer and the painting tools come back. Brush, Eraser, Smudge, Mixer, Fill, Gradient and Liquify are hidden on a vector layer because they only paint pixels. Move, Text, the Eyedropper, the selection tools and Pan are in both docks. Settings ▸ Interface ▸ Tool dock follows the layer turns this off, for one dock on every layer.' },
+              { k: 'Which tool you land on', v: 'A tool that works on both kinds of layer (the Pen, the Shape tools, Text, Move, the selection tools) stays picked when you change layers. A painting tool cannot work on a vector layer, so moving there with the Brush gives you Select Shape, or the vector tool you used there last. Go back to a paint layer without picking another tool and the Brush is still there; pick one, and it stays.' },
+              { k: 'The groups', v: 'Select: Select Shape and Move. Draw: Pen, Curvature, Pencil, Blob Brush. Shapes: Rectangle, Ellipse, Polygon, Star, Line. Connector. Modify: Scissors and Knife, Width, Shape Builder. Then Text, the Eyedropper and Artboard, the selection tools, and Pan, Clear layer and Zen mode.' },
+              { k: 'Buttons with a corner mark', v: 'A small triangle in a button’s corner means it holds a group of tools, as in Illustrator. Click it to use the tool it shows (the last one you picked from the group). Click it again while it is in use, right-click it, or press and hold it (finger or pen) to open the group: every tool is listed by name, and the one you pick becomes the button’s face. Esc or a click elsewhere closes it.' },
+              { k: 'A painting tool on a vector layer', v: 'Press B, E, G or another painting shortcut, or pick a painting tool from the command palette, while a vector layer is selected, and a notice offers New paint layer above (adds one and picks the tool) or Convert to paint (turns this layer into pixels and picks the tool). The current tool stays until you choose. The same notice appears if you touch a vector layer with a painting tool picked.' },
+              { k: 'The task bar', v: 'Select shapes with Select Shape and a short bar appears just under them with the likely next steps. Two or more shapes: Unite, Minus Front, Group, Clipping mask and Compound path. One shape: Edit points and Ungroup. Always: Join, Delete and More (the full shape menu: Simplify, Offset Path, Outline Stroke, Round Corners, arrange and the rest). It moves above the shapes when there is no room below, hides while you drag on the canvas, and hides while points, cutting, Width or Shape Builder are in use. On a touch screen its buttons are finger-sized.' },
             ]}
           />
 

@@ -1,4 +1,6 @@
 import { InkWellLayer } from '../components/dip-ink/ink-bottle';
+import { VectorTaskBar } from '../components/vector-taskbar/vector-taskbar';
+import { useToolDockFollow } from '../state/tool-dock';
 import { artboardList, registerArtboardExport, type ArtboardFormat } from '../state/artboard-store';
 import { buildPdf, type PdfPage } from '../utils/pdf-writer';
 import { artboardFileName, cropSvgToArtboard, type Artboard } from '../engine/artboards';
@@ -420,6 +422,8 @@ async function applyLoadedDoc(
 }
 
 const Editor: Component = () => {
+  // The tool dock follows the active layer's kind (vector toolbar, v0.259.0).
+  useToolDockFollow();
   const params = useParams();
   const navigate = useNavigate();
   const [loaded, { refetch }] = createResource(() => params.id, loadForRoute);
@@ -1452,6 +1456,7 @@ const Editor: Component = () => {
               <Adjustments />
 
               <Toolbar headerTools={headerToolsEl} headerToolsEnd={headerToolsEndEl} toolOptions={toolOptionsEl} docWidth={docW()} docHeight={docH()} />
+              <VectorTaskBar />
               <InkWellLayer />
               {/* headerToolsEl accessor passed to the Toolbar for its Portal */}
             </Show>

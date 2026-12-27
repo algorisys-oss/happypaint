@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.259.0',
+    date: '2026-12-27',
+    title: 'A vector toolbox',
+    items: [
+      'Pick a vector layer and the tool dock shows the vector tools, under a small VECTOR heading; a paint layer brings the painting tools back. A painting tool gives way to Select Shape on a vector layer and comes back on a paint layer; a tool that works on both stays.',
+      'Shapes, Draw and Modify are tool groups, like Illustrator\u2019s: a corner mark shows there is more. Click again, right-click or press and hold to pick another tool from the group.',
+      'Select shapes and a task bar appears under them with the next likely steps: Unite, Minus Front, Group, Clip, Compound, Edit points, Join, Delete and More.',
+      'A painting shortcut on a vector layer now offers a new paint layer above (or to convert the layer) instead of doing nothing.',
+    ],
+  },
+  {
     version: '0.258.5',
     date: '2026-12-26',
     title: 'A compact tool dock',

@@ -189,6 +189,8 @@ interface UiState {
   toolbar: ToolbarLayout;
   /** Transient status message shown briefly as a toast (null = hidden). */
   notice: string | null;
+  /** Buttons on the current notice (v0.259.0); empty for a plain toast. */
+  noticeActions: NoticeAction[];
   /** Quick-access command & tools search palette (Ctrl/Cmd+K). */
   commandPaletteOpen: boolean;
 }
@@ -223,6 +225,7 @@ const [state, setState] = createStore<UiState>({
   copyPasteOpen: false,
   toolbar: loadToolbar(),
   notice: null,
+  noticeActions: [],
   commandPaletteOpen: false,
 });
 
@@ -231,9 +234,30 @@ export const uiState = state;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 /** Show a transient toast message; auto-clears after `ms`. */
 export function flashNotice(message: string, ms = 1800): void {
-  setState('notice', message);
+  setState({ notice: message, noticeActions: [] });
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => setState('notice', null), ms);
+  noticeTimer = setTimeout(() => setState({ notice: null, noticeActions: [] }), ms);
+}
+
+/** A button on a notice: `run` is called once, then the notice closes. */
+export interface NoticeAction {
+  label: string;
+  run: () => void;
+}
+
+/** A notice with buttons (v0.259.0), e.g. "New paint layer above" when a
+ *  paint tool is asked for on a vector layer. It stays a little longer than
+ *  a plain one, since it asks for a choice. */
+export function flashNoticeActions(message: string, actions: NoticeAction[], ms = 6000): void {
+  setState({ notice: message, noticeActions: actions });
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => setState({ notice: null, noticeActions: [] }), ms);
+}
+
+/** Close the notice now. */
+export function clearNotice(): void {
+  clearTimeout(noticeTimer);
+  setState({ notice: null, noticeActions: [] });
 }
 
 export function setTheme(theme: Theme): void {
