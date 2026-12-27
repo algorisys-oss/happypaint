@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.259.2',
+    date: '2026-12-27',
+    title: 'V selects shapes on a vector layer',
+    items: [
+      'On a vector layer V is now Select Shape, as in Illustrator, Affinity and Figma: click a shape to pick it, drag to move it.',
+      'A is Direct Select (a click shows a shape’s points); press A again to go back to Select Shape.',
+      'On a paint layer V is still Move / Transform. To move a whole vector layer, use the Move button, Ctrl/⌘+T in the app, or pick several layers and press V.',
+      'The drawing no longer flickers while you resize a docked panel or the window.',
+    ],
+  },
+  {
     version: '0.259.1',
     date: '2026-12-27',
     title: 'More vector tools',

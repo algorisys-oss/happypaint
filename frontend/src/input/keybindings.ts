@@ -110,7 +110,9 @@ export const KEY_ACTIONS: KeyAction[] = [
   // but browsers reserve it for "new tab" and a page cannot preventDefault it.
   // It therefore only reaches us in the installed PWA / desktop build, which is
   // why `v` stays the primary binding and the one the help lists first.
-  { id: 'tool-move', label: 'Move / transform', category: 'Tools', defaults: ['v', 'ctrl+t'] },
+  // On a vector layer `v` picks Select Shape instead (Illustrator/Affinity/Figma),
+  // unless several layers are picked; Ctrl/Cmd+T always transforms (v0.259.2).
+  { id: 'tool-move', label: 'Move / transform (Select shape on a vector layer)', category: 'Tools', defaults: ['v', 'ctrl+t'] },
   { id: 'tool-pan', label: 'Pan (hand) — hold Space for a temporary pan', category: 'Tools', defaults: ['h'] },
   { id: 'tool-smudge', label: 'Smudge', category: 'Tools', defaults: ['s'] },
   // Shift+B: Photoshop cycles its brush group (Brush → Pencil → Mixer) there.
@@ -121,7 +123,7 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-shape', label: 'Shape (line / ellipse / rect / polygon)', category: 'Tools', defaults: ['u'] },
   { id: 'tool-pencil', label: 'Pencil — freehand into an editable path (Shape tool, vector layers)', category: 'Tools', defaults: ['shift+n'] },
   // 'a' is Illustrator's Direct Selection key, and it was free.
-  { id: 'tool-vselect', label: 'Select shape (vector layers)', category: 'Tools', defaults: ['a'] },
+  { id: 'tool-vselect', label: 'Direct select (vector layers; again: Select shape)', category: 'Tools', defaults: ['a'] },
   // Illustrator's Shift+O is Animation's mark-out here; Shift+C sits by Photoshop's crop key.
   { id: 'tool-artboard', label: 'Artboard', category: 'Tools', defaults: ['shift+c'] },
   { id: 'tool-select-rect', label: 'Rectangle select', category: 'Tools', defaults: ['m'] },

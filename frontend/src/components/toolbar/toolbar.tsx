@@ -2249,7 +2249,7 @@ const Toolbar: Component<{
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'vselect', 'has-lock': true }}
-          data-tip="Select shape (A) — on a vector layer: click a shape to select it (Shift adds), drag to move, Delete removes; the options bar restyles and recolours it"
+          data-tip="Select shape (V on a vector layer; A for Direct select) — on a vector layer: click a shape to select it (Shift adds), drag to move, Delete removes; the options bar restyles and recolours it"
           aria-label="Select shape"
           data-testid="tool-vselect"
           onClick={() => setTool('vselect')}
@@ -2296,8 +2296,8 @@ const Toolbar: Component<{
           testid="tool-vselect"
           badge={<LockBadge feature="vector-select" />}
           items={[
-            { key: 'select', label: 'Select shape', tip: 'Select shape (A) — click a shape to select it (Shift adds), drag to move; double-click a path to edit its points', icon: () => <MousePointer2 size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'select', choose: () => pickVselMode('select') },
-            { key: 'direct', label: 'Direct select', tip: 'Direct select (A again) — click a shape to edit its points straight away; drag a point or handle to reshape', icon: () => <SquareMousePointer size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'direct', choose: () => pickVselMode('direct') },
+            { key: 'select', label: 'Select shape', tip: 'Select shape (V) — click a shape to select it (Shift adds), drag to move; double-click a path to edit its points', icon: () => <MousePointer2 size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'select', choose: () => pickVselMode('select') },
+            { key: 'direct', label: 'Direct select', tip: 'Direct select (A) — click a shape to edit its points straight away; drag a point or handle to reshape', icon: () => <SquareMousePointer size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'direct', choose: () => pickVselMode('direct') },
             { key: 'group', label: 'Group select', tip: 'Group select — click picks one shape inside its group; click it again for the whole group, again for the group around that', icon: () => <MousePointerClick size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'group', choose: () => pickVselMode('group') },
             { key: 'lasso', label: 'Lasso', tip: 'Lasso — draw round shapes to select them (Shift adds)', icon: () => <Lasso size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'lasso', choose: () => pickVselMode('lasso') },
           ]}
@@ -2306,7 +2306,7 @@ const Toolbar: Component<{
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'move' }}
-          data-tip="Move / Transform (V) · flip, rotate & scale from the buttons, or pinch"
+          data-tip="Move / Transform the whole layer · flip, rotate & scale from the buttons, or pinch (V selects shapes on a vector layer)"
           aria-label="Move / Transform"
           onClick={() => setTool('move')}
         >

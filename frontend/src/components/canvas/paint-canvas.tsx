@@ -112,7 +112,7 @@ import {
   setClipboardRegion,
 } from '../../state/clipboard-store';
 import { clipLayerCount } from '../../engine/node-clip';
-import { selectedPanelMoveIds, selectedTransformableIds } from '../../state/layer-selection';
+import { selectedLayerIds, selectedPanelMoveIds, selectedTransformableIds } from '../../state/layer-selection';
 import {
   boundsCorners,
   boundsEdgeMids,
@@ -3550,6 +3550,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (dirty || engine.hasSelection) {
         const antsOnly = !dirty;
         dirty = false;
+        drawFrame(antsOnly);
+      }
+      rafId = requestAnimationFrame(frame);
+    };
+    /** Composite the document and draw the overlay, now. */
+    const drawFrame = (antsOnly: boolean) => {
         engine.render(viewportState, viewSize(), performance.now() / 1000, antsOnly);
         if (overlayCtx) {
           const v = viewSize();
@@ -3600,8 +3606,6 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           drawEyedropperLoupe(overlayCtx);
           drawReplayCursor(overlayCtx);
         }
-      }
-      rafId = requestAnimationFrame(frame);
     };
     rafId = requestAnimationFrame(frame);
 
@@ -3927,8 +3931,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     });
 
     // ── Sizing (CSS px × devicePixelRatio) ──
+    let resizeReady = false;
     const resize = () => {
       const dpr = window.devicePixelRatio || 1;
+      const w0 = canvas.width, h0 = canvas.height;
       engine.resize(canvas.clientWidth, canvas.clientHeight, dpr);
       if (overlayRef && overlayCtx) {
         overlayRef.width = Math.round(canvas.clientWidth * dpr);
@@ -3936,11 +3942,25 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0); // draw in CSS px
       }
       setViewSize(canvas.clientWidth, canvas.clientHeight);
-      markDirty();
+      // A new size clears the canvas. ResizeObserver runs after this frame's
+      // requestAnimationFrame, so waiting for the next one presents the
+      // cleared canvas: the drawing flickered while a docked panel was
+      // resized (user, 2026-12-27). Draw now instead.
+      // (Not on the first call, below: later parts of this setup, which the
+      // overlay drawing reads, are not declared yet.)
+      if (resizeReady && (canvas.width !== w0 || canvas.height !== h0)) {
+        try {
+          drawFrame(false);
+          dirty = false;
+        } catch {
+          markDirty(); // the next frame draws it, as before
+        }
+      } else markDirty();
     };
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(canvas);
     resize();
+    resizeReady = true;
     fitToView(viewSize(), docSize(), rulerReserve());
     // Workspace restore: reopen the document exactly as it was left — the
     // saved view wins over the default fit, and the active layer comes back
@@ -11799,7 +11819,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           setTool('eyedropper');
           break;
         case 'tool-move':
-          setTool('move');
+          // On a vector layer V is Selection, as in Illustrator, Affinity and
+          // Figma: it picks shapes and drags them (v0.259.2). Ctrl/Cmd+T
+          // still transforms the whole layer, and so does V with several
+          // layers picked in the Layers panel (they move as one).
+          if (activeIsPathLayer() && !(e?.ctrlKey || e?.metaKey) && selectedLayerIds().size < 2) {
+            setTool('vselect');
+            // Unlicensed, setTool said why and left the tool as it was.
+            if (toolState.tool === 'vselect') {
+              endCutMode();
+              endWidthMode();
+              endShapeBuilder();
+              setVselectMode('select');
+            }
+          } else setTool('move');
           break;
         case 'tool-pan':
           setTool('pan');
@@ -11829,7 +11862,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (toolState.tool === 'vselect') {
             setVselectMode(toolState.vselectMode === 'direct' ? 'select' : 'direct');
             flashNotice(toolState.vselectMode === 'direct' ? 'Direct Select — click a shape to edit its points' : 'Select Shape — click to select, double-click to edit points', 2000);
-          } else setTool('vselect');
+          } else {
+            // A is Direct Selection (Illustrator); V is Selection (v0.259.2).
+            setTool('vselect');
+            // Read afresh: setTool may have refused (licence), so no narrowing here.
+            if ((toolState.tool as string) === 'vselect') setVselectMode('direct');
+          }
           break;
         case 'tool-artboard':
           setTool('artboard');
