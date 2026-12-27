@@ -37,7 +37,8 @@ import { cleanWidths, locateOnStroke, pointAlong, removeWidthPoint, setWidthPoin
 import { allCorners, bakeCorners, centreDistance, cornerInfo, geometryOf, radiusAtDistance, setCornerRadius, type CornerInfo } from '../../engine/vector/live-corners';
 import { applySwatch as applySwatchTo, linkedSwatch, newSwatchId, nextSwatchName, recolorLinked, sameColor, type GlobalSwatch } from '../../engine/vector/global-swatches';
 import { objectsInRect } from '../../engine/vector/object-ops';
-import { clipInfo, expandToUnits, flattenIds, groupAbove, inScope, lockedShapeIds, scopeItems, unitGroupOf, unitsOf, type VectorNode } from '../../engine/vector/vector-tree';
+import { clipInfo, expandToUnits, flattenIds, groupAbove, inScope, listGroups, lockedShapeIds, scopeItems, unitGroupOf, unitsOf, type VectorNode } from '../../engine/vector/vector-tree';
+import { blendOf, spineWalk } from '../../engine/vector/blend';
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
 import { buildSnapTargets, NO_HINT, snapMove, snapPoint, snapRotation, straightEdges, type Edge, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
 import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, sideShearMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
@@ -219,6 +220,7 @@ import {
   groupPathObjects,
   ungroupPathObjects,
   makeClippingMask,
+  blendOp,
   releaseClippingMask,
   updatePathObject,
   findLayerMeta,
@@ -2484,6 +2486,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       groupPathObjects: (id, indices, scope) => engine.groupPathObjects(id, indices, undefined, scope),
       ungroupPathObjects: (id, indices, scope) => engine.ungroupPathObjects(id, indices, scope),
       makeClippingMask: (id, indices, scope) => engine.makeClippingMask(id, indices, scope),
+      blendOp: (id, op) => engine.blendOp(id, op),
       releaseClippingMask: (id, indices, scope) => engine.releaseClippingMask(id, indices, scope),
       renameVectorGroup: (id, groupId, name) => engine.renameVectorGroup(id, groupId, name),
       setVectorGroupFlags: (id, groupId, flags) => engine.setVectorGroupFlags(id, groupId, flags),
@@ -5742,9 +5745,27 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       walk(documentState.layers);
       return out;
     };
+    /** Blend tool (v0.262.0): the first shape tapped, waiting for the second. */
+    let blendPick: { layerId: string; id: string } | null = null;
     const selectedNow = (): number[] => {
       const v = activeVector();
       return v ? liveVectorSelection(v.id, v.paths.length) : [];
+    };
+    /** Blend (v0.262.0): the blend group the selection is in, with its ends. */
+    const selectedBlend = () => {
+      const v = activeVector();
+      if (!v?.tree) return null;
+      const sel = new Set(selectedNow().map((i) => v.paths[i]?.id).filter(Boolean));
+      if (!sel.size) return null;
+      for (const g of listGroups(v.tree)) {
+        const options = blendOf(g.group);
+        if (!options || !g.ids.some((id) => sel.has(id))) continue;
+        const byId = new Map(v.paths.map((p) => [p.id, p]));
+        const ends = g.ids.map((id) => byId.get(id)).filter((p): p is PathSpec => !!p && !p.blendStep && p.id !== options.spine);
+        const steps = g.ids.filter((id) => byId.get(id)?.blendStep).length;
+        return { group: g.group, options, ids: g.ids, ends, steps, spine: options.spine ? byId.get(options.spine) : undefined };
+      }
+      return null;
     };
     const startVSelect = (e: PointerEvent) => {
       const v = activeVector();
@@ -5839,6 +5860,30 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const r = mode === 'smooth' ? (touch ? 22 : 14) : mode === 'erase' ? (touch ? 12 : 6) : touch ? 22 : 12;
         vselBrush = { layerId: v.id, mode, pts: [at], r };
         markDirty();
+        return;
+      }
+      if (mode === 'blend') {
+        // Blend tool (v0.262.0): tap one shape, then another — they blend.
+        if (locked) return void flashNotice('Layer is locked', 2000);
+        const hit = hitTestSpecs(v.paths, at, (e.pointerType === 'touch' ? 10 : 6) / viewportState.scale);
+        const spec = hit >= 0 ? v.paths[hit] : undefined;
+        if (!spec?.id || spec.blendStep) {
+          blendPick = null;
+          flashNotice('Blend: tap one shape, then the shape to blend it to', 2400);
+          markDirty();
+          return;
+        }
+        const first = blendPick && blendPick.layerId === v.id ? v.paths.findIndex((p) => p.id === blendPick!.id) : -1;
+        if (first < 0 || first === hit) {
+          blendPick = { layerId: v.id, id: spec.id };
+          setVectorSelection(v.id, [hit]);
+          flashNotice('Now tap the shape to blend to', 2000);
+          markDirty();
+          return;
+        }
+        blendPick = null;
+        setVectorSelection(v.id, [first, hit]);
+        vectorSelectionActions()?.makeBlend();
         return;
       }
       if (mode === 'distort') {
@@ -7737,6 +7782,57 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (!releaseClippingMask(v.id, sel, isolationScope(v.id))) flashNotice('No clipping mask in the selection', 2000);
         markDirty();
       },
+      blendInfo: () => {
+        // Tracked: re-read when the shapes or groups change.
+        void documentState.layers;
+        const b = selectedBlend();
+        if (!b) return null;
+        return { group: b.group.id, name: b.group.name, options: b.options, ends: b.ends.length, steps: b.steps };
+      },
+      makeBlend: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || sel.length < 2) return void flashNotice('Select two or more shapes to blend between them', 2400);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('The layer is locked', 2000);
+        const members = blendOp(v.id, { kind: 'make', indices: sel, scope: isolationScope(v.id) });
+        if (members) setVectorSelection(v.id, members);
+        else flashNotice('Blend needs two or more single shapes (not groups or steps of another blend)', 3000);
+        markDirty();
+      },
+      setBlendOptions: (patch) => {
+        const v = activeVector();
+        const b = selectedBlend();
+        if (!v || !b) return;
+        const members = blendOp(v.id, { kind: 'options', group: b.group.id, patch });
+        if (members) setVectorSelection(v.id, members);
+        markDirty();
+      },
+      blendCommand: (kind) => {
+        const v = activeVector();
+        const b = selectedBlend();
+        if (!v || !b) return void flashNotice('Select a blend first', 2000);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('The layer is locked', 2000);
+        if (kind === 'spine') {
+          const inBlend = new Set(b.ids);
+          const path = selectedNow().find((i) => v.paths[i]?.id && !inBlend.has(v.paths[i].id!));
+          if (path === undefined) return void flashNotice('Replace Spine: select the blend and the path its steps should follow', 3000);
+          const members = blendOp(v.id, { kind: 'spine', group: b.group.id, index: path });
+          if (members) setVectorSelection(v.id, members);
+          markDirty();
+          return;
+        }
+        const members = blendOp(v.id, { kind, group: b.group.id });
+        if (!members) {
+          if (kind === 'straight') flashNotice('The blend already runs in a straight line', 2000);
+          return;
+        }
+        if (kind === 'release' || kind === 'expand') {
+          const kept = new Set(b.ends.map((e) => e.id));
+          setVectorSelection(v.id, kind === 'release' ? members.filter((i) => kept.has(v.paths[i]?.id)) : members);
+          flashNotice(kind === 'release' ? 'Blend released — the steps are gone, the ends stay grouped' : 'Blend expanded — the steps are plain shapes now', 2400);
+        } else setVectorSelection(v.id, members);
+        markDirty();
+      },
       makeCompound: () => {
         const v = activeVector();
         const sel = selectedNow();
@@ -8055,6 +8151,34 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         drawCornerWidgets(ctx, spec);
         return;
       }
+      // Blend (v0.262.0): the path its steps follow — its spine, or the
+      // straight line through its ends' centres — dashed, under the box.
+      if (toolState.tool === 'vselect' && toolState.vselectMode !== 'distort') {
+        const b = selectedBlend();
+        if (b && b.ends.length >= 2) {
+          const view = viewSize();
+          const doc = docSize();
+          const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
+          let line: Pt[] = [];
+          const walk = b.spine ? spineWalk(b.spine) : null;
+          if (walk) for (let k = 0; k <= 64; k++) line.push(walk.at(k / 64));
+          else
+            line = b.ends.map((e) => {
+              const bx = geometryBox([e]);
+              return bx ? { x: bx.x + bx.width / 2, y: bx.y + bx.height / 2 } : null;
+            }).filter((p): p is Pt => !!p);
+          if (line.length >= 2) {
+            ctx.save();
+            ctx.lineWidth = 1;
+            ctx.setLineDash([5, 4]);
+            ctx.strokeStyle = 'rgba(80,160,255,0.9)';
+            ctx.beginPath();
+            line.map(toS).forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
       // Distort (v0.261.0): the lattice over the selection, its lines bent
       // as the warp bends them, a handle on each point.
       if (toolState.tool === 'vselect' && toolState.vselectMode === 'distort' && !vselMove?.moved) {
@@ -8095,6 +8219,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = 'rgba(80,160,255,0.95)';
       for (const i of sel) {
+        // A blend's steps (v0.262.0) are made, not edited: no box each.
+        if (v.paths[i]?.blendStep) continue;
         const b = pathSpecsBounds([livePath(v, i)]);
         if (!b) continue;
         const corners = [
@@ -8113,7 +8239,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Cut mode, where a press cuts rather than scales).
       // Rotate / Scale / Reflect / Lasso / Type on a path (v0.259.1) take
       // every press, so the handles would only mislead.
-      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort'].includes(toolState.vselectMode);
+      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort', 'blend'].includes(toolState.vselectMode);
       const box = vselMarquee || vselLasso || activeCut() || activeWidth() || handleFree ? null : vselBox();
       if (!box || findLayerMeta(v.id)?.locked) return;
       const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
@@ -12115,6 +12241,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'vector-release-clip':
           if (toolState.tool === 'vselect') vectorSelectionActions()?.releaseClip();
+          break;
+        case 'vector-blend':
+          if (toolState.tool === 'vselect') vectorSelectionActions()?.makeBlend();
+          else flashNotice('Select two shapes with Select Shape (V) to blend them', 2400);
+          break;
+        case 'vector-release-blend':
+          if (toolState.tool === 'vselect') vectorSelectionActions()?.blendCommand('release');
           break;
         case 'vector-compound':
           if (toolState.tool === 'vselect') vectorSelectionActions()?.makeCompound();

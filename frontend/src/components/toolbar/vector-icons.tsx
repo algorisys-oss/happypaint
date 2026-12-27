@@ -56,6 +56,17 @@ export function TextPathIcon(props: IconProps) {
   );
 }
 
+/** Blend (v0.262.0): a square turning into a circle through steps. */
+export function BlendIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <rect x="2" y="8" width="7" height="7" />
+      <rect x="8.5" y="8.5" width="6" height="6" rx="1.8" stroke-width="1.2" opacity="0.7" />
+      <circle cx="18.5" cy="11.5" r="3.5" />
+    </Svg>
+  );
+}
+
 /** Distort (v0.261.0): a grid bent out of square, with corner points. */
 export function DistortIcon(props: IconProps) {
   return (

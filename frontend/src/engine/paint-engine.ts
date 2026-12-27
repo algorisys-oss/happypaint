@@ -11,6 +11,7 @@ import { canMergeAsVectors, mergeVectorSpecs, type MergePlan } from './vector/me
 import { sanitizeSwatches, type GlobalSwatch } from './vector/global-swatches';
 import { geometryOf } from './vector/live-corners';
 import { previewConnectors, settleConnectors } from './vector/connectors';
+import { blendOf, DEFAULT_BLEND, expandBlend, releaseBlend, settleBlends, type BlendOptions } from './vector/blend';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskActive, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -4953,6 +4954,7 @@ export class PaintEngine {
       case 'setVectorGroupFlags': this.setVectorGroupFlags(a.id as string, a.groupId as string, a.flags as { hidden?: boolean; locked?: boolean }); break;
       case 'renameVectorGroup': this.renameVectorGroup(a.id as string, a.groupId as string, a.name as string); break;
       case 'makeClippingMask': this.makeClippingMask(a.id as string, a.indices as number[], a.scope as string | undefined); break;
+      case 'blendOp': this.blendOp(a.id as string, a.op as Parameters<PaintEngine['blendOp']>[1]); break;
       case 'releaseClippingMask': this.releaseClippingMask(a.id as string, a.indices as number[], a.scope as string | undefined); break;
       case 'addPathObject': this.addPathObject(a.id as string, a.spec as PathSpec); break;
       case 'addPathObjects': this.addPathObjects(a.id as string, a.specs as PathSpec[], a.tree as VectorNode[] | undefined); break;
@@ -6574,6 +6576,98 @@ export class PaintEngine {
     return layer.paths!.flatMap((p, i) => (members.has(p.id!) ? [i] : []));
   }
 
+  /**
+   * Blend (v0.262.0, engine/vector/blend.ts), one undo step each:
+   * - make: the shapes at `indices` become a blend group, its steps made;
+   * - options: change a blend's spacing, steps, distance or orientation;
+   * - spine: the shape at `index` becomes the blend's spine (moved into the
+   *   group, its paint taken off — the steps follow it);
+   * - straight: the steps go in a straight line again; the spine path,
+   *   which the blend took over, is removed (one undo brings it back);
+   * - reverse: the ends' stacking order flips (Reverse Front to Back);
+   * - release: the steps go, the ends stay grouped;
+   * - expand: the steps become plain shapes.
+   * Returns the blend's shapes' indices (to select), or null when nothing changed.
+   */
+  blendOp(
+    id: string,
+    op:
+      | { kind: 'make'; indices: readonly number[]; scope?: string | null; options?: Partial<BlendOptions> }
+      | { kind: 'options'; group: string; patch: Partial<BlendOptions> }
+      | { kind: 'spine'; group: string; index: number }
+      | { kind: 'straight' | 'reverse' | 'release' | 'expand'; group: string },
+  ): number[] | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return null;
+    this.reconcileVectorTree(layer);
+    const paths = layer.paths!;
+    const tree = treeOf(layer.vectorTree, paths);
+    const find = (gid: string) => listGroups(tree).find((g) => g.group.id === gid) ?? null;
+    let groupId = op.kind === 'make' ? '' : op.group;
+    let nextTree: VectorNode[] | null = null;
+    let nextPaths: PathSpec[] | null = null;
+    if (op.kind === 'make') {
+      const picked = op.indices.map((i) => paths[i]).filter((p): p is PathSpec => !!p?.id && !p.blendStep);
+      if (picked.length < 2) return null;
+      const ids = new Set(picked.map((p) => p.id!));
+      const name = `Blend ${listGroups(tree).filter((g) => blendOf(g.group)).length + 1}`;
+      nextTree = mapScope(tree, op.scope, (items) => {
+        const r = groupItems(items, ids, { name, blend: { ...DEFAULT_BLEND, ...(op.options ?? {}) } });
+        if (r) groupId = r.groupId;
+        return r?.tree ?? null;
+      });
+    } else {
+      const g = find(op.group);
+      const o = blendOf(g?.group);
+      if (!g || !o) return null;
+      if (op.kind === 'options') {
+        const next = { ...o, ...op.patch };
+        if (JSON.stringify(blendOf({ ...g.group, blend: next })) === JSON.stringify(o)) return null;
+        nextTree = patchGroup(tree, op.group, { blend: next });
+      } else if (op.kind === 'spine') {
+        const sp = paths[op.index];
+        if (!sp?.id || sp.blendStep || o.spine === sp.id) return null;
+        const moved = g.ids.includes(sp.id) ? tree : moveNode(tree, sp.id, op.group, 'inside');
+        if (!moved) return null;
+        nextTree = patchGroup(moved, op.group, { blend: { ...o, spine: sp.id } });
+        const { fill: _f, stroke: _s, appearance: _a, ...bare } = sp;
+        void _f;
+        void _s;
+        void _a;
+        nextPaths = paths.map((p, i) => (i === op.index ? bare : p));
+      } else if (op.kind === 'straight') {
+        if (!o.spine) return null;
+        const { spine: spineId, ...rest } = o;
+        nextTree = patchGroup(tree, op.group, { blend: rest });
+        // Left in the group it would be a third end: it goes.
+        nextPaths = paths.filter((p) => p.id !== spineId);
+      } else if (op.kind === 'reverse') {
+        nextTree = tree.map(function flip(n: VectorNode): VectorNode {
+          if (n.kind === 'shape') return n;
+          if (n.group.id !== op.group) return { ...n, children: n.children.map(flip) };
+          const ends = n.children.filter((c) => c.kind === 'shape' && !paths.find((p) => p.id === c.id)?.blendStep && c.id !== o.spine).reverse();
+          let k = 0;
+          return { ...n, children: n.children.map((c) => (c.kind === 'shape' && !paths.find((p) => p.id === c.id)?.blendStep && c.id !== o.spine ? ends[k++] : c)) };
+        });
+      } else {
+        const r = (op.kind === 'release' ? releaseBlend : expandBlend)(tree, paths, op.group);
+        nextTree = r.tree;
+        nextPaths = r.paths;
+      }
+    }
+    if (!nextTree) return null;
+    this.record('blendOp', { id, op: JSON.parse(JSON.stringify(op)) });
+    const t = nextTree;
+    const ps = nextPaths;
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = t;
+      if (ps) layer.paths = ps;
+    });
+    const members = new Set(listGroups(layer.vectorTree).find((g) => g.group.id === groupId)?.ids ?? []);
+    return layer.paths!.flatMap((p, i) => (members.has(p.id!) ? [i] : []));
+  }
+
   /** Release the clipping masks holding the shapes at `indices`
    *  (Ctrl/⌘+Alt+7): ungrouped, the clip path drawn again. */
   releaseClippingMask(id: string, indices: readonly number[], scope?: string | null): boolean {
@@ -6671,8 +6765,10 @@ export class PaintEngine {
       return;
     }
     const r = reconcileTree(layer.vectorTree, layer.paths);
-    layer.paths = r.paths;
-    layer.vectorTree = r.tree;
+    // Blends (v0.262.0): their steps made again from the ends, same undo step.
+    const b = settleBlends(r.tree, r.paths);
+    layer.paths = b.paths;
+    layer.vectorTree = b.tree;
   }
 
   /**
@@ -7321,6 +7417,8 @@ export class PaintEngine {
   private pathEditState: {
     layerId: string;
     beforePaths: PathSpec[];
+    /** The groups before the drag: settling a blend can change them. */
+    beforeTree: VectorNode[] | undefined;
   } | null = null;
 
   /** Snapshot a path layer before a drag-edit so a single undo entry can restore
@@ -7332,6 +7430,7 @@ export class PaintEngine {
     this.pathEditState = {
       layerId: id,
       beforePaths: clonePaths(layer.paths!),
+      beforeTree: layer.vectorTree ? clonePaths(layer.vectorTree) : undefined,
     };
   }
 
@@ -7365,6 +7464,17 @@ export class PaintEngine {
       const was = vectorSpecBounds(next[index]);
       next[index] = clonePaths(spec);
       pieces.push(grow(unionRects(was, vectorSpecBounds(next[index]))));
+    }
+    // Blends (v0.262.0): the steps follow a moving end live, as many as before.
+    if (layer.vectorTree) {
+      const b = settleBlends(layer.vectorTree, next, { keepCounts: true });
+      if (b.paths !== next && b.paths.length === next.length) {
+        b.paths.forEach((p, i) => {
+          if (p === next[i]) return;
+          pieces.push(grow(unionRects(vectorSpecBounds(next[i]), vectorSpecBounds(p))));
+          next[i] = p;
+        });
+      }
     }
     layer.paths = next;
     this.renderPathLayerDamage(layer, mergeDamage(pieces));
@@ -7544,7 +7654,12 @@ export class PaintEngine {
     if (!layer || !isPathLayer(layer)) return;
     // Connectors (v0.254.0): the preview routed those on moving shapes; a
     // connector dragged on its own lets go here.
-    const settled = settleConnectors(s.beforePaths, layer.paths!);
+    let settled = settleConnectors(s.beforePaths, layer.paths!);
+    // Blends (v0.262.0): the preview kept each blend's number of steps; the
+    // commit settles it for real (a Spacing by distance can change it).
+    const blended = settleBlends(layer.vectorTree, settled);
+    if (blended.tree !== layer.vectorTree) layer.vectorTree = blended.tree;
+    settled = blended.paths;
     if (settled !== layer.paths) {
       layer.paths = settled;
       this.renderPathLayer(layer);
@@ -7555,9 +7670,9 @@ export class PaintEngine {
     for (const i of typeof index === 'number' ? [index] : index) {
       if (i >= 0 && i < afterPaths.length) this.record('updatePathObject', { id, index: i, spec: afterPaths[i] });
     }
-    // A drag edits shapes, never the groups: both sides keep the tree.
+    // A drag edits shapes; only a blend's steps can change the groups.
     const tree = layer.vectorTree ? clonePaths(layer.vectorTree) : undefined;
-    this.pushPathLayerEntry(layer, { paths: s.beforePaths, tree }, { paths: afterPaths, tree });
+    this.pushPathLayerEntry(layer, { paths: s.beforePaths, tree: s.beforeTree }, { paths: afterPaths, tree });
     this.emitLayers(); // the pixels are already current (the previews drew them)
     this.contentChanged(id);
   }

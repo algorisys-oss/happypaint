@@ -210,6 +210,10 @@ export interface PathSpec {
    *  a shape blends with its own layer only; the layer's blend mode blends
    *  with the layers below. */
   blend?: ShapeBlend;
+  /** A step of a blend (v0.262.0, engine/vector/blend.ts): made from the
+   *  ends by `settleBlends`, never edited on its own. Absent = an ordinary
+   *  shape; an older version of the app shows it as a plain shape. */
+  blendStep?: import('../vector/blend').BlendStepMark;
   /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
   hidden?: boolean;
   /** Locked from the Layers panel: not selectable on the canvas. */

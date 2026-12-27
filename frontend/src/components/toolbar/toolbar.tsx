@@ -55,6 +55,7 @@ import Eraser from 'lucide-solid/icons/eraser';
 import Merge from 'lucide-solid/icons/merge';
 import Move3d from 'lucide-solid/icons/move-3d';
 import type { EnvelopeMode } from '../../engine/vector/envelope';
+import type { BlendOptions as BlendOptionsT } from '../../engine/vector/blend';
 import Pipette from 'lucide-solid/icons/pipette';
 import Waves from 'lucide-solid/icons/waves-horizontal';
 import Triangle from 'lucide-solid/icons/triangle';
@@ -299,7 +300,7 @@ import type { PathSpec } from '../../engine/stroke/bezier-path';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { canDeleteText, deleteSelectedText } from '../../state/text-delete-action';
 import { isExtraShapeKind, type ShapeKind, MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
-import { ArcIcon, DistortIcon, SpiralIcon, TextPathIcon } from './vector-icons';
+import { ArcIcon, BlendIcon, DistortIcon, SpiralIcon, TextPathIcon } from './vector-icons';
 import { dockHidden, openCustomiseDock } from '../../state/vector-dock-prefs';
 import {
   combosFor,
@@ -2377,6 +2378,7 @@ const Toolbar: Component<{
             { key: 'builder', label: 'Shape Builder', tip: 'Shape Builder (Shift+M) — select shapes, then drag across their pieces to merge them; Alt deletes pieces', icon: () => <ShapesIcon size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && shapeBuilderLayer() === documentState.activeLayerId, choose: () => { setTool('vselect'); setVselectMode('select'); if (shapeBuilderLayer() !== documentState.activeLayerId) vectorSelectionActions()?.toggleShapeBuilder(); } },
             { key: 'free', label: 'Free Transform', tip: 'Free Transform — drag a corner to resize, beyond it (or the top knob) to turn, a side handle across to stretch or along to slant (shear). Shift: keep proportions / scale or shear only · Alt: from the centre', icon: () => <Move3d size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'free', choose: () => pickVselMode('free') },
             { key: 'distort', label: 'Distort', tip: 'Distort — drag a point of the grid over the selected shapes to bend them: Free (four corners), Perspective (four corners; straight lines stay straight) or Mesh (a grid of points). It stays editable: change or reset it later, or Expand it to plain points', icon: () => <DistortIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'distort', choose: () => pickVselMode('distort') },
+            { key: 'blend', label: 'Blend', tip: 'Blend — tap one shape, then another: in-between shapes go from one to the other (shape, colour, size). It stays live: edit an end and the steps follow. Or select shapes and press Ctrl/⌘+Alt+B', icon: () => <BlendIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'blend', choose: () => pickVselMode('blend') },
             { key: 'rotate', label: 'Rotate', tip: 'Rotate — drag to turn the selected shapes about their centre; click first to set another centre. Shift: 15° steps', icon: () => <RotateCw size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'rotate', choose: () => pickVselMode('rotate') },
             { key: 'reflect', label: 'Reflect', tip: 'Reflect — drag to mirror the selected shapes across a line through their centre, pointing at the cursor; click first to move the line. Shift: 45° steps', icon: () => <FlipHorizontal2 size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'reflect', choose: () => pickVselMode('reflect') },
             { key: 'scale', label: 'Scale', tip: 'Scale — drag away from or towards the centre to grow or shrink the selected shapes; click first to set another centre. Shift: keep proportions', icon: () => <Scaling size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'scale', choose: () => pickVselMode('scale') },
@@ -2869,6 +2871,9 @@ const Toolbar: Component<{
                   </span>
                   <Show when={toolState.vselectMode === 'distort' && activeIsVector()}>
                     <DistortOptions />
+                  </Show>
+                  <Show when={activeIsVector() && toolState.vselectMode !== 'distort' && (toolState.vselectMode === 'blend' || !!vectorSelectionActions()?.blendInfo())}>
+                    <BlendOptions />
                   </Show>
                   <Show when={vselCount() === 1}>
                     <button
@@ -4776,6 +4781,73 @@ export default Toolbar;
  * kind or size changes it (keeping its look as far as the new grid can);
  * otherwise they set what the next distortion starts with.
  */
+/** Blend (v0.262.0): the selected blend's options and commands. */
+function BlendOptions() {
+  const info = () => vectorSelectionActions()?.blendInfo() ?? null;
+  const set = (patch: Partial<BlendOptionsT>) => vectorSelectionActions()?.setBlendOptions(patch);
+  const cmd = (k: 'release' | 'expand' | 'reverse' | 'straight' | 'spine') => vectorSelectionActions()?.blendCommand(k);
+  return (
+    <Show when={info()} fallback={<span class="toolbar__label" data-testid="blend-hint">Blend: tap one shape, then another</span>}>
+      {(b) => (
+        <>
+          <select
+            class="brush-panel__select"
+            value={b().options.spacing}
+            aria-label="Blend spacing"
+            data-testid="blend-spacing"
+            title="Steps: a set number of shapes between each pair of ends. Distance: a shape every so many px. Smooth colour: as many as the colour change needs, so no band shows"
+            onChange={(e) => set({ spacing: e.currentTarget.value as BlendOptionsT['spacing'] })}
+          >
+            <option value="steps">Specified steps</option>
+            <option value="distance">Specified distance</option>
+            <option value="smooth">Smooth colour</option>
+          </select>
+          <Show when={b().options.spacing === 'steps'}>
+            <label class="toolbar__control" data-tip="Steps between each pair of ends (1–256)">
+              Steps
+              <input class="toolbar__value toolbar__value--edit" type="number" min="1" max="256" step="1" value={b().options.steps} data-testid="blend-steps" onChange={(e) => set({ steps: Number(e.currentTarget.value) })} />
+            </label>
+          </Show>
+          <Show when={b().options.spacing === 'distance'}>
+            <label class="toolbar__control" data-tip="Distance between step centres, in document px">
+              Every
+              <input class="toolbar__value toolbar__value--edit" type="number" min="1" step="1" value={b().options.distance} data-testid="blend-distance" onChange={(e) => set({ distance: Number(e.currentTarget.value) })} />
+            </label>
+          </Show>
+          <select
+            class="brush-panel__select"
+            value={b().options.orient ?? 'page'}
+            aria-label="Blend orientation"
+            data-testid="blend-orient"
+            title="Align to page: steps stay upright. Align to path: each step turns with the spine"
+            onChange={(e) => set({ orient: e.currentTarget.value === 'path' ? 'path' : undefined })}
+          >
+            <option value="page">Align to page</option>
+            <option value="path">Align to path</option>
+          </select>
+          <button class="button" data-testid="blend-spine" data-tip="Replace Spine: select the blend and a path — the steps follow that path" onClick={() => cmd('spine')}>
+            Spine
+          </button>
+          <Show when={b().options.spine}>
+            <button class="button" data-testid="blend-straight" data-tip="Straight: the steps go in a straight line again (the spine path is removed)" onClick={() => cmd('straight')}>
+              Straight
+            </button>
+          </Show>
+          <button class="button" data-testid="blend-reverse" data-tip="Reverse front to back: the ends swap stacking order" onClick={() => cmd('reverse')}>
+            Reverse
+          </button>
+          <button class="button" data-testid="blend-release" data-tip="Release (Ctrl/⌘+Alt+Shift+B): take the steps away; the ends stay" onClick={() => cmd('release')}>
+            Release
+          </button>
+          <button class="button" data-testid="blend-expand" data-tip="Expand: the steps become plain shapes (no longer a live blend)" onClick={() => cmd('expand')}>
+            Expand
+          </button>
+        </>
+      )}
+    </Show>
+  );
+}
+
 function DistortOptions() {
   const info = () => vectorSelectionActions()?.distortInfo() ?? null;
   const mode = (): EnvelopeMode => info()?.mode ?? toolState.distortMode;

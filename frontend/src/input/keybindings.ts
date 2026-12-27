@@ -60,6 +60,8 @@ export type ActionId =
   | 'vector-width'
   | 'vector-clip'
   | 'vector-release-clip'
+  | 'vector-blend'
+  | 'vector-release-blend'
   | 'vector-release-compound'
   | 'toggle-measure'
   | 'zoom-in'
@@ -181,6 +183,9 @@ export const KEY_ACTIONS: KeyAction[] = [
   // tabs (the desktop app gets them; the Path ▾ menu always works).
   { id: 'vector-clip', label: 'Make clipping mask', category: 'Tools', defaults: ['ctrl+7'] },
   { id: 'vector-release-clip', label: 'Release clipping mask', category: 'Tools', defaults: ['ctrl+alt+7'] },
+  // Illustrator's Object › Blend keys (v0.262.0).
+  { id: 'vector-blend', label: 'Make blend', category: 'Tools', defaults: ['ctrl+alt+b'] },
+  { id: 'vector-release-blend', label: 'Release blend', category: 'Tools', defaults: ['ctrl+alt+shift+b'] },
   { id: 'vector-compound', label: 'Make compound path', category: 'Tools', defaults: ['ctrl+8'] },
   // Illustrator's Ctrl/⌘+J is Copy to new layer here (Photoshop's key), so
   // Join takes Ctrl/⌘+Alt+J (free; Illustrator's Average, not built yet).

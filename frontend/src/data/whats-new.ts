@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.262.0',
+    date: '2026-12-28',
+    title: 'Blend vector shapes',
+    items: [
+      'New: Blend in the vector Modify group. Tap one shape, then another, and in-between shapes go from one to the other: outline, colour, stroke and size. Or select shapes and press Ctrl/⌘+Alt+B.',
+      'It stays live: move or edit an end and the steps follow. Choose a number of steps, a distance between them, or Smooth colour for a gradient without bands.',
+      'Spine: select the blend and a path, then Spine, and the steps follow that path (Align to path turns them with it). Release takes the steps away; Expand makes them plain shapes.',
+    ],
+  },
+  {
     version: '0.261.0',
     date: '2026-12-27',
     title: 'Distort vector shapes',

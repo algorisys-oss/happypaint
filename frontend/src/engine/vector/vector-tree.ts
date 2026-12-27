@@ -25,6 +25,9 @@ export interface VectorGroupInfo {
   clip?: boolean;
   hidden?: boolean;
   locked?: boolean;
+  /** A blend (v0.262.0, engine/vector/blend.ts): its shapes are the ends and
+   *  the steps made between them. Absent = a plain group. */
+  blend?: import('./blend').BlendOptions;
 }
 
 export type VectorNode =

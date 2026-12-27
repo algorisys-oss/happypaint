@@ -357,6 +357,15 @@ export interface VectorSelectionActions {
   makeClip(): void;
   /** Release the clipping masks in the selection (Ctrl/⌘+Alt+7). */
   releaseClip(): void;
+  /** Blend (v0.262.0): the blend the selection is in, for its options. */
+  blendInfo(): { group: string; name: string; options: import('../engine/vector/blend').BlendOptions; ends: number; steps: number } | null;
+  /** Blend the selected shapes (Ctrl/⌘+Alt+B). */
+  makeBlend(): void;
+  /** Change the selected blend's spacing, steps, distance or orientation. */
+  setBlendOptions(patch: Partial<import('../engine/vector/blend').BlendOptions>): void;
+  /** Release (Ctrl/⌘+Alt+Shift+B), Expand, Reverse front to back, a straight
+   *  spine again, or Replace Spine (the selected path becomes the spine). */
+  blendCommand(kind: 'release' | 'expand' | 'reverse' | 'straight' | 'spine'): void;
 }
 let actions: VectorSelectionActions | null = null;
 /**

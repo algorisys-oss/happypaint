@@ -162,6 +162,7 @@ export interface DocumentHandler {
   ungroupPathObjects(id: string, indices: readonly number[], scope?: string | null): boolean;
   makeClippingMask(id: string, indices: readonly number[], scope?: string | null): number[] | null;
   releaseClippingMask(id: string, indices: readonly number[], scope?: string | null): boolean;
+  blendOp(id: string, op: BlendOpArg): number[] | null;
   renameVectorGroup(id: string, groupId: string, name: string): boolean;
   setVectorGroupFlags(id: string, groupId: string, flags: { hidden?: boolean; locked?: boolean }): boolean;
   moveVectorNode(id: string, key: string, target: string, where: 'above' | 'below' | 'inside'): boolean;
@@ -507,6 +508,13 @@ export const ungroupPathObjects = (id: string, indices: readonly number[], scope
 export const makeClippingMask = (id: string, indices: readonly number[], scope?: string | null): number[] | null => handler?.makeClippingMask(id, indices, scope) ?? null;
 /** Release the clipping masks holding these shapes (Ctrl/⌘+Alt+7). */
 export const releaseClippingMask = (id: string, indices: readonly number[], scope?: string | null): boolean => handler?.releaseClippingMask(id, indices, scope) ?? false;
+/** Blend (v0.262.0): make one, change its options or spine, release or expand it; one undo step. */
+export type BlendOpArg =
+  | { kind: 'make'; indices: readonly number[]; scope?: string | null; options?: Partial<import('../engine/vector/blend').BlendOptions> }
+  | { kind: 'options'; group: string; patch: Partial<import('../engine/vector/blend').BlendOptions> }
+  | { kind: 'spine'; group: string; index: number }
+  | { kind: 'straight' | 'reverse' | 'release' | 'expand'; group: string };
+export const blendOp = (id: string, op: BlendOpArg): number[] | null => handler?.blendOp(id, op) ?? null;
 /** Rename a group of shapes (Layers panel). */
 export const renameVectorGroup = (id: string, groupId: string, name: string): boolean => handler?.renameVectorGroup(id, groupId, name) ?? false;
 /** Move a shape or group in a vector layer's tree (Layers panel drag). */

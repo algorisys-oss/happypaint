@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.262.0](0.262.0.md) — Blend vector shapes: live in-betweens with steps, distance or smooth colour, along a spine (vector Phase 3, part 2)
 - [0.261.0](0.261.0.md) — Distort vector shapes: Free distort, Perspective and Mesh, live and editable (vector Phase 3, part 1)
 - [0.260.1](0.260.1.md) — Fix: moving, resizing or turning a vector shape no longer resets its own opacity and blend mode
 - [0.260.0](0.260.0.md) — The Properties panel follows the selected vector shapes: typed X / Y / W / H and angle, opacity and blend mode per shape, fill, stroke, corners, connector and symbol details, path operations

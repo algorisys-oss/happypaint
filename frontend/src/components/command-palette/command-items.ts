@@ -457,6 +457,11 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:ungroup', 'Ungroup shapes', 'LAYERS', shapes((a) => a.ungroup()), { shortcut: keyFor('vector-ungroup'), keywords: ['ungroup objects'] });
   add('shape:clip', 'Make clipping mask', 'LAYERS', shapes((a) => a.makeClip()), { shortcut: keyFor('vector-clip'), keywords: ['clip', 'mask shapes', 'frame'] });
   add('shape:release-clip', 'Release clipping mask', 'LAYERS', shapes((a) => a.releaseClip()), { shortcut: keyFor('vector-release-clip'), keywords: ['unclip'] });
+  add('shape:blend', 'Make blend', 'LAYERS', shapes((a) => a.makeBlend()), { shortcut: keyFor('vector-blend'), keywords: ['blend', 'tween', 'in-between', 'morph', 'steps', 'illustrator'] });
+  add('shape:release-blend', 'Release blend', 'LAYERS', shapes((a) => a.blendCommand('release')), { shortcut: keyFor('vector-release-blend'), keywords: ['unblend'] });
+  add('shape:expand-blend', 'Expand blend', 'LAYERS', shapes((a) => a.blendCommand('expand')), { keywords: ['blend to shapes'] });
+  add('shape:blend-spine', 'Blend: Replace Spine', 'LAYERS', shapes((a) => a.blendCommand('spine')), { keywords: ['blend along path', 'spine'] });
+  add('shape:blend-reverse', 'Blend: Reverse front to back', 'LAYERS', shapes((a) => a.blendCommand('reverse')), { keywords: ['reverse blend'] });
   add('shape:compound', 'Make compound path', 'LAYERS', shapes((a) => a.makeCompound()), { shortcut: keyFor('vector-compound'), keywords: ['combine paths', 'holes', 'donut'] });
   add('shape:release-compound', 'Release compound path', 'LAYERS', shapes((a) => a.releaseCompound()), { shortcut: keyFor('vector-release-compound'), keywords: ['split paths'] });
   add('shape:join', 'Join paths', 'LAYERS', shapes((a) => a.join()), { shortcut: keyFor('vector-join'), keywords: ['close path', 'connect paths', 'join ends'] });

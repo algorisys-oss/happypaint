@@ -75,6 +75,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Free Transform (vector Modify group)', 'As Select, plus a side handle shears: drag along the side to slant, across to stretch · Shift: one or the other · Alt: from the centre'],
       ['Smooth · Path Eraser · Join (vector Draw group)', 'Drag along an outline to smooth it · drag across one to erase that part · drag from one open end to another to join (to its own other end: close)'],
       ['Distort (vector Modify group)', 'Drag a point of the grid over the selected shapes to bend them: Free distort, Perspective (straight lines stay straight) or Mesh (Rows × Cols) · Reset · Expand to plain points'],
+      ['Blend (vector Modify group)', 'Tap one shape, then another: in-between shapes go from one to the other · or select shapes, Ctrl/⌘+Alt+B · options bar: Steps / Distance / Smooth colour, Align to path, Spine (select the blend and a path), Straight, Reverse, Release (Ctrl/⌘+Alt+Shift+B), Expand · Group Select moves one end; the steps follow'],
       ['Rotate · Reflect · Scale (vector Modify group)', 'Drag to turn, mirror or resize the selected shapes about the blue crosshair (their centre); click first to move it. Shift: 15° / 45° steps / keep proportions'],
       ['Type on a path (vector Type group)', 'Click a shape’s outline or a line: text runs along it, linked to the path'],
       ['Zoom tool (Navigate group, with Pan)', 'Click: zoom in · Alt+click: zoom out · drag right / left: zoom smoothly about the press'],
