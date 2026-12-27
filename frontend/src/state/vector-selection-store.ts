@@ -366,6 +366,14 @@ export interface VectorSelectionActions {
   /** Release (Ctrl/⌘+Alt+Shift+B), Expand, Reverse front to back, a straight
    *  spine again, or Replace Spine (the selected path becomes the spine). */
   blendCommand(kind: 'release' | 'expand' | 'reverse' | 'straight' | 'spine'): void;
+  /** Puppet Warp (v0.263.0): the selection's shared warp — how many pins,
+   *  which one is picked (or -1) and whether it may stretch — or null. */
+  puppetInfo(): { pins: number; picked: number; stretch: boolean } | null;
+  /** Let the selection's warp scale as well as bend (or not); one undo step. */
+  setPuppetStretch(on: boolean): boolean;
+  /** Remove the picked pin, put every pin back (Reset), take the warp off
+   *  (Remove) or make it the shape's own points (Expand); one undo step. */
+  puppetCommand(kind: 'remove-pin' | 'reset' | 'remove' | 'expand'): boolean;
 }
 let actions: VectorSelectionActions | null = null;
 /**

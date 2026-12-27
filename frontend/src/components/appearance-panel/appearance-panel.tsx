@@ -386,7 +386,9 @@ const EffectsSection: Component<{ spec: PathSpec }> = (props) => {
                     ? 'Drop shadow'
                     : e.kind === 'roughen'
                       ? 'Roughen'
-                      : e.mode === 'perspective'
+                      : e.kind === 'puppet'
+                        ? `Puppet warp, ${e.pins.length} pin${e.pins.length === 1 ? '' : 's'}`
+                        : e.mode === 'perspective'
                         ? 'Perspective distort'
                         : e.mode === 'mesh'
                           ? `Mesh distort ${e.rows}×${e.cols}`

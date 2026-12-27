@@ -4,6 +4,7 @@ import { headReach, isHeadPart, paintGroups } from './arrowheads';
 import { jumpedShapes, jumpRadius, jumps } from './connector-jumps';
 import { geometryOf } from './live-corners';
 import { envelopeOf } from './envelope';
+import { puppetOf } from './puppet';
 import { roughenPad, shadowOf, withoutShadow, type ShadowEffect } from './effects';
 import { linearStops, periodicStops } from './gradient';
 import {
@@ -137,7 +138,7 @@ export function vectorSpecBounds(spec: PathSpec): { x: number; y: number; width:
   };
   // A distortion (v0.261.0) can take the outline far past its own points:
   // measure the drawn outline, which already has Roughen in it.
-  const env = !!envelopeOf(spec);
+  const env = !!envelopeOf(spec) || !!puppetOf(spec);
   for (const sub of env ? geometryOf(spec) : spec.subpaths) {
     for (const a of sub.anchors) {
       add(a.x, a.y);

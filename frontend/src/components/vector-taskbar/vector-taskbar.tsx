@@ -92,7 +92,8 @@ export const VectorTaskBar: Component = () => {
     const coarse = matchMedia('(pointer: coarse)').matches;
     const barH = coarse ? 52 : 40;
     // Distort: clear of a finger aimed at a grid point (it reaches 16 px).
-    const gap = distort ? GAP + (coarse ? 20 : 10) : GAP;
+    // Puppet Warp (v0.263.0) too: its pins sit on the outline's edge.
+    const gap = distort || toolState.vselectMode === 'puppet' ? GAP + (coarse ? 20 : 10) : GAP;
     const cx = r.left + (x0 + x1) / 2;
     let top = r.top + y1 + gap;
     if (top + barH > r.bottom - 4) top = r.top + y0 - gap - barH;

@@ -300,7 +300,7 @@ import type { PathSpec } from '../../engine/stroke/bezier-path';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { canDeleteText, deleteSelectedText } from '../../state/text-delete-action';
 import { isExtraShapeKind, type ShapeKind, MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
-import { ArcIcon, BlendIcon, DistortIcon, SpiralIcon, TextPathIcon } from './vector-icons';
+import { ArcIcon, BlendIcon, DistortIcon, PuppetIcon, SpiralIcon, TextPathIcon } from './vector-icons';
 import { dockHidden, openCustomiseDock } from '../../state/vector-dock-prefs';
 import {
   combosFor,
@@ -2379,6 +2379,7 @@ const Toolbar: Component<{
             { key: 'free', label: 'Free Transform', tip: 'Free Transform — drag a corner to resize, beyond it (or the top knob) to turn, a side handle across to stretch or along to slant (shear). Shift: keep proportions / scale or shear only · Alt: from the centre', icon: () => <Move3d size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'free', choose: () => pickVselMode('free') },
             { key: 'distort', label: 'Distort', tip: 'Distort — drag a point of the grid over the selected shapes to bend them: Free (four corners), Perspective (four corners; straight lines stay straight) or Mesh (a grid of points). It stays editable: change or reset it later, or Expand it to plain points', icon: () => <DistortIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'distort', choose: () => pickVselMode('distort') },
             { key: 'blend', label: 'Blend', tip: 'Blend — tap one shape, then another: in-between shapes go from one to the other (shape, colour, size). It stays live: edit an end and the steps follow. Or select shapes and press Ctrl/⌘+Alt+B', icon: () => <BlendIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'blend', choose: () => pickVselMode('blend') },
+            { key: 'puppet', label: 'Puppet Warp', tip: 'Puppet Warp — select shapes, then tap on them to add pins and drag a pin to bend them like rubber; pins left still hold their part in place. Alt-click a pin to remove it. It stays editable: move the pins later, Reset or Expand', icon: () => <PuppetIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'puppet', choose: () => pickVselMode('puppet') },
             { key: 'rotate', label: 'Rotate', tip: 'Rotate — drag to turn the selected shapes about their centre; click first to set another centre. Shift: 15° steps', icon: () => <RotateCw size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'rotate', choose: () => pickVselMode('rotate') },
             { key: 'reflect', label: 'Reflect', tip: 'Reflect — drag to mirror the selected shapes across a line through their centre, pointing at the cursor; click first to move the line. Shift: 45° steps', icon: () => <FlipHorizontal2 size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'reflect', choose: () => pickVselMode('reflect') },
             { key: 'scale', label: 'Scale', tip: 'Scale — drag away from or towards the centre to grow or shrink the selected shapes; click first to set another centre. Shift: keep proportions', icon: () => <Scaling size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'scale', choose: () => pickVselMode('scale') },
@@ -2871,6 +2872,9 @@ const Toolbar: Component<{
                   </span>
                   <Show when={toolState.vselectMode === 'distort' && activeIsVector()}>
                     <DistortOptions />
+                  </Show>
+                  <Show when={toolState.vselectMode === 'puppet' && activeIsVector()}>
+                    <PuppetOptions />
                   </Show>
                   <Show when={activeIsVector() && toolState.vselectMode !== 'distort' && (toolState.vselectMode === 'blend' || !!vectorSelectionActions()?.blendInfo())}>
                     <BlendOptions />
@@ -4775,12 +4779,6 @@ const Toolbar: Component<{
 
 export default Toolbar;
 
-/**
- * Distort's options (v0.261.0): the lattice kind and mesh size, and Reset /
- * Expand for the selection's distortion. With a distortion selected, a new
- * kind or size changes it (keeping its look as far as the new grid can);
- * otherwise they set what the next distortion starts with.
- */
 /** Blend (v0.262.0): the selected blend's options and commands. */
 function BlendOptions() {
   const info = () => vectorSelectionActions()?.blendInfo() ?? null;
@@ -4848,6 +4846,44 @@ function BlendOptions() {
   );
 }
 
+/**
+ * Puppet Warp's options (v0.263.0): Stretch, and the commands for the
+ * selection's warp. With no warp yet, a hint says how to start one.
+ */
+function PuppetOptions() {
+  const info = () => vectorSelectionActions()?.puppetInfo() ?? null;
+  const cmd = (k: 'remove-pin' | 'reset' | 'remove' | 'expand') => vectorSelectionActions()?.puppetCommand(k);
+  return (
+    <Show when={info()?.pins} fallback={<span class="toolbar__label" data-testid="puppet-hint">Puppet Warp: select shapes, then tap on them to add pins</span>}>
+      <span class="toolbar__label" data-testid="puppet-count">
+        {info()!.pins} pin{info()!.pins === 1 ? '' : 's'}
+      </span>
+      <label class="toolbar__control" data-tip="Stretch: pins pulled apart stretch the shape. Off: the shape bends and keeps its size, like rubber over a frame">
+        <input type="checkbox" checked={!!info()?.stretch} data-testid="puppet-stretch" onChange={(e) => vectorSelectionActions()?.setPuppetStretch(e.currentTarget.checked)} />
+        Stretch
+      </label>
+      <button class="button" disabled={(info()?.picked ?? -1) < 0} data-testid="puppet-remove-pin" data-tip="Remove the picked pin (or Alt-click a pin; Delete removes the picked pin)" onClick={() => cmd('remove-pin')}>
+        Remove pin
+      </button>
+      <button class="button" data-testid="puppet-reset" data-tip="Reset: every pin back where it was put; the shape unbent, the pins kept" onClick={() => cmd('reset')}>
+        Reset
+      </button>
+      <button class="button" data-testid="puppet-remove" data-tip="Remove the warp and its pins from the selected shapes" onClick={() => cmd('remove')}>
+        Remove
+      </button>
+      <button class="button" data-testid="puppet-expand" data-tip="Expand: make the warped outline the shape's own points (no longer editable as a warp)" onClick={() => cmd('expand')}>
+        Expand
+      </button>
+    </Show>
+  );
+}
+
+/**
+ * Distort's options (v0.261.0): the lattice kind and mesh size, and Reset /
+ * Expand for the selection's distortion. With a distortion selected, a new
+ * kind or size changes it (keeping its look as far as the new grid can);
+ * otherwise they set what the next distortion starts with.
+ */
 function DistortOptions() {
   const info = () => vectorSelectionActions()?.distortInfo() ?? null;
   const mode = (): EnvelopeMode => info()?.mode ?? toolState.distortMode;

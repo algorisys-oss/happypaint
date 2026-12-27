@@ -67,6 +67,18 @@ export function BlendIcon(props: IconProps) {
   );
 }
 
+/** Puppet Warp (v0.263.0): a bent arm with three pins on it. */
+export function PuppetIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <path d="M3 19 Q8 18 11 13 Q14 8 20 6" stroke-width="3.2" />
+      <circle cx="4.5" cy="18.6" r="1.8" fill="currentColor" />
+      <circle cx="11" cy="13" r="1.8" fill="currentColor" />
+      <circle cx="19.5" cy="6.2" r="1.8" fill="currentColor" />
+    </Svg>
+  );
+}
+
 /** Distort (v0.261.0): a grid bent out of square, with corner points. */
 export function DistortIcon(props: IconProps) {
   return (

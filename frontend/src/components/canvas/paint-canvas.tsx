@@ -14,6 +14,7 @@ import { mergeNotice } from '../../engine/vector/merge-vectors';
 import { deleteSelectedText, noteTextEditorOpen, setTextEditorHooks } from '../../state/text-delete-action';
 import { rng as rngFrom } from '../../engine/vector/effects';
 import { boxFrame, envelopeOf, flatEnvelope, latticeLines, relattice, withEnvelope, withoutEnvelope, type EnvelopeEffect } from '../../engine/vector/envelope';
+import { addPin as addPuppetPin, movePin as movePuppetPin, newPuppet, pinsOnPage, puppetGrid, puppetOf, removePin as removePuppetPin, resetPins, storedPuppet, withPuppet, withoutPuppet, MAX_PINS, type PuppetEffect } from '../../engine/vector/puppet';
 import { dabDiameterAt } from '../../engine/brush/brush-engine';
 import { requireFeature, requireLayerRoom } from '../../state/features';
 import type { Component } from 'solid-js';
@@ -5339,6 +5340,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       base: { index: number; spec: PathSpec }[];
       moved: boolean;
     } | null = null;
+    /** Puppet Warp (v0.263.0): a drag on one pin of the selection's warp
+     *  (`added`: the press put the pin there). */
+    let vselPuppet: {
+      layerId: string;
+      pin: number;
+      start: Pt;
+      from: Pt;
+      w0: PuppetEffect;
+      w: PuppetEffect;
+      base: { index: number; spec: PathSpec }[];
+      moved: boolean;
+      added: boolean;
+    } | null = null;
+    /** The picked pin, for Remove pin and Delete (for that selection only). */
+    const [puppetPick, setPuppetPick] = createSignal<{ layerId: string; key: string; pin: number } | null>(null);
     /** Transform Again (Ctrl+D, v0.252.11): the last transform of the selection. */
     let againStep: AgainStep | null = null;
     const rememberMap = (map: Affine, base: { spec: PathSpec }[], copy: boolean): void => {
@@ -5667,6 +5683,31 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const frame = boxFrame({ x: box.x, y: box.y, w: box.width, h: box.height });
       return { layerId: v.id, sel, env: flatEnvelope(frame, toolState.distortMode, toolState.distortRows, toolState.distortCols), stored: false };
     };
+    /**
+     * Puppet Warp (v0.263.0): the warp the selection shows. The selected
+     * shapes' shared warp (all the same, or one group), else a new one with
+     * no pins, not stored until a pin is put.
+     */
+    const puppetTarget = (): { layerId: string; sel: number[]; w: PuppetEffect; stored: boolean } | null => {
+      const v = activeVector();
+      const sel = v ? selectedNow() : [];
+      if (!v || !sel.length) return null;
+      if (vselPuppet && vselPuppet.layerId === v.id) return { layerId: v.id, sel, w: vselPuppet.w, stored: true };
+      const ws = sel.map((i) => storedPuppet(livePath(v, i)));
+      const first = ws[0];
+      const same = (w: PuppetEffect | null) =>
+        !!w && !!first && (w === first || (!!first.group && w.group === first.group) || JSON.stringify([w.frame, w.pins, w.stretch]) === JSON.stringify([first.frame, first.pins, first.stretch]));
+      if (first && ws.every(same)) return { layerId: v.id, sel, w: first, stored: true };
+      return { layerId: v.id, sel, w: newPuppet(), stored: false };
+    };
+    /** The picked pin of `t`'s warp, or -1. */
+    const pickedPin = (t: { layerId: string; sel: number[]; w: PuppetEffect }): number => {
+      const pk = puppetPick();
+      return pk && pk.layerId === t.layerId && pk.key === t.sel.join(',') && pk.pin < t.w.pins.length ? pk.pin : -1;
+    };
+    /** The selection's warp replaced by `next` (one undo step). */
+    const setSelectionPuppet = (t: { sel: number[] }, next: PuppetEffect | null): boolean =>
+      editVSelectionAt(t.sel, (spec) => (next ? withPuppet(spec, next) : storedPuppet(spec) ? withoutPuppet(spec) : spec));
     const unpickable = (v: { tree?: VectorNode[]; paths: PathSpec[] }): Set<string> => {
       const out = lockedShapeIds(v.tree);
       for (const id of clipInfo(v.tree)?.hiddenIds ?? []) out.add(id);
@@ -5885,6 +5926,60 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         setVectorSelection(v.id, [first, hit]);
         vectorSelectionActions()?.makeBlend();
         return;
+      }
+      if (mode === 'puppet') {
+        // Puppet Warp (v0.263.0): a press on a pin drags it (Alt removes
+        // it); a press on a selected shape puts a pin there and drags it;
+        // anywhere else selects as Select Shape does.
+        const t = puppetTarget();
+        if (t && !locked) {
+          const r = (VSEL_HANDLE_PX * (e.pointerType === 'touch' ? 2 : 1.25)) / viewportState.scale;
+          const pins = pinsOnPage(t.w);
+          let best = -1;
+          let bd = Infinity;
+          pins.forEach((p, k) => {
+            const dd = Math.hypot(p.at.x - at.x, p.at.y - at.y);
+            if (dd <= r && dd < bd) {
+              bd = dd;
+              best = k;
+            }
+          });
+          const key = t.sel.join(',');
+          if (best >= 0 && e.altKey) {
+            setSelectionPuppet(t, removePuppetPin(t.w, best));
+            setPuppetPick(null);
+            return;
+          }
+          let w0 = t.w;
+          let pin = best;
+          let added = false;
+          if (pin < 0 && t.sel.some((i) => hitTestSpecs([livePath(v, i)], at, 6 / viewportState.scale) >= 0)) {
+            const grown = addPuppetPin(t.w, at);
+            if (!grown) {
+              flashNotice(`Puppet Warp: ${MAX_PINS} pins at most`, 2400);
+              return;
+            }
+            w0 = grown;
+            pin = grown.pins.length - 1;
+            added = true;
+          }
+          if (pin >= 0) {
+            beginPathEdit(v.id);
+            const group = w0.group ?? (t.sel.length > 1 ? (crypto.randomUUID?.() ?? `pup-${Math.random().toString(36).slice(2, 10)}`) : undefined);
+            w0 = { ...w0, ...(group ? { group } : {}), frame: { ...w0.frame }, pins: w0.pins.map((q) => ({ ...q })) };
+            const base = t.sel.map((index) => ({ index, spec: structuredClone(unwrap(v.paths[index])) as PathSpec }));
+            vselPuppet = { layerId: v.id, pin, start: at, from: pinsOnPage(w0)[pin].at, w0, w: w0, base, moved: false, added };
+            setPuppetPick({ layerId: v.id, key, pin });
+            if (added) {
+              vselLive = new Map(base.map((b) => [b.index, withPuppet(b.spec, w0)]));
+              previewPathObjects(v.id, vselLive);
+            }
+            markDirty();
+            return;
+          }
+        } else if (!t && hitTestSpecs(v.paths, at, 6 / viewportState.scale) < 0) {
+          flashNotice('Puppet Warp: select shapes first, then tap on them to add pins', 2600);
+        }
       }
       if (mode === 'distort') {
         // Distort (v0.261.0): a press on a lattice point bends the selection;
@@ -6226,6 +6321,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      if (vselPuppet) {
+        const d = vselPuppet;
+        const p = toDocRaw(e.clientX, e.clientY);
+        const dx = p.x - d.start.x;
+        const dy = p.y - d.start.y;
+        if (!d.moved && Math.hypot(dx, dy) * viewportState.scale < 2) return;
+        d.moved = true;
+        d.w = movePuppetPin(d.w0, d.pin, { x: d.from.x + dx, y: d.from.y + dy });
+        vselLive = new Map(d.base.map((b) => [b.index, withPuppet(b.spec, d.w)]));
+        previewPathObjects(d.layerId, vselLive);
+        markDirty();
+        return;
+      }
       if (vselDistort) {
         const d = vselDistort;
         const p = toDocRaw(e.clientX, e.clientY);
@@ -6530,6 +6638,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (vselXform) cancelPathEdit(vselXform.layerId);
         if (vselDistort) cancelPathEdit(vselDistort.layerId);
         vselDistort = null;
+        if (vselPuppet) cancelPathEdit(vselPuppet.layerId);
+        vselPuppet = null;
         vselMove = null;
         vselLive = null;
         endSmart();
@@ -6592,6 +6702,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const b = vselBrush;
         vselBrush = null;
         endPathBrush(b);
+        markDirty();
+        return;
+      }
+      if (vselPuppet) {
+        const d = vselPuppet;
+        vselPuppet = null;
+        vselLive = null;
+        // A new pin is an edit even if it was not dragged.
+        if (d.moved || d.added) commitPathEdit(d.layerId, d.base.map((b) => b.index));
+        else cancelPathEdit(d.layerId);
         markDirty();
         return;
       }
@@ -7649,6 +7769,34 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return editVSelectionAt(t.sel, (spec) => (envelopeOf(spec) ? withEnvelope(spec, next) : spec));
       },
       resetDistort: () => editVSelectionAt(selectedNow(), (spec) => withoutEnvelope(spec)),
+      puppetInfo: () => {
+        void documentState.layers; // track edits
+        const t = puppetTarget();
+        return t?.stored ? { pins: t.w.pins.length, picked: pickedPin(t), stretch: !!t.w.stretch } : null;
+      },
+      setPuppetStretch: (on) => {
+        const t = puppetTarget();
+        if (!t?.stored || !!t.w.stretch === on) return false;
+        const { stretch: _s, ...rest } = t.w;
+        void _s;
+        return setSelectionPuppet(t, on ? { ...rest, stretch: true } : rest);
+      },
+      puppetCommand: (kind) => {
+        const t = puppetTarget();
+        if (!t?.stored) return false;
+        if (kind === 'remove-pin') {
+          const k = pickedPin(t);
+          if (k < 0) return false;
+          setPuppetPick(null);
+          return setSelectionPuppet(t, removePuppetPin(t.w, k));
+        }
+        if (kind === 'reset') return setSelectionPuppet(t, resetPins(t.w));
+        setPuppetPick(null);
+        if (kind === 'remove') return setSelectionPuppet(t, null);
+        // Expand: the outline as drawn becomes the points (corners, Roughen
+        // and any envelope under the warp are made real with it).
+        return editVSelectionAt(t.sel, (spec) => (puppetOf(spec) ? bakeCorners(spec) : storedPuppet(spec) ? withoutPuppet(spec) : spec));
+      },
       expandDistort: () =>
         editVSelectionAt(selectedNow(), (spec) => {
           if (!envelopeOf(spec)) return spec;
@@ -8179,6 +8327,45 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
         }
       }
+      // Puppet Warp (v0.263.0): a faint grid bent as the warp bends it, and
+      // the pins (the picked one filled).
+      if (toolState.tool === 'vselect' && toolState.vselectMode === 'puppet' && !vselMove?.moved) {
+        const t = puppetTarget();
+        if (t && t.w.pins.length && !findLayerMeta(v.id)?.locked) {
+          const view = viewSize();
+          const doc = docSize();
+          const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
+          ctx.save();
+          const box = geometryBox(t.sel.map((i) => withoutPuppet(livePath(v, i))));
+          if (box) {
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(80,160,255,0.35)';
+            for (const line of puppetGrid(t.w, box)) {
+              ctx.beginPath();
+              line.map(toS).forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+              ctx.stroke();
+            }
+          }
+          const picked = pickedPin(t);
+          const hr = matchMedia('(pointer: coarse)').matches ? 7 : 5;
+          pinsOnPage(t.w).forEach((p, k) => {
+            const q = toS(p.at);
+            ctx.beginPath();
+            ctx.arc(q.x, q.y, hr, 0, Math.PI * 2);
+            ctx.fillStyle = k === picked ? 'rgba(40,110,220,1)' : 'rgba(255,255,255,0.95)';
+            ctx.fill();
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = 'rgba(40,110,220,1)';
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(q.x, q.y, 1.5, 0, Math.PI * 2);
+            ctx.fillStyle = k === picked ? '#fff' : 'rgba(40,110,220,1)';
+            ctx.fill();
+          });
+          ctx.restore();
+          return;
+        }
+      }
       // Distort (v0.261.0): the lattice over the selection, its lines bent
       // as the warp bends them, a handle on each point.
       if (toolState.tool === 'vselect' && toolState.vselectMode === 'distort' && !vselMove?.moved) {
@@ -8239,7 +8426,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Cut mode, where a press cuts rather than scales).
       // Rotate / Scale / Reflect / Lasso / Type on a path (v0.259.1) take
       // every press, so the handles would only mislead.
-      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort', 'blend'].includes(toolState.vselectMode);
+      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort', 'blend', 'puppet'].includes(toolState.vselectMode);
       const box = vselMarquee || vselLasso || activeCut() || activeWidth() || handleFree ? null : vselBox();
       if (!box || findLayerMeta(v.id)?.locked) return;
       const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
@@ -11100,7 +11287,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePanelDrag(e);
           return;
         }
-        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           moveVSelect(e);
           return;
         }
@@ -11466,7 +11653,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPanelDrag();
           return;
         }
-        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           endVSelect();
           return;
         }
@@ -12621,6 +12808,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && toolState.tool === 'vselect' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        // Puppet Warp (v0.263.0): with a pin picked, Delete removes the pin.
+        if (toolState.vselectMode === 'puppet' && (vectorSelectionActions()?.puppetInfo()?.picked ?? -1) >= 0) {
+          vectorSelectionActions()?.puppetCommand('remove-pin');
+          return;
+        }
         // Editing points with points picked (v0.243.0): delete those points.
         const nt = activeNodeTarget();
         const picked = nt ? liveAnchors(nt.spec) : [];

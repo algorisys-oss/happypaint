@@ -204,10 +204,19 @@ const unit = (v: Pt): Pt | undefined => {
 
 /** One subpath through the envelope. */
 export function envelopeSubpath(sub: Subpath, e: EnvelopeEffect, inv = invert(e.frame)): Subpath {
+  return warpSubpath(sub, (p) => warpPoint(e, p, inv), e.mode === 'perspective');
+}
+
+/**
+ * One subpath through any smooth point map (the envelope's, Puppet Warp's,
+ * v0.263.0): each segment is sampled, mapped and refitted with cubics
+ * within a quarter pixel. `keepStraight`: the map keeps straight lines
+ * straight (a perspective), so a straight segment stays one segment.
+ */
+export function warpSubpath(sub: Subpath, map: (p: Pt) => Pt, keepStraight = false): Subpath {
   const A = sub.anchors;
   const n = A.length;
   if (n === 0) return sub;
-  const map = (p: Pt) => warpPoint(e, p, inv);
   if (n === 1) {
     const p = map(A[0]);
     return { closed: sub.closed, anchors: [{ x: p.x, y: p.y, kind: A[0].kind }] };
@@ -227,7 +236,7 @@ export function envelopeSubpath(sub: Subpath, e: EnvelopeEffect, inv = invert(e.
     const straight = a.outX === undefined && a.outY === undefined && b.inX === undefined && b.inY === undefined;
     const from = out[s];
     const to = out[(s + 1) % n];
-    if (straight && e.mode === 'perspective') {
+    if (straight && keepStraight) {
       inserts.push([]);
       continue;
     }

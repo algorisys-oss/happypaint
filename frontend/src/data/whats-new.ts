@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.263.0',
+    date: '2026-12-28',
+    title: 'Puppet Warp for vector shapes',
+    items: [
+      'New: Puppet Warp in the vector Modify group. Tap on selected shapes to put pins, then drag a pin: the shape bends like rubber, and pins you leave still hold their part in place. Pose an arm, curl a tail, sway a stem.',
+      'It stays editable: the shape keeps its own points, the pins move with the shape, and Reset, Remove or Expand are one click away. Several shapes warped together share one set of pins.',
+      'Stretch lets pins pulled apart stretch the shape; off, it bends and keeps its size. Works with a finger, a pen or a mouse; Alt-click or Delete removes a pin.',
+    ],
+  },
+  {
     version: '0.262.0',
     date: '2026-12-28',
     title: 'Blend vector shapes',

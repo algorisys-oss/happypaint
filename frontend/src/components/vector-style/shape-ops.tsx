@@ -10,7 +10,7 @@ import { setAppearancePanelOpen } from '../../state/appearance-store';
 import { globalSwatches, setSwatchesPanelOpen } from '../../state/swatch-store';
 import { LockBadge } from '../licence-dialog/lock-badge';
 import { keyFor } from '../menu-bar/menu-model';
-import { BlendIcon } from '../toolbar/vector-icons';
+import { BlendIcon, PuppetIcon } from '../toolbar/vector-icons';
 import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
@@ -112,6 +112,9 @@ export const ShapeOpsMenu: Component = () => {
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-expand-blend" onClick={run(() => vectorSelectionActions()?.blendCommand('expand'))}>
               <BlendIcon size={ICON} /> Expand Blend
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-expand-puppet" onClick={run(() => vectorSelectionActions()?.puppetCommand('expand'))}>
+              <PuppetIcon size={ICON} /> Expand Puppet Warp
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-compound" onClick={run(() => vectorSelectionActions()?.makeCompound())}>
               <Combine size={ICON} /> Make Compound Path <span class="layer-menu__hint">{keyFor('vector-compound')}</span>

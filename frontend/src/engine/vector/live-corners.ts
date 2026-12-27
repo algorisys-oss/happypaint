@@ -3,6 +3,7 @@ import { segmentControls } from '../stroke/bezier-path';
 import { roundSubpathCorners } from './round-corners';
 import { roughenOf, roughenSubpaths, withoutRoughen } from './effects';
 import { envelopeOf, envelopeSubpaths, withoutEnvelope } from './envelope';
+import { puppetOf, puppetSubpaths, withoutPuppet } from './puppet';
 
 /**
  * live-corners — a corner radius kept on the point (v0.247.0; vector parity
@@ -45,7 +46,10 @@ export function geometryOf(spec: PathSpec): Subpath[] {
   const rough = r ? roughenSubpaths(base, r) : base;
   // An envelope (v0.261.0) bends the outline as drawn, roughen included.
   const env = envelopeOf(spec);
-  return env ? envelopeSubpaths(rough, env) : rough;
+  const bent = env ? envelopeSubpaths(rough, env) : rough;
+  // Puppet Warp (v0.263.0) goes last: its pins sit on the shape as drawn.
+  const pup = puppetOf(spec);
+  return pup ? puppetSubpaths(bent, pup) : bent;
 }
 
 const corneredCache = new WeakMap<readonly Subpath[], Subpath[]>();
@@ -57,12 +61,12 @@ function cornered(subs: readonly Subpath[]): Subpath[] {
   return out;
 }
 
-/** The shape with its live corners (and any Roughen, v0.251.0, or
- *  envelope, v0.261.0) made real points: no radii, roughen or envelope left,
- *  so nothing is applied twice. */
+/** The shape with its live corners (and any Roughen, v0.251.0, envelope,
+ *  v0.261.0, or Puppet Warp, v0.263.0) made real points: no radii, roughen,
+ *  envelope or warp left, so nothing is applied twice. */
 export function bakeCorners(spec: PathSpec): PathSpec {
-  if (!hasLiveCorners(spec) && !roughenOf(spec) && !envelopeOf(spec)) return spec;
-  return { ...withoutEnvelope(withoutRoughen(spec)), subpaths: geometryOf(spec) };
+  if (!hasLiveCorners(spec) && !roughenOf(spec) && !envelopeOf(spec) && !puppetOf(spec)) return spec;
+  return { ...withoutPuppet(withoutEnvelope(withoutRoughen(spec))), subpaths: geometryOf(spec) };
 }
 
 /** A copy of an anchor without its radius. */
