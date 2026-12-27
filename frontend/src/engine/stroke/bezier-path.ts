@@ -651,6 +651,10 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     ...(spec.fillRule ? { fillRule: spec.fillRule } : {}),
     ...(spec.hidden ? { hidden: true } : {}),
     ...(spec.locked ? { locked: true } : {}),
+    // The shape's own opacity and blend (v0.260.0) do not change with a map
+    // (v0.260.1: 0.260.0 dropped them on every move, size and turn).
+    ...(spec.opacity !== undefined ? { opacity: spec.opacity } : {}),
+    ...(spec.blend ? { blend: spec.blend } : {}),
   };
 }
 

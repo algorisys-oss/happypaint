@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { PathSpec } from '../stroke/bezier-path';
+import { affinePathSpec, type PathSpec } from '../stroke/bezier-path';
 import { isolatesShape, withoutShapeLook } from './vector-paths';
 import { pathElement } from '../../storage/svg-export';
 
@@ -31,5 +31,24 @@ describe('shape opacity and blend (v0.260.0)', () => {
     expect(svg).toContain('<path');
     // A shape without them is written as before: no wrapping group.
     expect(pathElement(square()).startsWith('<path')).toBe(true);
+  });
+});
+
+describe('a transform keeps the shape look (v0.260.1)', () => {
+  test('move, scale and turn keep opacity and blend', () => {
+    for (const m of [
+      { a: 1, b: 0, c: 0, d: 1, e: 20, f: 5 },
+      { a: 2, b: 0, c: 0, d: 3, e: 0, f: 0 },
+      { a: Math.cos(1), b: Math.sin(1), c: -Math.sin(1), d: Math.cos(1), e: 0, f: 0 },
+    ]) {
+      const out = affinePathSpec(square({ opacity: 0.6, blend: 'multiply' }), m);
+      expect(out.opacity).toBe(0.6);
+      expect(out.blend).toBe('multiply');
+    }
+  });
+  test('a shape without them gains none', () => {
+    const out = affinePathSpec(square(), { a: 1, b: 0, c: 0, d: 1, e: 1, f: 1 });
+    expect('opacity' in out).toBe(false);
+    expect('blend' in out).toBe(false);
   });
 });

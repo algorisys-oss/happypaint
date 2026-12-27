@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.260.1',
+    date: '2026-12-27',
+    title: 'Shapes keep their opacity when moved',
+    items: [
+      'Fixed: moving, resizing or turning a vector shape reset its own Opacity and Blend mode to 100 % and Normal. They now stay as you set them.',
+    ],
+  },
+  {
     version: '0.260.0',
     date: '2026-12-27',
     title: 'Properties for vector shapes',

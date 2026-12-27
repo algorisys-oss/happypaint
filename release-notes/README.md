@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.260.1](0.260.1.md) — Fix: moving, resizing or turning a vector shape no longer resets its own opacity and blend mode
 - [0.260.0](0.260.0.md) — The Properties panel follows the selected vector shapes: typed X / Y / W / H and angle, opacity and blend mode per shape, fill, stroke, corners, connector and symbol details, path operations
 - [0.259.2](0.259.2.md) — V is Select Shape on a vector layer and A is Direct Select, as in Illustrator, Affinity and Figma; no flicker while resizing a docked panel
 - [0.259.1](0.259.1.md) — More vector tools: Arc, Spiral, Rectangular Grid; Direct and Group Select, Lasso; Rotate, Reflect, Scale; Type on a Path; a Zoom tool; Smooth, Path Eraser, Join; Free Transform; Customise toolbar
