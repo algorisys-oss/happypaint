@@ -28,6 +28,9 @@ export interface VectorGroupInfo {
   /** A blend (v0.262.0, engine/vector/blend.ts): its shapes are the ends and
    *  the steps made between them. Absent = a plain group. */
   blend?: import('./blend').BlendOptions;
+  /** A repeat (v0.264.0, engine/vector/repeat.ts): its own shapes are the
+   *  sources, the copies laid out from them. Absent = a plain group. */
+  repeat?: import('./repeat').RepeatOptions;
 }
 
 export type VectorNode =

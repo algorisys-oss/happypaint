@@ -12,6 +12,7 @@ import { sanitizeSwatches, type GlobalSwatch } from './vector/global-swatches';
 import { geometryOf } from './vector/live-corners';
 import { previewConnectors, settleConnectors } from './vector/connectors';
 import { blendOf, DEFAULT_BLEND, expandBlend, releaseBlend, settleBlends, type BlendOptions } from './vector/blend';
+import { DEFAULT_REPEAT, expandRepeat, releaseRepeat, repeatOf, settleRepeats, sourceBox, withRepeatFrame, type RepeatOptions } from './vector/repeat';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskActive, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -4955,6 +4956,7 @@ export class PaintEngine {
       case 'renameVectorGroup': this.renameVectorGroup(a.id as string, a.groupId as string, a.name as string); break;
       case 'makeClippingMask': this.makeClippingMask(a.id as string, a.indices as number[], a.scope as string | undefined); break;
       case 'blendOp': this.blendOp(a.id as string, a.op as Parameters<PaintEngine['blendOp']>[1]); break;
+      case 'repeatOp': this.repeatOp(a.id as string, a.op as Parameters<PaintEngine['repeatOp']>[1]); break;
       case 'releaseClippingMask': this.releaseClippingMask(a.id as string, a.indices as number[], a.scope as string | undefined); break;
       case 'addPathObject': this.addPathObject(a.id as string, a.spec as PathSpec); break;
       case 'addPathObjects': this.addPathObjects(a.id as string, a.specs as PathSpec[], a.tree as VectorNode[] | undefined); break;
@@ -6668,6 +6670,78 @@ export class PaintEngine {
     return layer.paths!.flatMap((p, i) => (members.has(p.id!) ? [i] : []));
   }
 
+  /**
+   * Repeat (v0.264.0, engine/vector/repeat.ts), one undo step each:
+   * - make: the shapes at `indices` become a repeat group (radial, grid or
+   *   mirror), its copies made; each source takes its frame;
+   * - options: change the layout or its numbers;
+   * - release: the copies go, the sources stay grouped;
+   * - expand: the copies become plain shapes.
+   * Returns the repeat's shapes' indices (to select), or null when nothing changed.
+   */
+  repeatOp(
+    id: string,
+    op:
+      | { kind: 'make'; indices: readonly number[]; scope?: string | null; options?: Partial<RepeatOptions> }
+      | { kind: 'options'; group: string; patch: Partial<RepeatOptions> }
+      | { kind: 'release' | 'expand'; group: string },
+  ): number[] | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return null;
+    this.reconcileVectorTree(layer);
+    const paths = layer.paths!;
+    const tree = treeOf(layer.vectorTree, paths);
+    let groupId = op.kind === 'make' ? '' : op.group;
+    let nextTree: VectorNode[] | null = null;
+    let nextPaths: PathSpec[] | null = null;
+    if (op.kind === 'make') {
+      // Made shapes (blend steps, copies) come from their own sources.
+      const picked = op.indices.map((i) => paths[i]).filter((p): p is PathSpec => !!p?.id && !p.blendStep && !p.repeatCopy);
+      if (!picked.length) return null;
+      const ids = new Set(picked.map((p) => p.id!));
+      // Defaults sized to the shapes, so the copies start apart.
+      const box = sourceBox(picked, { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+      const size = box ? Math.max(box.width, box.height, 1) : 100;
+      const r = (v: number) => Math.max(1, Math.round(v));
+      const fit: Partial<RepeatOptions> = { radius: r(size * 1.5), gapX: r(size * 0.25), gapY: r(size * 0.25), offset: r(size * 0.25) };
+      const name = `Repeat ${listGroups(tree).filter((g) => repeatOf(g.group)).length + 1}`;
+      nextTree = mapScope(tree, op.scope, (items) => {
+        const g = groupItems(items, ids, { name, repeat: { ...DEFAULT_REPEAT, ...fit, ...(op.options ?? {}) } });
+        if (g) groupId = g.groupId;
+        return g?.tree ?? null;
+      });
+      if (nextTree) {
+        // Every shape in the new group is a source, in the page's space now.
+        const under = new Set(listGroups(nextTree).find((g) => g.group.id === groupId)?.ids ?? []);
+        nextPaths = paths.map((p) => (p.id && under.has(p.id) && !p.repeatCopy && !p.blendStep ? withRepeatFrame(p) : p));
+      }
+    } else {
+      const g = listGroups(tree).find((x) => x.group.id === op.group) ?? null;
+      const o = repeatOf(g?.group);
+      if (!g || !o) return null;
+      if (op.kind === 'options') {
+        const next = repeatOf({ ...g.group, repeat: { ...o, ...op.patch } })!;
+        if (JSON.stringify(next) === JSON.stringify(o)) return null;
+        nextTree = patchGroup(tree, op.group, { repeat: next });
+      } else {
+        const x = (op.kind === 'release' ? releaseRepeat : expandRepeat)(tree, paths, op.group);
+        nextTree = x.tree;
+        nextPaths = x.paths;
+      }
+    }
+    if (!nextTree) return null;
+    this.record('repeatOp', { id, op: JSON.parse(JSON.stringify(op)) });
+    const t = nextTree;
+    const ps = nextPaths;
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = t;
+      if (ps) layer.paths = ps;
+    });
+    const members = new Set(listGroups(layer.vectorTree).find((g) => g.group.id === groupId)?.ids ?? []);
+    return layer.paths!.flatMap((p, i) => (members.has(p.id!) ? [i] : []));
+  }
+
   /** Release the clipping masks holding the shapes at `indices`
    *  (Ctrl/⌘+Alt+7): ungrouped, the clip path drawn again. */
   releaseClippingMask(id: string, indices: readonly number[], scope?: string | null): boolean {
@@ -6767,8 +6841,11 @@ export class PaintEngine {
     const r = reconcileTree(layer.vectorTree, layer.paths);
     // Blends (v0.262.0): their steps made again from the ends, same undo step.
     const b = settleBlends(r.tree, r.paths);
-    layer.paths = b.paths;
-    layer.vectorTree = b.tree;
+    // Repeats (v0.264.0): their copies made again from the sources, after
+    // the blends, so a repeated blend copies its fresh steps.
+    const rp = settleRepeats(b.tree, b.paths);
+    layer.paths = rp.paths;
+    layer.vectorTree = rp.tree;
   }
 
   /**
@@ -7468,8 +7545,11 @@ export class PaintEngine {
     // Blends (v0.262.0): the steps follow a moving end live, as many as before.
     if (layer.vectorTree) {
       const b = settleBlends(layer.vectorTree, next, { keepCounts: true });
-      if (b.paths !== next && b.paths.length === next.length) {
-        b.paths.forEach((p, i) => {
+      // Repeats (v0.264.0): the copies follow a moving source live (their
+      // number never changes with a move).
+      const rp = settleRepeats(b.tree, b.paths);
+      if (rp.paths !== next && rp.paths.length === next.length) {
+        rp.paths.forEach((p, i) => {
           if (p === next[i]) return;
           pieces.push(grow(unionRects(vectorSpecBounds(next[i]), vectorSpecBounds(p))));
           next[i] = p;
@@ -7657,7 +7737,9 @@ export class PaintEngine {
     let settled = settleConnectors(s.beforePaths, layer.paths!);
     // Blends (v0.262.0): the preview kept each blend's number of steps; the
     // commit settles it for real (a Spacing by distance can change it).
-    const blended = settleBlends(layer.vectorTree, settled);
+    const blended0 = settleBlends(layer.vectorTree, settled);
+    // Repeats (v0.264.0), after the blends.
+    const blended = settleRepeats(blended0.tree, blended0.paths);
     if (blended.tree !== layer.vectorTree) layer.vectorTree = blended.tree;
     settled = blended.paths;
     if (settled !== layer.paths) {

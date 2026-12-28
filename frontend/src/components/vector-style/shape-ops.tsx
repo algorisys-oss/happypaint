@@ -10,7 +10,7 @@ import { setAppearancePanelOpen } from '../../state/appearance-store';
 import { globalSwatches, setSwatchesPanelOpen } from '../../state/swatch-store';
 import { LockBadge } from '../licence-dialog/lock-badge';
 import { keyFor } from '../menu-bar/menu-model';
-import { BlendIcon, PuppetIcon } from '../toolbar/vector-icons';
+import { BlendIcon, PuppetIcon, RepeatIcon } from '../toolbar/vector-icons';
 import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
@@ -112,6 +112,21 @@ export const ShapeOpsMenu: Component = () => {
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-expand-blend" onClick={run(() => vectorSelectionActions()?.blendCommand('expand'))}>
               <BlendIcon size={ICON} /> Expand Blend
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-repeat-radial" onClick={run(() => vectorSelectionActions()?.makeRepeat('radial'))}>
+              <RepeatIcon size={ICON} /> Repeat: Radial
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-repeat-grid" onClick={run(() => vectorSelectionActions()?.makeRepeat('grid'))}>
+              <RepeatIcon size={ICON} /> Repeat: Grid
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-repeat-mirror" onClick={run(() => vectorSelectionActions()?.makeRepeat('mirror'))}>
+              <RepeatIcon size={ICON} /> Repeat: Mirror
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-release-repeat" onClick={run(() => vectorSelectionActions()?.repeatCommand('release'))}>
+              <RepeatIcon size={ICON} /> Release Repeat
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-expand-repeat" onClick={run(() => vectorSelectionActions()?.repeatCommand('expand'))}>
+              <RepeatIcon size={ICON} /> Expand Repeat
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-expand-puppet" onClick={run(() => vectorSelectionActions()?.puppetCommand('expand'))}>
               <PuppetIcon size={ICON} /> Expand Puppet Warp

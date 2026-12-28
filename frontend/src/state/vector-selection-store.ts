@@ -366,6 +366,14 @@ export interface VectorSelectionActions {
   /** Release (Ctrl/⌘+Alt+Shift+B), Expand, Reverse front to back, a straight
    *  spine again, or Replace Spine (the selected path becomes the spine). */
   blendCommand(kind: 'release' | 'expand' | 'reverse' | 'straight' | 'spine'): void;
+  /** Repeat (v0.264.0): the repeat the selection is in, for its options. */
+  repeatInfo(): { group: string; name: string; options: import('../engine/vector/repeat').RepeatOptions; sources: number; copies: number } | null;
+  /** Repeat the selected shapes: radial, grid or mirror. */
+  makeRepeat(kind: import('../engine/vector/repeat').RepeatKind): void;
+  /** Change the selected repeat's layout or numbers. */
+  setRepeatOptions(patch: Partial<import('../engine/vector/repeat').RepeatOptions>): void;
+  /** Release (the copies go) or Expand (they become plain shapes). */
+  repeatCommand(kind: 'release' | 'expand'): void;
   /** Puppet Warp (v0.263.0): the selection's shared warp — how many pins,
    *  which one is picked (or -1) and whether it may stretch — or null. */
   puppetInfo(): { pins: number; picked: number; stretch: boolean } | null;
