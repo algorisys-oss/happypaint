@@ -40,15 +40,12 @@ import { applySwatch as applySwatchTo, linkedSwatch, newSwatchId, nextSwatchName
 import { objectsInRect } from '../../engine/vector/object-ops';
 import { clipInfo, expandToUnits, flattenIds, groupAbove, inScope, listGroups, lockedShapeIds, scopeItems, unitGroupOf, unitsOf, type VectorNode } from '../../engine/vector/vector-tree';
 import { blendOf, spineWalk } from '../../engine/vector/blend';
-import { repeatOf, type RepeatOptions } from '../../engine/vector/repeat';
-import { duplicateTree } from '../../engine/vector/duplicate-tree';
-import type { VectorGroupInfo } from '../../engine/vector/vector-tree';
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
 import { buildSnapTargets, NO_HINT, snapMove, snapPoint, snapRotation, straightEdges, type Edge, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
 import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, sideShearMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
 import { widthModeLayer, startWidthMode, endWidthMode } from '../../state/vector-selection-store';
 import { cutModeLayer, endCutMode, selectedAnchors, setSelectedAnchors, startCutMode, clearVectorSelection, enterIsolation, enterSymbolIsolation, exitIsolation, isolationScope, symbolEditScope, vectorIsolation, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
-import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind, invertAffine } from '../../engine/vector/gradient';
+import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
 import { offsetSpec, outlineStrokeSpecs } from '../../engine/vector/offset';
 import { canExpand, expandAppearance, expandDropsShadow, stackOf, withAppearance } from '../../engine/vector/appearance';
@@ -225,7 +222,6 @@ import {
   ungroupPathObjects,
   makeClippingMask,
   blendOp,
-  repeatOp,
   releaseClippingMask,
   updatePathObject,
   findLayerMeta,
@@ -369,7 +365,6 @@ import {
   setOutHandleOnly,
   simulatedPressure,
   affinePathSpec,
-  composeAffine,
   pathSpecsBounds,
 } from '../../engine/stroke/bezier-path';
 import type { Affine, PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
@@ -2493,7 +2488,6 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ungroupPathObjects: (id, indices, scope) => engine.ungroupPathObjects(id, indices, scope),
       makeClippingMask: (id, indices, scope) => engine.makeClippingMask(id, indices, scope),
       blendOp: (id, op) => engine.blendOp(id, op),
-      repeatOp: (id, op) => engine.repeatOp(id, op),
       releaseClippingMask: (id, indices, scope) => engine.releaseClippingMask(id, indices, scope),
       renameVectorGroup: (id, groupId, name) => engine.renameVectorGroup(id, groupId, name),
       setVectorGroupFlags: (id, groupId, flags) => engine.setVectorGroupFlags(id, groupId, flags),
@@ -5198,17 +5192,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           // pressure itself, for its brush's own dynamics (v0.253.0).
           if (widths && spec.stroke?.kind === 'plain') spec.stroke = { ...spec.stroke, widths };
           else if (prof && spec.stroke) spec.stroke = { ...spec.stroke, pressure: brushPressure(prof) };
-          addWithSymmetry(d.layerId, spec);
+          addPathObject(d.layerId, spec);
           pushRecent(currentHex());
         }
         markDirty();
         return;
       }
       if (d?.extra?.length) {
-        addWithSymmetry(d.layerId, extraShapeSpec(d.extra));
+        addPathObject(d.layerId, extraShapeSpec(d.extra));
         pushRecent(currentHex());
       } else if (d?.shape) {
-        addWithSymmetry(d.layerId, vectorShapeSpec(d.shape));
+        addPathObject(d.layerId, vectorShapeSpec(d.shape));
         pushRecent(currentHex());
       }
       markDirty();
@@ -5218,48 +5212,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const commitBlob = (layerId: string, line: Subpath, paint: BlobPaint, widths: WidthPoint[] | undefined) => {
       const shape = blobShape(line, paint, widths);
       if (!shape) return;
-      const one = (sh: PathSpec) => {
-        const meta = findLayerMeta(layerId);
-        const m = meta?.paths ? blobMerge(meta.paths, meta.vectorTree, sh) : null;
-        if (m) replacePathObjects(layerId, m.indices, [m.spec], 'front');
-        else addPathObject(layerId, sh);
-      };
-      // Symmetry on (v0.264.0): each mirrored stroke merges too; one undo step.
-      const maps = vectorSymmetryMaps();
-      if (maps.length) engine.batchHistory(() => [shape, ...maps.map((m) => affinePathSpec(shape, m))].forEach(one));
-      else one(shape);
+      const meta = findLayerMeta(layerId);
+      const m = meta?.paths ? blobMerge(meta.paths, meta.vectorTree, shape) : null;
+      if (m) replacePathObjects(layerId, m.indices, [m.spec], 'front');
+      else addPathObject(layerId, shape);
       pushRecent(currentHex());
-    };
-    /**
-     * Vector Symmetry (v0.264.0): with symmetry on in the Guides panel, the
-     * maps that copy a new shape — mirrored across the axis, four ways, or
-     * turned round the centre. The shape as drawn stays where it was put;
-     * the copies are the other symmetry instances relative to it, so a
-     * tilted radial gives the same set as a brush stroke does.
-     */
-    const vectorSymmetryMaps = (): Affine[] => {
-      const tfs = strokeSymmetry();
-      if (!tfs || tfs.length < 2) return [];
-      const toA = (t: { m00: number; m01: number; m10: number; m11: number; cx: number; cy: number }): Affine => ({
-        a: t.m00,
-        b: t.m10,
-        c: t.m01,
-        d: t.m11,
-        e: t.cx - t.m00 * t.cx - t.m01 * t.cy,
-        f: t.cy - t.m10 * t.cx - t.m11 * t.cy,
-      });
-      const inv0 = invertAffine(toA(tfs[0]));
-      if (!inv0) return [];
-      return tfs.slice(1).map((t) => composeAffine(toA(t), inv0));
-    };
-    /** Add a new shape and, with symmetry on, its copies: one undo step. */
-    const addWithSymmetry = (layerId: string, spec: PathSpec) => {
-      const maps = vectorSymmetryMaps();
-      if (!maps.length) return void addPathObject(layerId, spec);
-      engine.batchHistory(() => {
-        addPathObject(layerId, spec);
-        for (const m of maps) addPathObject(layerId, affinePathSpec(spec, m));
-      });
     };
     /** The vector shape being dragged, drawn exactly on the overlay. A brush
      *  stroke previews as a plain line of the brush's size (only the brush
@@ -5293,8 +5250,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.rotate(viewportState.rotation);
       ctx.scale(viewportState.scale * (viewportState.flipX ? -1 : 1), viewportState.scale * (viewportState.flipY ? -1 : 1));
       ctx.translate(-doc.width / 2, -doc.height / 2);
-      // Symmetry on (v0.264.0): the copies preview too.
-      drawVectorSpecs(ctx as unknown as VectorContext, [spec, ...vectorSymmetryMaps().map((m) => affinePathSpec(spec, m))]);
+      drawVectorSpecs(ctx as unknown as VectorContext, [spec]);
       ctx.restore();
     };
 
@@ -5852,42 +5808,6 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       return null;
     };
-    /** Repeat (v0.264.0): the repeat group the selection is in (the
-     *  innermost one holding a selected shape). */
-    const selectedRepeat = () => {
-      const v = activeVector();
-      if (!v?.tree) return null;
-      const sel = new Set(selectedNow().map((i) => v.paths[i]?.id).filter(Boolean));
-      if (!sel.size) return null;
-      let best: { group: VectorGroupInfo; options: RepeatOptions; ids: string[]; depth: number } | null = null;
-      for (const g of listGroups(v.tree)) {
-        const options = repeatOf(g.group);
-        if (!options || !g.ids.some((id) => sel.has(id))) continue;
-        if (!best || g.depth > best.depth) best = { group: g.group, options, ids: g.ids, depth: g.depth };
-      }
-      if (!best) return null;
-      const byId = new Map(v.paths.map((p) => [p.id, p]));
-      const copies = best.ids.filter((id) => byId.get(id)?.repeatCopy?.repeat === best!.group.id).length;
-      return { ...best, copies, sources: best.ids.length - copies };
-    };
-    /** The index of the source a repeat copy was made from (its id ends
-     *  `~r<instance>~<source>`), or `i` itself for any other shape. */
-    const repeatSourceOf = (v: { paths: readonly PathSpec[]; tree?: readonly VectorNode[] }, i: number): number => {
-      const byId = new Map(v.paths.map((q, k) => [q.id, k]));
-      // A copy of a copy (a repeat inside a repeat) goes back to the first source.
-      for (let hop = 0; hop < 8; hop++) {
-        const p = v.paths[i];
-        const gid = p?.repeatCopy?.repeat;
-        const m = gid && p.id ? /~r\d+~(\d+)$/.exec(p.id) : null;
-        const g = m ? listGroups(v.tree).find((x) => x.group.id === gid) : undefined;
-        if (!m || !g) return i;
-        const sources = g.ids.filter((id) => v.paths[byId.get(id) ?? -1]?.repeatCopy?.repeat !== gid);
-        const k = byId.get(sources[+m[1]] ?? '');
-        if (k === undefined) return i;
-        i = k;
-      }
-      return i;
-    };
     const startVSelect = (e: PointerEvent) => {
       const v = activeVector();
       if (!v) {
@@ -6212,8 +6132,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // A few screen pixels of slack, so a hairline is still easy to click.
       // Shapes in a locked or hidden group let the click through.
       const off = unpickable(v);
-      // A repeat's copy (v0.264.0) stands for its source: pick that instead.
-      const hit = repeatSourceOf(v, off.size ? hitTestSpecs(v.paths.map((p) => (off.has(p.id ?? '') ? { ...p, subpaths: [] } : p)), at, 6 / viewportState.scale) : hitTestSpecs(v.paths, at, 6 / viewportState.scale));
+      const hit = off.size ? hitTestSpecs(v.paths.map((p) => (off.has(p.id ?? '') ? { ...p, subpaths: [] } : p)), at, 6 / viewportState.scale) : hitTestSpecs(v.paths, at, 6 / viewportState.scale);
       // Isolation: a click on a shape outside the group leaves it.
       const iso = isolationScope(v.id);
       if (iso && hit >= 0 && !inScope(v.tree, v.paths[hit]?.id ?? '', iso)) exitIsolation();
@@ -6851,23 +6770,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     /** Add `specs` on top of layer `id` (one undo step) and select them. */
     const addShapes = (id: string, specs: PathSpec[]): void => {
-      const meta = findLayerMeta(id);
-      const n0 = meta?.paths?.length ?? 0;
-      // Their groups come along (v0.264.0): a whole group copied is a new
-      // group — a duplicated blend or repeat is a second one, not more ends
-      // or sources of the first — and a shape copied alone goes in at the top.
-      // It reads the originals' ids, then gives every copy a fresh one (so a
-      // link target stays with the original).
-      const d0 = duplicateTree(meta?.vectorTree, specs);
       // Copies of a symbol instance are new instances of the same symbol.
-      const d = { tree: d0.tree, specs: reinstance(d0.specs).map((s, k) => ({ ...s, id: d0.specs[k].id })) };
+      specs = reinstance(specs);
+      const n0 = findLayerMeta(id)?.paths?.length ?? 0;
       batchHistory(() => {
-        addPathObjects(id, d.specs, d.tree);
-        adoptSymbols(d.specs); // from another drawing: into this one's library
+        addPathObjects(id, specs);
+        adoptSymbols(specs); // from another drawing: into this one's library
       });
-      // The copies, and any steps or copies their blends and repeats made.
-      const n1 = findLayerMeta(id)?.paths?.length ?? n0;
-      setVectorSelection(id, Array.from({ length: Math.max(0, n1 - n0) }, (_, k) => n0 + k));
+      setVectorSelection(id, specs.map((_, k) => n0 + k));
     };
     /** Plain copies of the selected objects (store proxies unwrapped). */
     const selectedSpecs = (): PathSpec[] | null => {
@@ -8071,50 +7981,6 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         } else setVectorSelection(v.id, members);
         markDirty();
       },
-      repeatInfo: () => {
-        void documentState.layers;
-        const r = selectedRepeat();
-        if (!r) return null;
-        return { group: r.group.id, name: r.group.name, options: r.options, sources: r.sources, copies: r.copies };
-      },
-      makeRepeat: (kind) => {
-        const v = activeVector();
-        const sel = selectedNow();
-        if (!v || !sel.length) return void flashNotice('Select shapes to repeat first', 2400);
-        if (findLayerMeta(v.id)?.locked) return void flashNotice('The layer is locked', 2000);
-        // A selection inside a repeat changes that repeat's layout.
-        const r = selectedRepeat();
-        if (r && sel.every((i) => r.ids.includes(v.paths[i]?.id ?? ''))) {
-          const members = repeatOp(v.id, { kind: 'options', group: r.group.id, patch: { kind } });
-          if (members) setVectorSelection(v.id, members);
-          markDirty();
-          return;
-        }
-        const members = repeatOp(v.id, { kind: 'make', indices: sel, scope: isolationScope(v.id), options: { kind } });
-        if (members) setVectorSelection(v.id, members);
-        else flashNotice('Repeat needs shapes (not steps of a blend or copies of another repeat)', 3000);
-        markDirty();
-      },
-      setRepeatOptions: (patch) => {
-        const v = activeVector();
-        const r = selectedRepeat();
-        if (!v || !r) return;
-        const members = repeatOp(v.id, { kind: 'options', group: r.group.id, patch });
-        if (members) setVectorSelection(v.id, members);
-        markDirty();
-      },
-      repeatCommand: (kind) => {
-        const v = activeVector();
-        const r = selectedRepeat();
-        if (!v || !r) return void flashNotice('Select a repeat first', 2000);
-        if (findLayerMeta(v.id)?.locked) return void flashNotice('The layer is locked', 2000);
-        const sources = new Set(r.ids.filter((id) => !v.paths.find((p) => p.id === id)?.repeatCopy));
-        const members = repeatOp(v.id, { kind, group: r.group.id });
-        if (!members) return;
-        setVectorSelection(v.id, kind === 'release' ? members.filter((i) => sources.has(v.paths[i]?.id ?? '')) : members);
-        flashNotice(kind === 'release' ? 'Repeat released — the copies are gone, the shapes stay grouped' : 'Repeat expanded — the copies are plain shapes now', 2400);
-        markDirty();
-      },
       makeCompound: () => {
         const v = activeVector();
         const sel = selectedNow();
@@ -8540,9 +8406,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = 'rgba(80,160,255,0.95)';
       for (const i of sel) {
-        // A blend's steps (v0.262.0) and a repeat's copies (v0.264.0) are
-        // made, not edited: no box each.
-        if (v.paths[i]?.blendStep || v.paths[i]?.repeatCopy) continue;
+        // A blend's steps (v0.262.0) are made, not edited: no box each.
+        if (v.paths[i]?.blendStep) continue;
         const b = pathSpecsBounds([livePath(v, i)]);
         if (!b) continue;
         const corners = [
@@ -9033,15 +8898,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const activeIsWork = !!activePaths?.length && activePaths.every((sp) => !sp.stroke && !sp.fill);
           // An empty vector layer takes shapes (it is no work path).
           const intoPathLayer = activePaths && activeIsWork === (output === 'path') ? activeId : null;
-          // Symmetry on (v0.264.0): the mirrored copies join it, one undo step.
-          if (intoPathLayer) addWithSymmetry(intoPathLayer, spec);
-          else {
-            const maps = vectorSymmetryMaps();
-            engine.batchHistory(() => {
-              const nid = createPathLayer(spec, output === 'path' ? 'Work path' : undefined);
-              if (nid) for (const m of maps) addPathObject(nid, affinePathSpec(spec, m));
-            });
-          }
+          if (intoPathLayer) addPathObject(intoPathLayer, spec);
+          else createPathLayer(spec, output === 'path' ? 'Work path' : undefined);
           if (output !== 'path') pushRecent(hex);
         }
       }

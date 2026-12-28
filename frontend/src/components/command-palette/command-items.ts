@@ -465,11 +465,6 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:puppet-reset', 'Puppet Warp: Reset pins', 'LAYERS', shapes((a) => a.puppetCommand('reset')), { keywords: ['unwarp', 'puppet'] });
   add('shape:puppet-remove', 'Puppet Warp: Remove', 'LAYERS', shapes((a) => a.puppetCommand('remove')), { keywords: ['remove pins', 'puppet'] });
   add('shape:puppet-expand', 'Puppet Warp: Expand', 'LAYERS', shapes((a) => a.puppetCommand('expand')), { keywords: ['puppet to points', 'bake warp'] });
-  add('shape:repeat-radial', 'Repeat: Radial', 'LAYERS', shapes((a) => a.makeRepeat('radial')), { keywords: ['repeat', 'radial', 'mandala', 'circle copies', 'illustrator'] });
-  add('shape:repeat-grid', 'Repeat: Grid', 'LAYERS', shapes((a) => a.makeRepeat('grid')), { keywords: ['repeat', 'grid', 'tile', 'pattern', 'rows', 'columns'] });
-  add('shape:repeat-mirror', 'Repeat: Mirror', 'LAYERS', shapes((a) => a.makeRepeat('mirror')), { keywords: ['repeat', 'mirror', 'symmetry', 'reflect copy'] });
-  add('shape:repeat-release', 'Release repeat', 'LAYERS', shapes((a) => a.repeatCommand('release')), { keywords: ['unrepeat'] });
-  add('shape:repeat-expand', 'Expand repeat', 'LAYERS', shapes((a) => a.repeatCommand('expand')), { keywords: ['repeat to shapes'] });
   add('shape:compound', 'Make compound path', 'LAYERS', shapes((a) => a.makeCompound()), { shortcut: keyFor('vector-compound'), keywords: ['combine paths', 'holes', 'donut'] });
   add('shape:release-compound', 'Release compound path', 'LAYERS', shapes((a) => a.releaseCompound()), { shortcut: keyFor('vector-release-compound'), keywords: ['split paths'] });
   add('shape:join', 'Join paths', 'LAYERS', shapes((a) => a.join()), { shortcut: keyFor('vector-join'), keywords: ['close path', 'connect paths', 'join ends'] });

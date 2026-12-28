@@ -214,10 +214,6 @@ export interface PathSpec {
    *  ends by `settleBlends`, never edited on its own. Absent = an ordinary
    *  shape; an older version of the app shows it as a plain shape. */
   blendStep?: import('../vector/blend').BlendStepMark;
-  /** A copy of a repeat (v0.264.0, engine/vector/repeat.ts): made from the
-   *  sources by `settleRepeats`, never edited on its own. Absent = an
-   *  ordinary shape; an older version of the app shows it as a plain shape. */
-  repeatCopy?: import('../vector/repeat').RepeatCopyMark;
   /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
   hidden?: boolean;
   /** Locked from the Layers panel: not selectable on the canvas. */
@@ -656,8 +652,6 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     // A blend's step stays a step (v0.263.1: 0.262.0 dropped the mark, so
     // moving a whole blend made every step an end, with new steps between).
     ...(spec.blendStep ? { blendStep: { ...spec.blendStep } } : {}),
-    // A repeat's copy stays a copy (v0.264.0).
-    ...(spec.repeatCopy ? { repeatCopy: { ...spec.repeatCopy } } : {}),
     ...(spec.glue ? { glue: spec.glue.map((g) => ({ ...g })) } : {}),
     // A map keeps the fill rule (a mirror flips every contour's direction,
     // which non-zero does not care about).

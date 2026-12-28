@@ -58,7 +58,6 @@ export const VECTOR_DOCK: readonly { group: string; items: readonly { key: strin
       { key: 'modify:distort', label: 'Distort' },
       { key: 'modify:blend', label: 'Blend' },
       { key: 'modify:puppet', label: 'Puppet Warp' },
-      { key: 'modify:repeat', label: 'Repeat' },
       { key: 'modify:rotate', label: 'Rotate' },
       { key: 'modify:reflect', label: 'Reflect' },
       { key: 'modify:scale', label: 'Scale' },

@@ -163,7 +163,6 @@ export interface DocumentHandler {
   makeClippingMask(id: string, indices: readonly number[], scope?: string | null): number[] | null;
   releaseClippingMask(id: string, indices: readonly number[], scope?: string | null): boolean;
   blendOp(id: string, op: BlendOpArg): number[] | null;
-  repeatOp(id: string, op: RepeatOpArg): number[] | null;
   renameVectorGroup(id: string, groupId: string, name: string): boolean;
   setVectorGroupFlags(id: string, groupId: string, flags: { hidden?: boolean; locked?: boolean }): boolean;
   moveVectorNode(id: string, key: string, target: string, where: 'above' | 'below' | 'inside'): boolean;
@@ -516,12 +515,6 @@ export type BlendOpArg =
   | { kind: 'spine'; group: string; index: number }
   | { kind: 'straight' | 'reverse' | 'release' | 'expand'; group: string };
 export const blendOp = (id: string, op: BlendOpArg): number[] | null => handler?.blendOp(id, op) ?? null;
-/** Repeat (v0.264.0): make one, change its options, release or expand it. */
-export type RepeatOpArg =
-  | { kind: 'make'; indices: readonly number[]; scope?: string | null; options?: Partial<import('../engine/vector/repeat').RepeatOptions> }
-  | { kind: 'options'; group: string; patch: Partial<import('../engine/vector/repeat').RepeatOptions> }
-  | { kind: 'release' | 'expand'; group: string };
-export const repeatOp = (id: string, op: RepeatOpArg): number[] | null => handler?.repeatOp(id, op) ?? null;
 /** Rename a group of shapes (Layers panel). */
 export const renameVectorGroup = (id: string, groupId: string, name: string): boolean => handler?.renameVectorGroup(id, groupId, name) ?? false;
 /** Move a shape or group in a vector layer's tree (Layers panel drag). */
