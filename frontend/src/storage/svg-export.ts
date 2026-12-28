@@ -4,10 +4,11 @@ import { anyArt, anyHeads, hasAppearance, paintsOf } from '../engine/vector/appe
 import { paintGroups } from '../engine/vector/arrowheads';
 import { jumpedShapes } from '../engine/vector/connector-jumps';
 import { geometryOf } from '../engine/vector/live-corners';
-import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
+import { affinePathSpec, type Affine, type PathGradient, type PathPattern, type PathSpec } from '../engine/stroke/bezier-path';
 import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vector/vector-tree';
 import { clipLookup, isolatesShape, vectorSpecBounds, withoutShapeLook } from '../engine/vector/vector-paths';
 import { invertAffine, linearStops } from '../engine/vector/gradient';
+import { hasPattern, patternArt } from '../engine/vector/pattern-fill';
 import { DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isPlainStroke, subpathsToSvgD } from '../engine/vector/vector-paths';
 
 /**
@@ -121,11 +122,33 @@ export function gradientElement(id: string, g: PathGradient): string {
 }
 
 /**
+ * Puts a gradient into the file's `<defs>` and returns its id. Its optional
+ * `pattern` does the same for a pattern fill (v0.266.0); riding on this
+ * callback, it reaches every nested part that can take a gradient.
+ */
+export type DefineGradient = ((g: PathGradient) => string) & { pattern?: (p: PathPattern, color: readonly number[]) => string };
+
+/**
+ * A pattern fill as an SVG `<pattern>` (v0.266.0): one cell in user space,
+ * our transform as its patternTransform, the tile's shapes inside it. SVG
+ * clips each tile to its cell, as we draw it.
+ */
+export function patternElement(id: string, p: PathPattern, color: readonly number[], defineGradient?: DefineGradient): string {
+  const m = p.transform;
+  const mat = [m.a, m.b, m.c, m.d, m.e, m.f].map(num6).join(' ');
+  const body = patternArt(p, color)
+    .map((s) => pathElement(s, defineGradient))
+    .join('');
+  return `<pattern id="${id}" inkscape:label="${escapeXml(p.name)}" patternUnits="userSpaceOnUse" x="0" y="0" width="${num6(p.w)}" height="${num6(p.h)}" patternTransform="matrix(${mat})">${body}</pattern>`;
+}
+
+/**
  * One path object as an SVG `<path>` (fill under stroke, as drawn), or ''.
  * `defineGradient` puts a gradient into the file's `<defs>` and returns its
- * id; without it a gradient fill goes out as its first colour.
+ * id; without it a gradient fill goes out as its first colour (and a
+ * pattern fill, without its `pattern`, likewise).
  */
-export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) => string, defineFilter?: DefineFilter): string {
+export function pathElement(spec: PathSpec, defineGradient?: DefineGradient, defineFilter?: DefineFilter): string {
   // The shape's own opacity and blend mode (v0.260.0): a group around it, so
   // its parts fade and blend as one.
   if (isolatesShape(spec)) {
@@ -173,7 +196,9 @@ export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) =
   const closed = geom.some((s) => s.closed && s.anchors.length >= 3);
   if (spec.fill && spec.fill.opacity > 0 && closed) {
     const g = spec.fill.gradient;
-    a.push(g && defineGradient ? `fill="url(#${defineGradient(g)})"` : `fill="${hexColor(spec.fill.color)}"`, `fill-rule="${spec.fillRule ?? 'evenodd'}"`);
+    const f = spec.fill;
+    const paint = hasPattern(f) && defineGradient?.pattern ? `url(#${defineGradient.pattern(f.pattern, f.color)})` : g && defineGradient ? `url(#${defineGradient(g)})` : hexColor(f.color);
+    a.push(`fill="${paint}"`, `fill-rule="${spec.fillRule ?? 'evenodd'}"`);
     if (spec.fill.opacity < 1) a.push(`fill-opacity="${num(spec.fill.opacity)}"`);
   } else a.push('fill="none"');
   const s = spec.stroke;
@@ -208,9 +233,17 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
   let maskN = 0;
   let layerN = 0;
   let gradN = 0;
-  const defineGradient = (g: PathGradient): string => {
+  const defineGradient: DefineGradient = (g: PathGradient): string => {
     const id = `gradient${++gradN}`;
     defs.push(gradientElement(id, g));
+    return id;
+  };
+  let patN = 0;
+  defineGradient.pattern = (p, color) => {
+    const id = `pattern${++patN}`;
+    // Its gradients go into <defs> first (pushed while it is written).
+    const el = patternElement(id, p, color, defineGradient);
+    defs.push(el);
     return id;
   };
   let filterN = 0;

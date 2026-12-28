@@ -224,8 +224,9 @@ export interface VectorSelectionActions {
   remove(): void;
   /** Point editing on or off for a single selected object. */
   toggleNodes(): void;
-  /** The selection's fill: none, solid, or a linear / radial gradient. */
-  setFillKind(kind: 'none' | 'solid' | 'linear' | 'radial'): void;
+  /** The selection's fill: none, solid, a linear / radial gradient, or a
+   *  pattern (v0.266.0; a new one takes the first built-in). */
+  setFillKind(kind: import('../engine/vector/gradient').FillKind): void;
   /** Gradient aiming on or off for a single selected object. */
   toggleGradient(): void;
   /** Offset Path: a new shape `d` px outside (or inside, d < 0) each selected one. */
@@ -371,6 +372,21 @@ export interface VectorSelectionActions {
   makeArtBrush(kind: import('../engine/vector/art-brush').ArtBrushKind): void;
   /** Take a brush out of the drawing's list (strokes keep their copies). */
   deleteArtBrush(id: string): void;
+  /** Pattern fills (v0.266.0): fill the selection with a built-in or the
+   *  drawing's pattern (each shape keeps its placement if it had one). */
+  setFillPattern(id: string): void;
+  /** Scale (1 = the artwork's size), angle (°) or offset (px) of the
+   *  selection's patterns, one undo step. */
+  setPatternPlacement(patch: Partial<import('../engine/vector/pattern-fill').PatternPlacement>): void;
+  /** The selection's patterns in their own colours or tints of the fill colour. */
+  setPatternColorize(tint: boolean): void;
+  /** New Pattern: the selected shapes become a pattern in the drawing's list,
+   *  `gap` px apart. */
+  makePattern(gap?: number): void;
+  /** Rename one of the drawing's patterns (and the fills that copy it). */
+  renamePattern(id: string, name: string): void;
+  /** Take a pattern out of the drawing's list (fills keep their copies). */
+  deletePattern(id: string): void;
   /** Repeat (v0.264.0): the repeat the selection is in, for its options. */
   repeatInfo(): { group: string; name: string; options: import('../engine/vector/repeat').RepeatOptions; sources: number; copies: number } | null;
   /** Repeat the selected shapes: radial, grid or mirror. */

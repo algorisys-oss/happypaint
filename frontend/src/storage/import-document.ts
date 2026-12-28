@@ -113,6 +113,7 @@ export async function importHappyPaintBlob(blob: Blob, fallbackName = 'Imported'
       symbols: decoded.meta.symbols,
       swatches: decoded.meta.swatches,
       artBrushes: decoded.meta.artBrushes,
+      fillPatterns: decoded.meta.fillPatterns,
       ...(decoded.meta.brushAssets?.length ? { brushAssets: decoded.meta.brushAssets } : {}),
       ...(decoded.meta.fontLinks?.length ? { fontLinks: decoded.meta.fontLinks } : {}),
       ...(decoded.meta.embedFonts === false ? { embedFonts: false as const } : {}),

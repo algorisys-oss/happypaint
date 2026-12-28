@@ -468,6 +468,8 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:art-brush', 'New Art Brush from selection', 'LAYERS', shapes((a) => a.makeArtBrush('art')), { keywords: ['art brush', 'brush from shapes', 'stretch along path', 'illustrator'] });
   add('shape:scatter-brush', 'New Scatter Brush from selection', 'LAYERS', shapes((a) => a.makeArtBrush('scatter')), { keywords: ['scatter brush', 'stamp along path', 'confetti', 'leaves'] });
   add('shape:pattern-brush', 'New Pattern Brush from selection', 'LAYERS', shapes((a) => a.makeArtBrush('pattern')), { keywords: ['pattern brush', 'tile along path', 'chain', 'border'] });
+  add('shape:new-pattern', 'New Pattern from selection', 'LAYERS', shapes((a) => a.makePattern()), { keywords: ['pattern fill', 'pattern swatch', 'tile fill', 'texture fill', 'illustrator'] });
+  add('shape:fill-pattern', 'Fill with pattern', 'LAYERS', shapes((a) => a.setFillKind('pattern')), { keywords: ['pattern fill', 'dots', 'stripes', 'checks', 'tile'] });
   add('shape:repeat-radial', 'Repeat: Radial', 'LAYERS', shapes((a) => a.makeRepeat('radial')), { keywords: ['repeat', 'radial', 'mandala', 'circle copies', 'illustrator'] });
   add('shape:repeat-grid', 'Repeat: Grid', 'LAYERS', shapes((a) => a.makeRepeat('grid')), { keywords: ['repeat', 'grid', 'tile', 'pattern', 'rows', 'columns'] });
   add('shape:repeat-mirror', 'Repeat: Mirror', 'LAYERS', shapes((a) => a.makeRepeat('mirror')), { keywords: ['repeat', 'mirror', 'symmetry', 'reflect copy'] });

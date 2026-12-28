@@ -124,9 +124,34 @@ export interface PathFillStyle {
   /** The whole fill's opacity (a gradient's stops carry their own too). */
   opacity: number;
   gradient?: PathGradient;
+  /** A pattern fill (v0.266.0, engine/vector/pattern-fill.ts): artwork tiled
+   *  across the shape. `color` still holds a colour (what an app that does
+   *  not read patterns shows, and what tints the pattern). */
+  pattern?: PathPattern;
   /** Linked to this global swatch (v0.245.0, engine/vector/global-swatches.ts).
    *  `color` still holds the colour: rendering never reads the link. */
   swatch?: string;
+}
+
+/**
+ * A pattern fill's tile (v0.266.0): plain shapes in *tile space*, inside the
+ * cell [0, w] × [0, h], repeated across the plane by whole multiples of w
+ * and h and placed by `transform` (tile space → document), as SVG's
+ * patternTransform. Each tile is clipped to its cell, as SVG and PDF
+ * patterns are. The shape keeps its own copy (the drawing's pattern list
+ * is only for picking).
+ */
+export interface PathPattern {
+  /** The pattern in the drawing's list (or a built-in) it was copied from. */
+  id: string;
+  name: string;
+  shapes: PathSpec[];
+  w: number;
+  h: number;
+  /** 'tint': the artwork in tints of the fill colour (black becomes the
+   *  fill colour, white stays white). Absent = its own colours. */
+  colorize?: 'tint';
+  transform: Affine;
 }
 
 /** One colour of a gradient, at `offset` 0..1 along it. */
@@ -638,6 +663,8 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     ...(f.gradient
       ? { gradient: { ...f.gradient, transform: composeAffine(m, f.gradient.transform), stops: f.gradient.stops.map((s) => ({ ...s, color: [...s.color] as [number, number, number] })) } }
       : {}),
+    // A pattern rides along the same way (v0.266.0).
+    ...(f.pattern ? { pattern: { ...f.pattern, transform: composeAffine(m, f.pattern.transform) } } : {}),
   });
   return {
     subpaths,

@@ -1,4 +1,5 @@
 import type { Affine, GradientStop, PathGradient, PathSpec, Pt } from '../stroke/bezier-path';
+import type { PatternDef } from './pattern-fill';
 import { geometryBox } from './selection-transform';
 import { sampleStops as sampleResolved, type ResolvedStop } from '../../utils/gradient';
 
@@ -199,11 +200,12 @@ export function linearStops(stops: readonly GradientStop[]): GradientStop[] {
   return out;
 }
 
-export type FillKind = 'none' | 'solid' | 'linear' | 'radial';
+export type FillKind = 'none' | 'solid' | 'linear' | 'radial' | 'pattern';
 
 /** What kind of fill a spec has. */
 export function fillKindOf(spec: PathSpec): FillKind {
   if (!spec.fill) return 'none';
+  if (spec.fill.pattern) return 'pattern';
   return spec.fill.gradient ? spec.fill.gradient.kind : 'solid';
 }
 
@@ -212,14 +214,21 @@ export function fillKindOf(spec: PathSpec): FillKind {
  * A new gradient runs `from` → `to` over the shape's box; switching between
  * linear and radial keeps the colours and places the new kind over the box
  * afresh; Solid keeps the first colour (or takes `from`); None
- * removes the fill. The fill's opacity is kept (a new fill takes the
- * stroke's). Pure.
+ * removes the fill. Pattern (v0.266.0) keeps a pattern the fill has, or
+ * takes `pattern` on the drawing's origin at its own size, in the fill's
+ * colour. The fill's opacity is kept (a new fill takes the stroke's). Pure.
  */
-export function withFillKind(spec: PathSpec, kind: FillKind, from: Rgb3, to: Rgb3): PathSpec {
+export function withFillKind(spec: PathSpec, kind: FillKind, from: Rgb3, to: Rgb3, pattern?: PatternDef): PathSpec {
   const { fill: old, ...rest } = spec;
   if (kind === 'none') return rest;
   const opacity = old?.opacity ?? spec.stroke?.opacity ?? 1;
   if (kind === 'solid') return { ...rest, fill: { color: [...(old?.color ?? from)] as Rgb3, opacity } };
+  if (kind === 'pattern') {
+    if (old?.pattern || !pattern) return spec;
+    const copy = JSON.parse(JSON.stringify(pattern)) as PatternDef;
+    const color = [...(old?.color ?? from)] as Rgb3;
+    return { ...rest, fill: { color, opacity, pattern: { ...copy, transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } } } };
+  }
   const box = geometryBox([spec]) ?? { x: 0, y: 0, width: 1, height: 1 };
   if (old?.gradient) {
     if (old.gradient.kind === kind) return spec;

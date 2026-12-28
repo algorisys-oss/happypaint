@@ -255,6 +255,8 @@ export interface StoredDocMeta {
   swatches?: import('../engine/vector/global-swatches').GlobalSwatch[];
   /** Art, scatter and pattern brushes (v0.265.0; engine/vector/art-brush.ts); additive. */
   artBrushes?: import('../engine/vector/art-brush').StrokeArt[];
+  /** The drawing's fill patterns (v0.266.0). */
+  fillPatterns?: import('../engine/vector/pattern-fill').PatternDef[];
   /** Custom brush tips and grains the drawing's paths (and paper) use, so it
    *  redraws the same where they are not installed (R5, v0.241.26); since
    *  v0.241.27 also the imported fonts its text uses (kind `font`). */

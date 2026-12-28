@@ -209,6 +209,7 @@ import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type
 import { jumpedShapes } from './vector/connector-jumps';
 import { clipLookup, drawVectorSpecs, traceSubpaths, isPlainStroke, isVectorSpec, mergeDamage, vectorSpecBounds, type ClipLookup, type VectorContext } from './vector/vector-paths';
 import { gradientSampler } from './vector/gradient';
+import { hasPattern, sanitizePatternList, type PatternDef } from './vector/pattern-fill';
 import { arrangeObjects, replaceObjects, type ArrangeDir } from './vector/object-ops';
 import { screenToDocument, type Size, type ViewportState } from '../utils/coords';
 import { lodFactor, partialComposite, treeAllowsLod, type StageFrame } from './partial-composite';
@@ -428,6 +429,8 @@ export interface PaintEngineOptions {
   onSwatchesChanged?: (lib: GlobalSwatch[]) => void;
   /** The drawing's art, scatter and pattern brushes changed (v0.265.0). */
   onArtBrushesChanged?: (lib: StrokeArt[]) => void;
+  /** The drawing's fill patterns changed (v0.266.0). */
+  onFillPatternsChanged?: (lib: PatternDef[]) => void;
   /** Called when the document's artboards change (v0.228.0). */
   onArtboardsChanged?: (boards: Artboard[]) => void;
   /**
@@ -4773,6 +4776,7 @@ export class PaintEngine {
       case 'setSymbolLibrary': this.setSymbolLibrary(a.lib as SymbolDef[]); break;
       case 'setGlobalSwatches': this.setGlobalSwatches(a.lib as GlobalSwatch[]); break;
       case 'setArtBrushes': this.setArtBrushes(a.lib as StrokeArt[]); break;
+      case 'setFillPatterns': this.setFillPatterns(a.lib as PatternDef[]); break;
       case 'shiftPaintRegion': this.shiftPaintRegion(a.rect as Rect, a.dx as number, a.dy as number, a.copy as boolean, a.label as string); break;
       case 'airbrush': this.brushEngine.spray(a.n as number); break;
       case 'endStroke': this.endStroke(); break;
@@ -6437,6 +6441,16 @@ export class PaintEngine {
     if (maxX < minX) return;
 
     const rect: Rect = { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+    // A pattern (v0.266.0): the canvas renderer draws the patterned fill (it
+    // clips to the shape), and its pixels are the shade; the coverage stays
+    // the fill's, so an edge pixel is weighted once.
+    if (hasPattern(f)) {
+      const shade = this.patternShade(spec, rect);
+      if (shade) {
+        this.compositeCoverage(layer, rect, (x, y) => cov[(rect.y + y) * w + (rect.x + x)], f.color, f.opacity, shade);
+        return;
+      }
+    }
     // A gradient is sampled at each pixel centre, in document space.
     const shade = f.gradient ? gradientSampler(f.gradient) : null;
     this.compositeCoverage(
@@ -6447,6 +6461,33 @@ export class PaintEngine {
       f.opacity,
       shade ? (x, y) => shade(rect.x + x + 0.5, rect.y + y + 0.5) : undefined,
     );
+  }
+
+  /** A patterned fill's colour per pixel of `rect` (rect-relative, straight
+   *  RGB 0..1 and alpha), drawn by the canvas renderer without the shape's
+   *  clip, so the edge is the coverage's. Null when it cannot be drawn. */
+  private patternShade(spec: PathSpec, rect: Rect): ((x: number, y: number) => [number, number, number, number]) | null {
+    const f = spec.fill;
+    if (!hasPattern(f)) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    // The whole rect as the shape: the pattern fills it all, and the fill's
+    // own coverage cuts it to the shape.
+    const r = { x: rect.x - 1, y: rect.y - 1, w: rect.width + 2, h: rect.height + 2 };
+    const box: PathSpec = {
+      subpaths: [{ closed: true, anchors: [{ x: r.x, y: r.y, kind: 'corner' }, { x: r.x + r.w, y: r.y, kind: 'corner' }, { x: r.x + r.w, y: r.y + r.h, kind: 'corner' }, { x: r.x, y: r.y + r.h, kind: 'corner' }] }],
+      fill: { ...f, opacity: 1 },
+    };
+    ctx.setTransform(1, 0, 0, 1, -rect.x, -rect.y);
+    drawVectorSpecs(ctx as unknown as VectorContext, [box], 'all');
+    const data = ctx.getImageData(0, 0, rect.width, rect.height).data;
+    return (x, y) => {
+      const i = (y * rect.width + x) * 4;
+      return [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255, data[i + 3] / 255];
+    };
   }
 
   /**
@@ -11411,6 +11452,52 @@ export class PaintEngine {
   /** The brushes in their stored form; undefined when there are none. */
   artBrushesForSave(): StrokeArt[] | undefined {
     return this.artLib.length ? this.artBrushes() : undefined;
+  }
+
+  // ── Fill patterns (v0.266.0; engine/vector/pattern-fill.ts) ──
+  // The drawing's own patterns, for picking. A fill that uses one keeps its
+  // own copy, so this list never affects how anything draws.
+  private patternLib: PatternDef[] = [];
+
+  /** The drawing's patterns (copies). */
+  fillPatterns(): PatternDef[] {
+    return JSON.parse(JSON.stringify(this.patternLib)) as PatternDef[];
+  }
+
+  private fillPatternsChanged(): void {
+    this.options.onFillPatternsChanged?.(this.fillPatterns());
+  }
+
+  /** Replace the list as one undo step (recorded for replay). */
+  setFillPatterns(next: readonly PatternDef[], label = 'Patterns'): void {
+    const before = this.patternLib;
+    const after = sanitizePatternList(next);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.record('setFillPatterns', { lib: after });
+    this.patternLib = after;
+    this.history.push({
+      bytes: JSON.stringify(after).length + JSON.stringify(before).length,
+      undo: () => {
+        this.patternLib = before;
+        this.fillPatternsChanged();
+      },
+      redo: () => {
+        this.patternLib = after;
+        this.fillPatternsChanged();
+      },
+    }, label);
+    this.fillPatternsChanged();
+  }
+
+  /** Restore a document's patterns (no undo step). */
+  loadFillPatterns(stored: unknown): void {
+    this.patternLib = sanitizePatternList(stored);
+    this.fillPatternsChanged();
+  }
+
+  /** The patterns in their stored form; undefined when there are none. */
+  fillPatternsForSave(): PatternDef[] | undefined {
+    return this.patternLib.length ? this.fillPatterns() : undefined;
   }
 
   // ── Saved selections (v0.194.0; Photoshop's Select › Save / Load Selection) ──

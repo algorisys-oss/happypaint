@@ -8,10 +8,13 @@ import { envelopeOf } from './envelope';
 import { puppetOf } from './puppet';
 import { roughenPad, shadowOf, withoutShadow, type ShadowEffect } from './effects';
 import { linearStops, periodicStops } from './gradient';
+import { hasPattern, MAX_PATTERN_DRAWS, patternArt, tileRange, tileTransform } from './pattern-fill';
+import { geometryBox } from './selection-transform';
 import {
   segmentControls,
   type PathFillStyle,
   type PathGradient,
+  type PathPattern,
   type PathSpec,
   type PathStrokeStyle,
   type StrokeCap,
@@ -265,6 +268,44 @@ function fillGradient(ctx: VectorContext, fill: PathFillStyle & { gradient: Path
   ctx.fillStyle = cg;
   if (ctx.globalAlpha !== undefined) ctx.globalAlpha = ctx.globalAlpha * fill.opacity;
   ctx.fill(rule);
+  ctx.restore();
+  return true;
+}
+
+/**
+ * Fill the current path with a pattern (v0.266.0): clipped to the path, each
+ * tile that can touch the shape drawn under its own map and clipped to its
+ * cell. False when the context cannot (no clip / transform) or the pattern
+ * is too fine to draw tile by tile; the caller then fills with its colour.
+ */
+function fillPattern(ctx: VectorContext, spec: PathSpec, fill: PathFillStyle & { pattern: PathPattern }, rule: 'nonzero' | 'evenodd'): boolean {
+  if (!ctx.save || !ctx.restore || !ctx.transform || !ctx.clip) return false;
+  const p = fill.pattern;
+  const box = geometryBox([spec]);
+  const art = patternArt(p, fill.color);
+  const r = box && art.length ? tileRange(p, box) : null;
+  if (!r || r.count * art.length > MAX_PATTERN_DRAWS) return false;
+  ctx.save();
+  ctx.clip(rule);
+  if (ctx.globalAlpha !== undefined) ctx.globalAlpha = ctx.globalAlpha * fill.opacity;
+  for (let j = r.j0; j <= r.j1; j++) {
+    for (let i = r.i0; i <= r.i1; i++) {
+      const m = tileTransform(p, i, j);
+      ctx.save();
+      ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(p.w, 0);
+      ctx.lineTo(p.w, p.h);
+      ctx.lineTo(0, p.h);
+      ctx.closePath();
+      ctx.clip('nonzero');
+      // The art is plain single-paint shapes (no nested pattern): drawPaint
+      // draws each as a fill and a line.
+      for (const shape of art) drawPaint(ctx, shape, 'all');
+      ctx.restore();
+    }
+  }
   ctx.restore();
   return true;
 }
@@ -563,7 +604,8 @@ function drawPaint(ctx: VectorContext, spec: PathSpec, parts: 'all' | 'stroke'):
       traceSubpaths(ctx, closed);
       const f = spec.fill;
       const rule = spec.fillRule ?? 'evenodd';
-      if (!f.gradient || !fillGradient(ctx, { ...f, gradient: f.gradient }, rule)) {
+      const drawn = hasPattern(f) && parts === 'all' ? fillPattern(ctx, spec, f, rule) : !!f.gradient && fillGradient(ctx, { ...f, gradient: f.gradient }, rule);
+      if (!drawn) {
         ctx.fillStyle = parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(f.color, f.opacity);
         ctx.fill(rule);
       }

@@ -20,6 +20,7 @@ import { roughenOf, shadowOf, withoutShadow } from './effects';
 import { bakeCorners } from './live-corners';
 import { hasHeads, headedParts } from './arrowheads';
 import { artParts, hasArt } from './art-brush';
+import { anyPattern } from './pattern-fill';
 
 export type AppearanceEntry =
   | { kind: 'fill'; fill: PathFillStyle; hidden?: boolean }
@@ -184,9 +185,10 @@ export function expandAppearance(spec: PathSpec): PathSpec[] {
     });
 }
 
-/** Whether Expand Appearance changes the shape (a stack or a roughen). */
+/** Whether Expand Appearance changes the shape (a stack or a roughen; a
+ *  pattern fill, v0.266.0, expands in `pattern-expand.ts`). */
 export function canExpand(spec: PathSpec): boolean {
-  return hasAppearance(spec) || !!roughenOf(spec) || anyHeads(spec) || anyArt(spec);
+  return hasAppearance(spec) || !!roughenOf(spec) || anyHeads(spec) || anyArt(spec) || anyPattern(spec);
 }
 
 /** Does any stroke of the shape draw a brush's artwork (v0.265.0)? */
@@ -196,5 +198,5 @@ export function anyArt(spec: PathSpec): boolean {
 
 /** Whether Expand Appearance drops the shape's drop shadow (it has a stack). */
 export function expandDropsShadow(spec: PathSpec): boolean {
-  return (hasAppearance(spec) || anyHeads(spec) || anyArt(spec)) && !!shadowOf(spec);
+  return (hasAppearance(spec) || anyHeads(spec) || anyArt(spec) || anyPattern(spec)) && !!shadowOf(spec);
 }

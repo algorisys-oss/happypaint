@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.266.0](0.266.0.md) — Pattern fills for vector shapes: 8 built-ins, your own from selected shapes, scale / angle / offset, SVG <pattern> export (vector Phase 3, part 5b)
 - [0.265.0](0.265.0.md) — Art, scatter and pattern brushes for plain vector lines: 8 built-ins, your own from selected shapes, Brush options (vector Phase 3, part 5)
 - [0.264.0](0.264.0.md) — Repeat (radial, grid, mirror) for vector shapes, live; Symmetry now mirrors new shapes on vector layers (vector Phase 3, part 4); fix: duplicating a blend makes a second blend
 - [0.263.1](0.263.1.md) — Fix: moving, resizing or turning a whole blend no longer turns its steps into new ends

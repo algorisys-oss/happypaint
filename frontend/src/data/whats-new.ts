@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.266.0',
+    date: '2026-12-28',
+    title: 'Pattern fills',
+    items: [
+      'New: Fill: Pattern for vector shapes. Fill a shape with dots, polka dots, stripes, checks, a grid, crosshatching, waves or bricks, in your fill colour.',
+      'Pattern options (the ··· beside the list): scale, turn and slide the pattern inside the shape, or keep the artwork\'s own colours. Moving or resizing the shape takes the pattern with it.',
+      'Make your own: select shapes, then New Pattern in the shape menu. It is saved with the drawing, and exports to SVG as a real pattern.',
+    ],
+  },
+  {
     version: '0.265.0',
     date: '2026-12-28',
     title: 'Art, scatter and pattern brushes',

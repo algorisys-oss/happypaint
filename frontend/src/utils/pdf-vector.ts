@@ -7,6 +7,8 @@ import { geometryOf } from '../engine/vector/live-corners';
 import type { GradientStop, PathGradient, PathSpec } from '../engine/stroke/bezier-path';
 import { segmentControls } from '../engine/stroke/bezier-path';
 import { linearStops, periodicStops } from '../engine/vector/gradient';
+import { hasPattern, patternTiles } from '../engine/vector/pattern-fill';
+import { geometryBox } from '../engine/vector/selection-transform';
 import { clipLookup, DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isolatesShape, withoutShapeLook } from '../engine/vector/vector-paths';
 import { clipInfo, type VectorNode } from '../engine/vector/vector-tree';
 import type { FontkitFont, FontkitGlyph } from 'fontkit';
@@ -366,7 +368,32 @@ class PageWriter {
       return;
     }
     const f = spec.fill;
-    if (f && f.opacity > 0) {
+    // A pattern fill (v0.266.0): clipped to the shape, each tile clipped to
+    // its cell and its shapes drawn as paths; a translucent fill is one
+    // transparency group, so overlapping tiles do not show darker. Too fine
+    // a pattern to write tile by tile falls through to its colour.
+    const box = hasPattern(f) && f.opacity > 0 ? geometryBox([spec]) : null;
+    const tiles = box && hasPattern(f) ? patternTiles(f, box) : null;
+    const clipPath = tiles ? this.pathOps(spec, true) : '';
+    if (tiles && clipPath) {
+      const draw = async (c: Content): Promise<void> => {
+        c.ops.push('q', clipPath, spec.fillRule === 'nonzero' ? 'W n' : 'W* n');
+        for (const t of tiles) {
+          const cell = this.pathOps({ subpaths: [{ closed: true, anchors: t.cell.map((p) => ({ x: p.x, y: p.y, kind: 'corner' as const })) }] }, true);
+          c.ops.push('q', cell, 'W n');
+          for (const shape of t.shapes) await this.drawSpec(c, shape);
+          c.ops.push('Q');
+        }
+        c.ops.push('Q');
+      };
+      if (f!.opacity < 1) {
+        const form = await this.group(draw);
+        const gs = this.gsState(out, `/ca ${pdfNum(f!.opacity)} /CA ${pdfNum(f!.opacity)}`);
+        const name = this.name('F');
+        out.xobjects.set(name, form);
+        out.ops.push(`q /${gs} gs /${name} Do Q`);
+      } else await draw(out);
+    } else if (f && f.opacity > 0) {
       const path = this.pathOps(spec, true);
       if (path) {
         const op = spec.fillRule === 'nonzero' ? 'f' : 'f*';

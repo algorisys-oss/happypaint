@@ -99,7 +99,12 @@ export function sanitizeArt(raw: unknown): StrokeArt | null {
     // Art shapes are single-paint and plain: no nested brushes or marks.
     const { stroke, fill, fillRule } = spec;
     const out: PathSpec = { subpaths: spec.subpaths };
-    if (fill) out.fill = fill;
+    // No pattern fills inside a brush (v0.266.0): one level of artwork.
+    if (fill) {
+      const { pattern: _p, ...plainFill } = fill;
+      void _p;
+      out.fill = plainFill;
+    }
     if (stroke) {
       const { art: _a, startHead: _s, endHead: _e, widths: _w, brush: _b, swatch: _sw, ...rest } = stroke;
       void _a;
@@ -151,7 +156,7 @@ export function sanitizeArtList(raw: unknown): StrokeArt[] {
 }
 
 /** The outline box of shapes, with half of each stroke's width. */
-function shapesBox(specs: readonly PathSpec[]): { x: number; y: number; w: number; h: number } | null {
+export function shapesBox(specs: readonly PathSpec[]): { x: number; y: number; w: number; h: number } | null {
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -286,7 +291,8 @@ const tint = (c: readonly number[], to: Rgb): Rgb => {
   return [to[0] + (1 - to[0]) * L, to[1] + (1 - to[1]) * L, to[2] + (1 - to[2]) * L];
 };
 
-function recolour(spec: PathSpec, to: Rgb): PathSpec {
+/** A shape in tints of `to` (black → `to`, white stays white). */
+export function recolour(spec: PathSpec, to: Rgb): PathSpec {
   const out: PathSpec = { ...spec };
   if (spec.fill) {
     out.fill = { ...spec.fill, color: tint(spec.fill.color, to) };

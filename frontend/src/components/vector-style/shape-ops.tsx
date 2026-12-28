@@ -10,7 +10,7 @@ import { setAppearancePanelOpen } from '../../state/appearance-store';
 import { globalSwatches, setSwatchesPanelOpen } from '../../state/swatch-store';
 import { LockBadge } from '../licence-dialog/lock-badge';
 import { keyFor } from '../menu-bar/menu-model';
-import { ArtBrushIcon, BlendIcon, PuppetIcon, RepeatIcon } from '../toolbar/vector-icons';
+import { ArtBrushIcon, BlendIcon, PatternIcon, PuppetIcon, RepeatIcon } from '../toolbar/vector-icons';
 import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
@@ -121,6 +121,9 @@ export const ShapeOpsMenu: Component = () => {
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-pattern-brush" title="The selected shapes become a tile repeated along a line" onClick={run(() => vectorSelectionActions()?.makeArtBrush('pattern'))}>
               <ArtBrushIcon size={ICON} /> New Pattern Brush
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-new-pattern" title="The selected shapes become a fill pattern, tiled across a shape (Fill: Pattern)" onClick={run(() => vectorSelectionActions()?.makePattern())}>
+              <PatternIcon size={ICON} /> New Pattern
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-repeat-radial" onClick={run(() => vectorSelectionActions()?.makeRepeat('radial'))}>
               <RepeatIcon size={ICON} /> Repeat: Radial

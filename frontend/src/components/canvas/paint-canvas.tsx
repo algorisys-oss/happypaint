@@ -34,6 +34,10 @@ import { deleteSymbol, libraryMaster, nextSymbolName, renameSymbol, symbolEntrie
 import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from '../../state/symbol-store';
 import { setGlobalSwatchesView } from '../../state/swatch-store';
 import { setArtBrushesView, setSelectedArtView } from '../../state/art-brush-store';
+import { setPatternsView, setSelectedPatternView } from '../../state/pattern-store';
+import { hasPattern, patternFromShapes, withPatternFill, withPlacement } from '../../engine/vector/pattern-fill';
+import { expandPatternFill } from '../../engine/vector/pattern-expand';
+import { PATTERN_PRESETS, patternPreset } from '../../engine/vector/pattern-presets';
 import { collectColors, remapColors } from '../../engine/vector/recolor-artwork';
 import { cleanWidths, locateOnStroke, pointAlong, removeWidthPoint, setWidthPoint, widthAt, withWidths, WIDTH_PROFILES } from '../../engine/vector/stroke-width';
 import { allCorners, bakeCorners, centreDistance, cornerInfo, geometryOf, radiusAtDistance, setCornerRadius, type CornerInfo } from '../../engine/vector/live-corners';
@@ -441,6 +445,8 @@ interface PaintCanvasProps {
   swatches?: import('../../engine/vector/global-swatches').GlobalSwatch[];
   /** The drawing's art, scatter and pattern brushes (v0.265.0). */
   artBrushes?: import('../../engine/vector/art-brush').StrokeArt[];
+  /** The drawing's fill patterns (v0.266.0). */
+  fillPatterns?: import('../../engine/vector/pattern-fill').PatternDef[];
   /** Whether the drawing carries its fonts (R5; false = off). */
   embedFonts?: boolean;
   /** Fired after a canvas resize so the editor can reflow its size props. */
@@ -1371,6 +1377,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         if (!restoringSavedSelections) scheduleSave();
       },
+      onFillPatternsChanged: (lib) => {
+        setPatternsView(lib);
+        markDirty();
+        if (!restoringSavedSelections) scheduleSave();
+      },
       onArtboardsChanged: (boards) => {
         setArtboardList(boards);
         markDirty();
@@ -1414,6 +1425,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     engine.loadSymbols(props.symbols);
     engine.loadSwatches(props.swatches);
     engine.loadArtBrushes(props.artBrushes);
+    engine.loadFillPatterns(props.fillPatterns);
     // Paths saved before v0.241.26 keep their brush from now on (R5); saved
     // once the save machinery is up (below).
     const frozenPaths = engine.freezePathBrushes();
@@ -2715,6 +2727,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             symbols: engine.symbolsForSave(),
             swatches: engine.swatchesForSave(),
             artBrushes: engine.artBrushesForSave(),
+            fillPatterns: engine.fillPatternsForSave(),
             ...drawingAssetsForSave(),
             psd: stored?.psd ?? undefined,
             // Not stored yet ⇒ the drawing was made in this session, by this version.
@@ -3133,6 +3146,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             symbols: engine.symbolsForSave(),
             swatches: engine.swatchesForSave(),
             artBrushes: engine.artBrushesForSave(),
+            fillPatterns: engine.fillPatternsForSave(),
             ...drawingAssetsForSave(),
             workspace: captureWorkspace(),
           },
@@ -7196,8 +7210,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       setFillKind: (kind) => {
         const from = hexToRgb01(currentHex());
         const to = hexToRgb01(backgroundHex());
-        editVSelection((spec) => withFillKind(spec, kind, from, to));
-        if (kind === 'none' || kind === 'solid') endGradientEdit();
+        // A new pattern fill takes the first built-in (v0.266.0).
+        editVSelection((spec) => withFillKind(spec, kind, from, to, PATTERN_PRESETS[0]));
+        if (kind === 'none' || kind === 'solid' || kind === 'pattern') endGradientEdit();
       },
       offsetPath: (d) => {
         const v = activeVector();
@@ -7760,6 +7775,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const added: number[] = [];
         let changed = false;
         let droppedShadow = false;
+        let tooFine = false;
+        let failed = false;
         v.paths.forEach((p, i) => {
           const spec = JSON.parse(JSON.stringify(p)) as PathSpec;
           if (!picked.has(i) || !canExpand(spec)) {
@@ -7767,16 +7784,35 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             out.push(spec);
             return;
           }
-          changed = true;
           if (expandDropsShadow(spec)) droppedShadow = true;
-          for (const s of expandAppearance(spec)) added.push(out.push(s) - 1);
+          // A pattern fill (v0.266.0) becomes its tiles' shapes, cut to the shape.
+          const parts: PathSpec[] = [];
+          let fine = true;
+          for (const s of expandAppearance(spec)) {
+            const r = expandPatternFill(s);
+            if (!r) parts.push(s);
+            else if (r.tooMany) fine = false;
+            else {
+              failed ||= r.failed;
+              parts.push(...r.specs);
+            }
+          }
+          if (!fine) {
+            tooFine = true;
+            added.push(out.push(spec) - 1);
+            return;
+          }
+          changed = true;
+          for (const s of parts) added.push(out.push(s) - 1);
         });
-        if (!changed) return void flashNotice('No extra fills, strokes or roughen to expand', 2400);
+        if (!changed) return void flashNotice(tooFine ? 'The pattern is too fine to expand — scale it up first' : 'No extra fills, strokes or roughen to expand', 2600);
         endNodeEdit();
         endGradientEdit();
         if (setPathObjects(v.id, out)) setVectorSelection(v.id, added);
         markDirty();
         if (droppedShadow) flashNotice('Expanded. The drop shadow cannot be a shape and was removed (undo to keep it)', 3600);
+        else if (tooFine) flashNotice('Expanded — a pattern too fine to expand was left as it is', 3200);
+        else if (failed) flashNotice('Expanded — some pattern pieces could not be cut and were left out', 3200);
       },
       // ── Live corners (v0.247.0) ──
       cornerRadius: () => {
@@ -8136,6 +8172,64 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         flashNotice(`Made “${art.name}” — draw a line with it, or pick it in Brush for a selected line`, 3200);
         markDirty();
       },
+      setFillPattern: (id) => {
+        const def = patternPreset(id) ?? engine.fillPatterns().find((p) => p.id === id);
+        if (!def) return;
+        const from = hexToRgb01(currentHex());
+        editVSelection((spec) => withPatternFill(spec, def, from));
+        endGradientEdit();
+      },
+      setPatternPlacement: (patch) => {
+        editVSelection((spec) => (hasPattern(spec.fill) ? { ...spec, fill: withPlacement(spec.fill, patch) } : spec));
+      },
+      setPatternColorize: (tintOn) => {
+        editVSelection((spec) => {
+          const f = spec.fill;
+          if (!hasPattern(f)) return spec;
+          const { colorize: _c, ...rest } = f.pattern;
+          void _c;
+          return { ...spec, fill: { ...f, pattern: tintOn ? { ...rest, colorize: 'tint' } : rest } };
+        });
+      },
+      makePattern: (gap = 0) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select the artwork for the pattern first', 2400);
+        // The shapes as drawn, each paint its own part, as for a brush.
+        const parts = sel.flatMap((i) => {
+          const spec = v.paths[i];
+          if (!spec || spec.hidden) return [];
+          return paintsOf(bakeCorners(spec)).filter((p) => p.fill || p.stroke?.kind === 'plain');
+        });
+        const lib = engine.fillPatterns();
+        let n = 1;
+        while (lib.some((b) => b.name === `Pattern ${n}`)) n++;
+        const def = patternFromShapes(parts, `Pattern ${n}`, `p-${Math.random().toString(36).slice(2, 10)}`, gap);
+        if (!def) return void flashNotice('A pattern needs shapes with a fill or a plain stroke', 2600);
+        engine.setFillPatterns([...lib, def], 'New Pattern');
+        flashNotice(`Made “${def.name}” — pick it in Fill: Pattern for a selected shape`, 3200);
+        markDirty();
+      },
+      renamePattern: (id, name) => {
+        const clean = name.trim().slice(0, 64);
+        const lib = engine.fillPatterns();
+        if (!clean || !lib.some((p) => p.id === id)) return;
+        const sel = selectedNow();
+        engine.batchHistory(() => {
+          if (sel.length) {
+            editVSelection((spec) => (hasPattern(spec.fill) && spec.fill.pattern.id === id ? { ...spec, fill: { ...spec.fill, pattern: { ...spec.fill.pattern, name: clean } } } : spec));
+          }
+          engine.setFillPatterns(lib.map((p) => (p.id === id ? { ...p, name: clean } : p)), 'Rename Pattern');
+        }, 'Rename Pattern');
+        markDirty();
+      },
+      deletePattern: (id) => {
+        const lib = engine.fillPatterns();
+        if (!lib.some((p) => p.id === id)) return;
+        engine.setFillPatterns(lib.filter((p) => p.id !== id), 'Delete Pattern');
+        flashNotice('Pattern deleted — shapes filled with it keep their copy', 2400);
+        markDirty();
+      },
       deleteArtBrush: (id) => {
         const lib = engine.artBrushes();
         if (!lib.some((b) => b.id === id)) return;
@@ -8240,6 +8334,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         (style) => {
           if (style) loadVectorStyle(JSON.parse(style));
         },
+      ),
+    );
+    // The first selected shape's fill pattern, for the Fill pickers (v0.266.0).
+    createEffect(
+      on(
+        () => {
+          const sel = vectorSelection();
+          const v = activeVector();
+          const f = sel && v && sel.layerId === v.id && toolState.tool === 'vselect' ? v.paths[sel.indices[0]]?.fill : undefined;
+          return hasPattern(f) ? JSON.stringify(f.pattern) : '';
+        },
+        (p) => setSelectedPatternView(p ? JSON.parse(p) : null),
       ),
     );
     // The first selected shape's brush, for the bar's Brush options (v0.265.0).

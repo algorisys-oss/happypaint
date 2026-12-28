@@ -97,6 +97,8 @@ export function clonePathSpec(spec: PathSpec): PathSpec {
       out.fill.gradient = { ...g, transform: { ...g.transform }, stops: g.stops.map((s) => ({ ...s, color: [...s.color] })) };
       if (g.focal) out.fill.gradient.focal = { ...g.focal };
     }
+    // A pattern's artwork and placement are copied too (v0.266.0).
+    if (spec.fill.pattern) out.fill.pattern = JSON.parse(JSON.stringify(spec.fill.pattern)) as NonNullable<PathSpec['fill']>['pattern'];
   }
   if (spec.symbol) out.symbol = { ...spec.symbol, transform: { ...spec.symbol.transform } };
   // A clone is the same shape (an undo snapshot, a transform): it keeps its
@@ -161,6 +163,8 @@ export function translateObjectSpecs(specs: ObjectSpecs, dx: number, dy: number)
       // Gradient and symbol placements are document-space maps: they move too.
       const g = copy.fill?.gradient;
       if (g) g.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, g.transform);
+      const pat = copy.fill?.pattern;
+      if (pat) pat.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, pat.transform);
       if (copy.symbol) copy.symbol.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, copy.symbol.transform);
       return copy;
     });
@@ -216,6 +220,8 @@ export function scaleObjectSpecs(specs: ObjectSpecs, sx: number, sy: number): Ob
       const m = { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 };
       const g = copy.fill?.gradient;
       if (g) g.transform = composeAffine(m, g.transform);
+      const pat = copy.fill?.pattern;
+      if (pat) pat.transform = composeAffine(m, pat.transform);
       if (copy.symbol) copy.symbol.transform = composeAffine(m, copy.symbol.transform);
       return copy;
     });

@@ -14,6 +14,7 @@ import { cutModeLayer, gradientEditTarget, liveVectorSelection, nodeEditTarget, 
 import { LABEL_SIZE_DEFAULT, LABEL_SIZE_MAX, LABEL_SIZE_MIN } from '../../state/connector-label-action';
 import ShapesIcon from 'lucide-solid/icons/shapes';
 import { fillKindOf, type FillKind } from '../../engine/vector/gradient';
+import { PatternFillControls } from '../vector-style/pattern-fill-controls';
 import SplinePointer from 'lucide-solid/icons/spline-pointer';
 import SquaresUnite from 'lucide-solid/icons/squares-unite';
 import SquaresSubtract from 'lucide-solid/icons/squares-subtract';
@@ -3114,7 +3115,7 @@ const Toolbar: Component<{
                       class="brush-panel__select"
                       data-testid="vselect-fill-kind"
                       aria-label="Fill"
-                      title="Fill — none, a solid colour, or a gradient (a new gradient runs foreground → background across the shape)"
+                      title="Fill — none, a solid colour, a gradient (a new gradient runs foreground → background across the shape), or a pattern tiled across the shape"
                       value={vselFillKind()}
                       onChange={(e) => vectorSelectionActions()?.setFillKind(e.currentTarget.value as FillKind)}
                     >
@@ -3122,7 +3123,11 @@ const Toolbar: Component<{
                       <option value="solid">Fill: Solid</option>
                       <option value="linear">Fill: Linear</option>
                       <option value="radial">Fill: Radial</option>
+                      <option value="pattern">Fill: Pattern</option>
                     </select>
+                    <Show when={vselFillKind() === 'pattern'}>
+                      <PatternFillControls testPrefix="vselect-fill" />
+                    </Show>
                     <Show when={vselCount() === 1 && (vselFillKind() === 'linear' || vselFillKind() === 'radial')}>
                       <button
                         class="button button--icon"

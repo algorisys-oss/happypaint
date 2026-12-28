@@ -103,6 +103,20 @@ export function ArtBrushIcon(props: IconProps) {
   );
 }
 
+/** Pattern fill (v0.266.0): a rounded square holding a grid of dots. */
+export function PatternIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="3" />
+      <circle cx="8.5" cy="8.5" r="1.3" fill="currentColor" />
+      <circle cx="15.5" cy="8.5" r="1.3" fill="currentColor" />
+      <circle cx="8.5" cy="15.5" r="1.3" fill="currentColor" />
+      <circle cx="15.5" cy="15.5" r="1.3" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.3" fill="currentColor" />
+    </Svg>
+  );
+}
+
 /** Distort (v0.261.0): a grid bent out of square, with corner points. */
 export function DistortIcon(props: IconProps) {
   return (

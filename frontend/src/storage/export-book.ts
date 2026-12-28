@@ -60,6 +60,7 @@ export async function exportBook(
         symbols: meta.symbols,
         swatches: meta.swatches,
         artBrushes: meta.artBrushes,
+        fillPatterns: meta.fillPatterns,
         brushAssets: meta.brushAssets,
         fontLinks: meta.fontLinks,
         embedFonts: meta.embedFonts,

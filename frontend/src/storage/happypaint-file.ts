@@ -186,6 +186,8 @@ export interface HappyPaintMeta {
   swatches?: import('../engine/vector/global-swatches').GlobalSwatch[];
   /** The drawing's art, scatter and pattern brushes (v0.265.0); additive JSON. */
   artBrushes?: import('../engine/vector/art-brush').StrokeArt[];
+  /** The drawing's fill patterns (v0.266.0); additive JSON. A fill keeps its own copy. */
+  fillPatterns?: import('../engine/vector/pattern-fill').PatternDef[];
   /** Custom brush tips and grains (R5, v0.241.26) and fonts (v0.241.27) the drawing uses. */
   brushAssets?: import('./document-db').StoredAsset[];
   /** Stylesheet fonts its text uses (v0.241.27). */
@@ -338,6 +340,8 @@ interface Manifest {
     swatches?: import('../engine/vector/global-swatches').GlobalSwatch[];
     /** Art, scatter and pattern brushes (v0.265.0); additive JSON. */
     artBrushes?: import('../engine/vector/art-brush').StrokeArt[];
+    /** Fill patterns (v0.266.0); additive JSON. */
+    fillPatterns?: import('../engine/vector/pattern-fill').PatternDef[];
     /** Custom brush tips and grains, one chunk each (R5, v0.241.26; additive:
      *  an older reader ignores them and its paths redraw as they did there). */
     assets?: { kind: 'tip' | 'grain' | 'font'; id: string; name?: string; sha256?: string; chunk: ManifestChunk }[];
@@ -545,7 +549,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, pigmentModel: meta.pigmentModel === 2 ? 2 : undefined, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols, swatches: meta.swatches, artBrushes: meta.artBrushes,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, pigmentModel: meta.pigmentModel === 2 ? 2 : undefined, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols, swatches: meta.swatches, artBrushes: meta.artBrushes, fillPatterns: meta.fillPatterns,
       ...(meta.brushAssets?.length
         ? { assets: meta.brushAssets.map((a) => ({ kind: a.kind, id: a.id, ...(a.name ? { name: a.name } : {}), ...(a.sha256 ? { sha256: a.sha256 } : {}), chunk: push(a.data) })) }
         : {}),
@@ -807,7 +811,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth ?? depthBeforeSelector(manifest.app), paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, pigmentModel: d.pigmentModel === 2 ? 2 : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined, swatches: Array.isArray(d.swatches) ? d.swatches : undefined, artBrushes: Array.isArray(d.artBrushes) ? d.artBrushes : undefined,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth ?? depthBeforeSelector(manifest.app), paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, pigmentModel: d.pigmentModel === 2 ? 2 : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined, swatches: Array.isArray(d.swatches) ? d.swatches : undefined, artBrushes: Array.isArray(d.artBrushes) ? d.artBrushes : undefined, fillPatterns: Array.isArray(d.fillPatterns) ? d.fillPatterns : undefined,
       ...(Array.isArray(d.assets) ? { brushAssets: readAssets(d.assets) } : {}),
       ...(Array.isArray(d.fontLinks) ? { fontLinks: readFontLinks(d.fontLinks) } : {}),
       ...(d.embedFonts === false ? { embedFonts: false as const } : {}),

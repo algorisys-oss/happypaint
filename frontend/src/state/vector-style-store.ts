@@ -359,6 +359,7 @@ export function recolorSpec(
     out.stroke = { ...rest, color: [...stroke] as [number, number, number] };
   }
   if (fill === null) delete out.fill;
-  else if (fill) out.fill = { color: [...fill] as [number, number, number], opacity: spec.fill?.opacity ?? spec.stroke?.opacity ?? 1 };
+  // A pattern fill keeps its pattern (v0.266.0): the new colour tints it.
+  else if (fill) out.fill = { color: [...fill] as [number, number, number], opacity: spec.fill?.opacity ?? spec.stroke?.opacity ?? 1, ...(spec.fill?.pattern ? { pattern: spec.fill.pattern } : {}) };
   return out;
 }
