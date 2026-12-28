@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.264.0](0.264.0.md) — Repeat (radial, grid, mirror) for vector shapes, live; Symmetry now mirrors new shapes on vector layers (vector Phase 3, part 4); fix: duplicating a blend makes a second blend
+- [0.263.1](0.263.1.md) — Fix: moving, resizing or turning a whole blend no longer turns its steps into new ends
 - [0.263.0](0.263.0.md) — Puppet Warp for vector shapes: pins on a shape, dragged to bend it like rubber, a live effect (vector Phase 3, part 3)
 - [0.262.0](0.262.0.md) — Blend vector shapes: live in-betweens with steps, distance or smooth colour, along a spine (vector Phase 3, part 2)
 - [0.261.0](0.261.0.md) — Distort vector shapes: Free distort, Perspective and Mesh, live and editable (vector Phase 3, part 1)

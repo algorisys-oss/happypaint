@@ -23,6 +23,24 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.264.0',
+    date: '2026-12-28',
+    title: 'Repeat, and Symmetry on vector layers',
+    items: [
+      'New: Repeat in the vector Modify group. Select shapes and tap Radial, Grid or Mirror: live copies round a circle, in rows and columns, or mirrored. Change the count, radius or gaps any time, and edit a shape: every copy follows.',
+      'Symmetry now works on vector layers: with it on, each new shape, Pencil stroke and Pen path gets its mirrored copies (vertical, horizontal, four-way or radial), undone in one step.',
+      'Fixed: Alt-dragging or pasting a whole blend (or group) makes a second one, instead of adding the copies to the first.',
+    ],
+  },
+  {
+    version: '0.263.1',
+    date: '2026-12-28',
+    title: 'Moving a blend keeps it a blend',
+    items: [
+      'Fixed: selecting a whole blend and dragging it (or resizing or turning it) no longer turns its in-between steps into new ends with more steps between them. The blend moves as one and keeps its steps.',
+    ],
+  },
+  {
     version: '0.263.0',
     date: '2026-12-28',
     title: 'Puppet Warp for vector shapes',

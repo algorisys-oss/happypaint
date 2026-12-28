@@ -310,7 +310,9 @@ const Num: Component<{ testid: string; label: string; value: number; min?: numbe
  */
 const EffectsSection: Component<{ spec: PathSpec }> = (props) => {
   const act = () => vectorSelectionActions();
-  const list = () => props.spec.effects ?? [];
+  // A repeat's frame (v0.264.0) is part of the repeat, not a look: not listed.
+  type Listed = Exclude<ShapeEffect, { kind: 'repeat' }>;
+  const list = (): Listed[] => (props.spec.effects ?? []).filter((e): e is Listed => e.kind !== 'repeat');
   const has = (kind: ShapeEffect['kind']) => list().some((e) => e.kind === kind);
   const change = (kind: ShapeEffect['kind'], f: (e: ShapeEffect) => ShapeEffect | null) =>
     act()?.editEffects((l) => {
@@ -334,17 +336,17 @@ const EffectsSection: Component<{ spec: PathSpec }> = (props) => {
           : [...l, { ...ROUGHEN_DEFAULT, seed }],
     );
   };
-  const eye = (e: ShapeEffect) => (
+  const eye = (e: Listed) => (
     <button
       class="button button--icon appearance-panel__eye"
       aria-label={e.hidden ? 'Show' : 'Hide'}
       data-testid="effect-eye"
-      onClick={() => change(e.kind, (x) => ({ ...x, hidden: !x.hidden || undefined }))}
+      onClick={() => change(e.kind, (x) => (x.kind === 'repeat' ? x : { ...x, hidden: !x.hidden || undefined }))}
     >
       {e.hidden ? <EyeOff size={ICON} /> : <Eye size={ICON} />}
     </button>
   );
-  const del = (e: ShapeEffect) => (
+  const del = (e: Listed) => (
     <button class="button button--icon" aria-label="Delete effect" data-testid="effect-delete" onClick={() => change(e.kind, () => null)}>
       <Trash2 size={ICON} />
     </button>

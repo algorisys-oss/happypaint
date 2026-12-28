@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PathSpec, Subpath } from '../stroke/bezier-path';
+import { affinePathSpec } from '../stroke/bezier-path';
 import { blendOf, blendSteps, expandBlend, lerpShape, matchSubpaths, releaseBlend, settleBlends, stepCount, DEFAULT_BLEND, type BlendOptions } from './blend';
 import type { VectorNode } from './vector-tree';
 
@@ -179,5 +180,19 @@ describe('blend spine (v0.262.0)', () => {
     // Straight removes it.
     const plain = settleBlends(blendTree(['a', 'b', 's'], { steps: 1 }), paths);
     expect(plain.paths.filter((p) => p.blendStep).length).toBe(2);
+  });
+});
+
+describe('moving a whole blend (v0.263.1)', () => {
+  test('its steps stay steps: no new ends, the same count', () => {
+    const sq = (id: string, x: number): PathSpec => ({ id, subpaths: [{ closed: true, anchors: [[0, 0], [10, 0], [10, 10], [0, 10]].map(([a, b]) => ({ x: a + x, y: b, kind: 'corner' as const })) }], fill: { color: [1, 0, 0], opacity: 1 } });
+    const tree: VectorNode[] = [{ kind: 'group', group: { id: 'g', name: 'B', blend: { ...DEFAULT_BLEND, steps: 3 } }, children: [{ kind: 'shape', id: 'a' }, { kind: 'shape', id: 'b' }] }];
+    const s = settleBlends(tree, [sq('a', 0), sq('b', 100)]);
+    expect(s.paths.length).toBe(5);
+    const moved = s.paths.map((p) => affinePathSpec(p, { a: 1, b: 0, c: 0, d: 1, e: 5, f: 7 }));
+    expect(moved.filter((p) => p.blendStep).length).toBe(3);
+    const t = settleBlends(s.tree, moved);
+    expect(t.paths.length).toBe(5);
+    expect(t.paths[2].subpaths[0].anchors[0]).toEqual({ x: 55, y: 7, kind: 'corner' });
   });
 });

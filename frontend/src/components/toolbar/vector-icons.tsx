@@ -79,6 +79,19 @@ export function PuppetIcon(props: IconProps) {
   );
 }
 
+/** Repeat (v0.264.0): copies of a square round a centre. */
+export function RepeatIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <rect x="9.5" y="2" width="5" height="5" rx="1" />
+      <rect x="17" y="9.5" width="5" height="5" rx="1" />
+      <rect x="9.5" y="17" width="5" height="5" rx="1" />
+      <rect x="2" y="9.5" width="5" height="5" rx="1" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" />
+    </Svg>
+  );
+}
+
 /** Distort (v0.261.0): a grid bent out of square, with corner points. */
 export function DistortIcon(props: IconProps) {
   return (

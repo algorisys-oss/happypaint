@@ -56,6 +56,7 @@ import Merge from 'lucide-solid/icons/merge';
 import Move3d from 'lucide-solid/icons/move-3d';
 import type { EnvelopeMode } from '../../engine/vector/envelope';
 import type { BlendOptions as BlendOptionsT } from '../../engine/vector/blend';
+import type { RepeatOptions as RepeatOptionsT } from '../../engine/vector/repeat';
 import Pipette from 'lucide-solid/icons/pipette';
 import Waves from 'lucide-solid/icons/waves-horizontal';
 import Triangle from 'lucide-solid/icons/triangle';
@@ -300,7 +301,7 @@ import type { PathSpec } from '../../engine/stroke/bezier-path';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { canDeleteText, deleteSelectedText } from '../../state/text-delete-action';
 import { isExtraShapeKind, type ShapeKind, MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
-import { ArcIcon, BlendIcon, DistortIcon, PuppetIcon, SpiralIcon, TextPathIcon } from './vector-icons';
+import { ArcIcon, BlendIcon, DistortIcon, PuppetIcon, RepeatIcon, SpiralIcon, TextPathIcon } from './vector-icons';
 import { dockHidden, openCustomiseDock } from '../../state/vector-dock-prefs';
 import {
   combosFor,
@@ -2380,6 +2381,7 @@ const Toolbar: Component<{
             { key: 'distort', label: 'Distort', tip: 'Distort — drag a point of the grid over the selected shapes to bend them: Free (four corners), Perspective (four corners; straight lines stay straight) or Mesh (a grid of points). It stays editable: change or reset it later, or Expand it to plain points', icon: () => <DistortIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'distort', choose: () => pickVselMode('distort') },
             { key: 'blend', label: 'Blend', tip: 'Blend — tap one shape, then another: in-between shapes go from one to the other (shape, colour, size). It stays live: edit an end and the steps follow. Or select shapes and press Ctrl/⌘+Alt+B', icon: () => <BlendIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'blend', choose: () => pickVselMode('blend') },
             { key: 'puppet', label: 'Puppet Warp', tip: 'Puppet Warp — select shapes, then tap on them to add pins and drag a pin to bend them like rubber; pins left still hold their part in place. Alt-click a pin to remove it. It stays editable: move the pins later, Reset or Expand', icon: () => <PuppetIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'puppet', choose: () => pickVselMode('puppet') },
+            { key: 'repeat', label: 'Repeat', tip: 'Repeat — select shapes, then pick Radial, Grid or Mirror: live copies laid out round a centre, in rows and columns, or mirrored. Edit a shape and its copies follow; change the count, radius or gaps later, Release or Expand', icon: () => <RepeatIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'repeat', choose: () => pickVselMode('repeat') },
             { key: 'rotate', label: 'Rotate', tip: 'Rotate — drag to turn the selected shapes about their centre; click first to set another centre. Shift: 15° steps', icon: () => <RotateCw size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'rotate', choose: () => pickVselMode('rotate') },
             { key: 'reflect', label: 'Reflect', tip: 'Reflect — drag to mirror the selected shapes across a line through their centre, pointing at the cursor; click first to move the line. Shift: 45° steps', icon: () => <FlipHorizontal2 size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'reflect', choose: () => pickVselMode('reflect') },
             { key: 'scale', label: 'Scale', tip: 'Scale — drag away from or towards the centre to grow or shrink the selected shapes; click first to set another centre. Shift: keep proportions', icon: () => <Scaling size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'scale', choose: () => pickVselMode('scale') },
@@ -2875,6 +2877,9 @@ const Toolbar: Component<{
                   </Show>
                   <Show when={toolState.vselectMode === 'puppet' && activeIsVector()}>
                     <PuppetOptions />
+                  </Show>
+                  <Show when={activeIsVector() && toolState.vselectMode !== 'distort' && toolState.vselectMode !== 'puppet' && (toolState.vselectMode === 'repeat' || !!vectorSelectionActions()?.repeatInfo())}>
+                    <RepeatOptions />
                   </Show>
                   <Show when={activeIsVector() && toolState.vselectMode !== 'distort' && (toolState.vselectMode === 'blend' || !!vectorSelectionActions()?.blendInfo())}>
                     <BlendOptions />
@@ -4838,6 +4843,84 @@ function BlendOptions() {
             Release
           </button>
           <button class="button" data-testid="blend-expand" data-tip="Expand: the steps become plain shapes (no longer a live blend)" onClick={() => cmd('expand')}>
+            Expand
+          </button>
+        </>
+      )}
+    </Show>
+  );
+}
+
+/**
+ * Repeat's options (v0.264.0): with no repeat selected, the three layouts to
+ * make one; with one, its layout and numbers, Release and Expand.
+ */
+function RepeatOptions() {
+  const info = () => vectorSelectionActions()?.repeatInfo() ?? null;
+  const set = (patch: Partial<RepeatOptionsT>) => vectorSelectionActions()?.setRepeatOptions(patch);
+  const make = (k: RepeatOptionsT['kind']) => vectorSelectionActions()?.makeRepeat(k);
+  const num = (label: string, tip: string, id: string, key: keyof RepeatOptionsT, min: number, max: number | undefined) => (
+    <label class="toolbar__control" data-tip={tip}>
+      {label}
+      <input
+        class="toolbar__value toolbar__value--edit"
+        type="number"
+        min={min}
+        max={max}
+        step="1"
+        value={Math.round((info()?.options[key] as number) * 100) / 100}
+        data-testid={id}
+        onChange={(e) => {
+          const v = Number(e.currentTarget.value);
+          if (Number.isFinite(v)) set({ [key]: v } as Partial<RepeatOptionsT>);
+        }}
+      />
+    </label>
+  );
+  return (
+    <Show
+      when={info()}
+      fallback={
+        <>
+          <span class="toolbar__label" data-testid="repeat-hint">Repeat the selection:</span>
+          <button class="button" data-testid="repeat-make-radial" data-tip="Radial: copies round a circle below the shapes" onClick={() => make('radial')}>Radial</button>
+          <button class="button" data-testid="repeat-make-grid" data-tip="Grid: copies in rows and columns" onClick={() => make('grid')}>Grid</button>
+          <button class="button" data-testid="repeat-make-mirror" data-tip="Mirror: one mirrored copy beside the shapes" onClick={() => make('mirror')}>Mirror</button>
+        </>
+      }
+    >
+      {(r) => (
+        <>
+          <select
+            class="brush-panel__select"
+            value={r().options.kind}
+            aria-label="Repeat layout"
+            data-testid="repeat-kind"
+            title="Radial: round a centre. Grid: rows and columns. Mirror: one mirrored copy"
+            onChange={(e) => set({ kind: e.currentTarget.value as RepeatOptionsT['kind'] })}
+          >
+            <option value="radial">Radial</option>
+            <option value="grid">Grid</option>
+            <option value="mirror">Mirror</option>
+          </select>
+          <Show when={r().options.kind === 'radial'}>
+            {num('Instances', 'How many round the circle, the original included (2–64)', 'repeat-count', 'count', 2, 64)}
+            {num('Radius', 'Distance from the shapes to the centre they turn about, in document px', 'repeat-radius', 'radius', 0, undefined)}
+          </Show>
+          <Show when={r().options.kind === 'grid'}>
+            {num('Columns', 'Columns of copies (1–32)', 'repeat-cols', 'cols', 1, 32)}
+            {num('Rows', 'Rows of copies (1–32)', 'repeat-rows', 'rows', 1, 32)}
+            {num('Gap X', 'Space between columns, in document px (below 0 they overlap)', 'repeat-gap-x', 'gapX', -100000, undefined)}
+            {num('Gap Y', 'Space between rows, in document px', 'repeat-gap-y', 'gapY', -100000, undefined)}
+          </Show>
+          <Show when={r().options.kind === 'mirror'}>
+            {num('Offset', 'Distance from the shapes to the mirror line, in document px', 'repeat-offset', 'offset', -100000, undefined)}
+            {num('Angle', 'Tilt of the mirror line from upright, in degrees', 'repeat-angle', 'angle', -360, 360)}
+          </Show>
+          <button class="button" data-testid="repeat-release" data-tip="Release: take the copies away; the shapes stay grouped" onClick={() => vectorSelectionActions()?.repeatCommand('release')}>
+            Release
+          </button>
+          <button class="button" data-testid="repeat-expand" data-tip="Expand: the copies become plain shapes (no longer a live repeat)" onClick={() => vectorSelectionActions()?.repeatCommand('expand')}>
             Expand
           </button>
         </>

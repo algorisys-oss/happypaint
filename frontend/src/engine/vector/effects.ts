@@ -22,7 +22,7 @@
  * σ = blur / 2 (SVG stdDeviation).
  */
 
-import { affinePathSpec, flattenSubpath, type PathAnchor, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
+import { affinePathSpec, composeAffine, flattenSubpath, type PathAnchor, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
 import { mapPaints } from './appearance';
 import { affineEnvelope, type EnvelopeEffect } from './envelope';
 import { affinePuppet, type PuppetEffect } from './puppet';
@@ -56,7 +56,8 @@ export interface ShadowEffect {
 
 /** Free Distort / Perspective / Envelope (v0.261.0, `envelope.ts`). */
 /** Puppet Warp (v0.263.0, `puppet.ts`). */
-export type ShapeEffect = RoughenEffect | ShadowEffect | EnvelopeEffect | PuppetEffect;
+/** A repeat's frame on a source (v0.264.0, `repeat.ts`). */
+export type ShapeEffect = RoughenEffect | ShadowEffect | EnvelopeEffect | PuppetEffect | import('./repeat').RepeatEffect;
 
 export const ROUGHEN_DEFAULT: Omit<RoughenEffect, 'seed'> = { kind: 'roughen', size: 5, detail: 10, smooth: false };
 export const SHADOW_DEFAULT: ShadowEffect = { kind: 'shadow', dx: 7, dy: 7, blur: 5, color: [0, 0, 0], opacity: 0.75 };
@@ -185,7 +186,10 @@ export function affineEffects(list: readonly ShapeEffect[], m: { a: number; b: n
         : e.kind === 'puppet'
           ? // The pins move with the shape (v0.263.0).
             affinePuppet(e, { a: m.a, b: m.b, c: m.c, d: m.d, e: m.e ?? 0, f: m.f ?? 0 })
-          : { ...e, dx: m.a * e.dx + m.c * e.dy, dy: m.b * e.dx + m.d * e.dy, blur: e.blur * k, color: [...e.color] as Rgb },
+          : e.kind === 'repeat'
+            ? // The repeat's layout moves with its source (v0.264.0).
+              { ...e, frame: composeAffine({ a: m.a, b: m.b, c: m.c, d: m.d, e: m.e ?? 0, f: m.f ?? 0 }, e.frame) }
+            : { ...e, dx: m.a * e.dx + m.c * e.dy, dy: m.b * e.dx + m.d * e.dy, blur: e.blur * k, color: [...e.color] as Rgb },
   );
 }
 
