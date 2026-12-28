@@ -226,6 +226,52 @@ export class LayerSurface {
     return this.tiled;
   }
 
+  /**
+   * Fill an empty tiled surface with saved tiles, written straight into atlas
+   * slots (v0.267.1). Opening a drawing used to make each layer's full-size
+   * texture, upload its tiles there, pack them into the atlas and delete it:
+   * a canvas-sized allocate-and-free per layer, which is what an iPad's GPU
+   * process was busy with when it reset (22 layers, 16-bit). `write` puts
+   * one tile's pixels (`w × h`) at `(x, y)` of the bound TEXTURE_2D (the
+   * slot's page) and returns false to skip it. False (nothing changes) if the surface is
+   * not an empty tiled one of this size.
+   */
+  fillTiles<T extends { key: number }>(
+    width: number,
+    height: number,
+    tiles: readonly T[],
+    write: (tile: T, x: number, y: number, w: number, h: number) => boolean,
+  ): boolean {
+    const t = this.tiled;
+    if (!t || t.slots.size > 0 || t.width !== width || t.height !== height) return false;
+    const gl = this.gl;
+    const atlas = atlasFor(gl);
+    const tex0 = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
+    try {
+      for (const tile of tiles) {
+        const key = tile.key;
+        if (t.slots.has(key)) continue;
+        const tx = key >>> 16, ty = key & 0xffff;
+        const x = tx * TILE_SIZE, y = ty * TILE_SIZE;
+        if (x >= width || y >= height) continue;
+        const w = Math.min(TILE_SIZE, width - x), h = Math.min(TILE_SIZE, height - y);
+        const slot = atlas.alloc();
+        const o = atlas.origin(slot);
+        gl.bindTexture(gl.TEXTURE_2D, atlas.textureOf(slot));
+        if (write(tile, o.x, o.y, w, h)) t.slots.set(key, slot);
+        else atlas.free(slot);
+      }
+    } catch (err) {
+      for (const s of t.slots.values()) atlas.free(s);
+      t.slots.clear();
+      throw err;
+    } finally {
+      gl.bindTexture(gl.TEXTURE_2D, tex0);
+    }
+    this.generation++;
+    return true;
+  }
+
   /** Make a tiled surface dense again, exactly as it was packed. */
   densify(): void {
     const t = this.tiled;

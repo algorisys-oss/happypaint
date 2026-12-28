@@ -75,8 +75,15 @@ describe('document identity', () => {
     const j = editorSrc.indexOf('<PaintCanvas', i);
     expect(i).toBeGreaterThan(-1);
     expect(j).toBeGreaterThan(i);
-    // Nothing but whitespace/JSX-comment between the two — the key belongs to
-    // the canvas, not to some larger block that might be restructured later.
-    expect(j - i).toBeLessThan(120);
+    // Nothing between the two but the canvas's own wrappers — the key belongs
+    // to the canvas, not to some larger block that might be restructured
+    // later. The wrappers: the read-again gate for a load whose pixels were
+    // let go (v0.267.1) and the wait for the previous drawing (v0.267.0).
+    const between = editorSrc
+      .slice(i + '<Show when={doc().id} keyed>'.length, j)
+      .replace(/<Show\s+when=\{!initialPixelsReleased\(doc\(\)\.layers\)\}\s+fallback=\{<Reread run=\{\(\) => rereadDrawing\(doc\(\)\)\} \/>\}\s*>/, '')
+      .replace('<AfterPreviousDrawing>', '')
+      .trim();
+    expect(between).toBe('');
   });
 });

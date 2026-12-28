@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.267.1',
+    date: '2026-12-28',
+    title: 'Big drawings open more safely on iPad',
+    items: [
+      'Opening a drawing with many 16-bit layers uses much less memory: each layer goes straight into compact storage instead of passing through a full-size copy first.',
+      'The copy of a drawing read from storage is let go once it is open, so it no longer sits in memory beside the layers.',
+    ],
+  },
+  {
     version: '0.267.0',
     date: '2026-12-28',
     title: 'Easier text, closer drawing sounds',

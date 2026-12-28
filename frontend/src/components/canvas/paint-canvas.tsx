@@ -73,6 +73,7 @@ import type { TextSpec } from '../../engine/text/text-renderer';
 import { setConnectorLabel } from '../../state/connector-label-action';
 import type { DocTransform, InitialNode, LayerMeta, SmudgeDab } from '../../engine/paint-engine';
 import { docTransformAffine, EnginePixelsUnavailableError, EngineSaveStaleError, PaintEngine } from '../../engine/paint-engine';
+import { initialPixelsReleased, releaseInitialPixels } from '../../engine/initial-pixels';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { GraphicsLostError } from '../../engine/renderer/gl-utils';
 import { glTrail } from '../../engine/renderer/gl-trail';
@@ -1275,6 +1276,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     });
     onCleanup(stopWatch);
     canvas.addEventListener('webglcontextrestored', () => logHealth('gl-context-restored'));
+    // Built from a list whose pixels were already let go (initial-pixels.ts):
+    // it would open blank and autosave the blank layers over the drawing.
+    // Never expected; reload the page, which decodes the drawing afresh.
+    if (initialPixelsReleased(props.initialLayers)) {
+      logHealth('error', 'canvas built from released layers: reloaded');
+      location.reload();
+      throw new Error('This drawing must be read again; reloading.');
+    }
     // A constructor that throws (born lost, a shader the GPU refused) leaves no
     // engine to dispose, so its context is released here (v0.252.7).
     const engine = constructEngine(canvas, () => new PaintEngine(canvas, {
@@ -1402,6 +1411,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         fitToView(viewSize(), { width: w, height: h }, rulerReserve());
       },
     }));
+    // The engine has every layer on the GPU now: drop the decoded copy the
+    // editor still holds (on iPad the page and the GPU share one memory).
+    if (props.initialLayers) releaseInitialPixels(props.initialLayers);
     engineRef = engine;
     registerHistoryHandler({ undo: () => engine.undo(), redo: () => engine.redo(), step: (n) => engine.stepHistory(n) });
     // A layer or mask the GPU refused to allocate (review F15) fails before

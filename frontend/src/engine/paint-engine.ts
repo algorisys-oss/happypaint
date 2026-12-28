@@ -1202,6 +1202,9 @@ export class PaintEngine {
     // stroke buffers exist only from here: run earlier, every frame came out
     // as a solid black layer.
     if (options.initialLayers && options.initialLayers.length > 0) this.convertSharedBorders();
+    // Read once, above: keep no reference to the decoded drawing, so the
+    // caller's release of its pixels (initial-pixels.ts) actually frees them.
+    (this.options as { initialLayers?: InitialNode[] }).initialLayers = undefined;
 
     // Defensive: survive GPU context loss (tab backgrounding, driver reset).
 
@@ -11696,8 +11699,6 @@ export class PaintEngine {
    */
   private uploadFloatTiles(layer: Layer, tiles: NonNullable<InitialNode['floatTiles']>): void {
     const gl = this.gl;
-    const float = isFloatColor(gl);
-    const half = colorFormatOf(gl).type === gl.HALF_FLOAT;
     gl.bindTexture(gl.TEXTURE_2D, layer.texture);
     // Raw samples: no flip, no premultiply (they are premultiplied already).
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -11705,19 +11706,39 @@ export class PaintEngine {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     for (const t of tiles) {
       const rect = tileKeyToRect(t.key, this.doc.width, this.doc.height);
-      if (!rect || t.pixels.length !== rect.width * rect.height * 4) continue;
-      if (float && half && t.pixels instanceof Uint16Array) {
-        // Half bits into a half texture: exact, and no widened copy.
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.HALF_FLOAT, t.pixels);
-      } else if (float) {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, halvesToFloat(t.pixels));
-      } else {
-        const bytes = floatToPremul8(t.pixels, linearToSrgb);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
-      }
+      if (rect) this.writeFloatTile(t.pixels, rect.x, rect.y, rect.width, rect.height, false);
     }
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /**
+   * One saved float tile (`w × h`, RGBA, premultiplied) into the bound
+   * TEXTURE_2D at `(x, y)`, in the context's colour format: half bits as they
+   * are, else widened to float, else the nearest 8-bit sRGB. False if the
+   * tile's size does not match. `setStore`: set the unpack state around it
+   * (callers writing many tiles set it once instead).
+   */
+  private writeFloatTile(pixels: Float32Array | Uint16Array, x: number, y: number, w: number, h: number, setStore = true): boolean {
+    if (pixels.length !== w * h * 4) return false;
+    const gl = this.gl;
+    const float = isFloatColor(gl);
+    const half = colorFormatOf(gl).type === gl.HALF_FLOAT;
+    if (setStore) {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    }
+    if (float && half && pixels instanceof Uint16Array) {
+      // Half bits into a half texture: exact, and no widened copy.
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.HALF_FLOAT, pixels);
+    } else if (float) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.FLOAT, halvesToFloat(pixels));
+    } else {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, floatToPremul8(pixels, linearToSrgb));
+    }
+    if (setStore) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    return true;
   }
 
   /** Replace the default layers with the saved tree (constructor path). */
@@ -11878,7 +11899,11 @@ export class PaintEngine {
       }
       // After the linearize, which must not touch them: these are already
       // exactly what the texture holds.
-      if (s.floatTiles && s.floatTiles.length > 0) this.uploadFloatTiles(layer, s.floatTiles);
+      // Straight into the tile atlas when nothing below needs the layer
+      // dense (v0.267.1): no full-size texture made and deleted per layer.
+      const direct = packOnLoad && !!s.floatTiles?.length && !s.bitmap && !s.bitmapTiles?.length && !s.heightField && !s.psd
+        && !!colorSurface(layer)?.fillTiles(this.doc.width, this.doc.height, s.floatTiles, (t, x, y, w, h) => this.writeFloatTile(t.pixels, x, y, w, h));
+      if (!direct && s.floatTiles && s.floatTiles.length > 0) this.uploadFloatTiles(layer, s.floatTiles);
       if (s.maskBitmap) {
         // The mask is a coverage map (grayscale), not colour — upload raw, no
         // premultiply / linearize (its red channel is sampled directly).

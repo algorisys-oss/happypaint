@@ -177,6 +177,13 @@ export class TileAtlas {
     return { x: (slot.index % this.perRow) * TILE_SIZE, y: Math.floor(slot.index / this.perRow) * TILE_SIZE };
   }
 
+  /** The page texture holding `slot` (uploads write into it directly). */
+  textureOf(slot: Slot): WebGLTexture {
+    const page = this.pages[slot.page];
+    if (!page) throw new Error('tile-atlas: slot on a freed page');
+    return page.texture;
+  }
+
   framebufferOf(slot: Slot): WebGLFramebuffer {
     const page = this.pages[slot.page];
     if (!page) throw new Error('tile-atlas: slot on a freed page');

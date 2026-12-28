@@ -96,6 +96,7 @@ import { viewportState } from '../state/viewport-store';
 import { applyStoredGuides, setActiveDpi } from '../state/guides-store';
 import { setTool, toolAvailable, toolState } from '../state/tool-store';
 import { AfterPreviousDrawing } from '../components/canvas/after-previous-drawing';
+import { initialPixelsReleased } from '../engine/initial-pixels';
 import type { Tool } from '../state/tool-store';
 import {
   applyBrush,
@@ -225,6 +226,16 @@ const [abandonedSwitch, setAbandonedSwitch] = createSignal<string | null>(null);
 const [elsewhere, setElsewhere] = createSignal<ElsewhereInfo | null>(null);
 
 /** The route's loader: open `id`, saving the drawing being left first. */
+/** Stands in for a canvas whose drawing is being read again (v0.267.1). */
+function Reread(props: { run: () => void }) {
+  onMount(props.run);
+  return (
+    <p class="editor__handoff" role="status">
+      Loading…
+    </p>
+  );
+}
+
 async function loadForRoute(id: string): Promise<LoadedDoc | null> {
   if (returningTo === id && shown?.id === id) {
     returningTo = null;
@@ -433,6 +444,17 @@ const Editor: Component = () => {
   const params = useParams();
   const navigate = useNavigate();
   const [loaded, { refetch }] = createResource(() => params.id, loadForRoute);
+  // A canvas lets go of its drawing's decoded pixels once they are on the GPU
+  // (initial-pixels.ts), so the same load cannot build a second canvas. The
+  // editor does rebuild one from the load it holds: when a tab takes its
+  // drawing back from another tab, and when a reopened drawing mounts twice.
+  // Then read the drawing again, once per load, and show "Loading…" meanwhile.
+  let rereadFor: unknown = null;
+  const rereadDrawing = (d: LoadedDoc) => {
+    if (rereadFor === d || loaded.loading) return;
+    rereadFor = d;
+    void refetch();
+  };
   // Another tab asks for the open drawing (review F11): save it, close it, and
   // say where it went. A take-over (no asking) gets the same, after a last save
   // the revision check keeps from overwriting anything.
@@ -1483,6 +1505,10 @@ const Editor: Component = () => {
                     the id. (`engine.documentId` is the second half of the
                     guard — see PaintEngine.) */}
                 <Show when={doc().id} keyed>
+                <Show
+                  when={!initialPixelsReleased(doc().layers)}
+                  fallback={<Reread run={() => rereadDrawing(doc())} />}
+                >
                 <AfterPreviousDrawing>
                 <PaintCanvas
                   docWidth={docW()}
@@ -1513,6 +1539,7 @@ const Editor: Component = () => {
                   onSaveConflict={(copy, deleted, newer) => setElsewhere({ id: doc().id, name: doc().name, why: 'conflict', copy, deleted, newer })}
                 />
                 </AfterPreviousDrawing>
+                </Show>
                 </Show>
                 <BrushHud />
                 <ColorDropHud />
@@ -1901,8 +1928,10 @@ const Editor: Component = () => {
           <DocElsewhere
             info={info()}
             onOpenHere={() => {
-              setElsewhere(null);
+              // Read first: the editor shown below must see the read under way,
+              // or its stand-in for the canvas would start a second one.
               void refetch();
+              setElsewhere(null);
             }}
             onOpenDoc={(id) => navigate(`/editor/${id}`)}
           />
