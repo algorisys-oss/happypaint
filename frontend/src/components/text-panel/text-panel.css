@@ -100,6 +100,19 @@
   flex: 1;
   min-width: 60px;
 }
+/* In Properties (v0.267.0) the section can be as narrow as a 190px dock:
+   a row's last controls wrap under it rather than run past the edge. */
+.text-props .text-panel__row {
+  flex-wrap: wrap;
+  row-gap: 0.35rem;
+}
+.text-props .text-panel__body {
+  min-width: 0;
+}
+.text-props .text-panel__btns {
+  flex: 1 1 9rem; /* too narrow beside the label: the buttons take a line of their own */
+  min-width: 0;
+}
 .text-panel__label {
   width: 3.6rem;
   flex-shrink: 0;

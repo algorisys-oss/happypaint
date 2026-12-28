@@ -4350,6 +4350,17 @@ select.toolbar__fill-select {
   position: relative;
   overflow: hidden;
 }
+/* Shown in the canvas's place while the drawing before finishes its last
+   save and gives its graphics back (phones and tablets, v0.267.0). */
+.editor__handoff {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.9rem;
+}
 
 /* ── Layer panel ── */
 .layer-panel {
@@ -6511,6 +6522,47 @@ select.toolbar__fill-select {
 }
 .wet-dry-chip:hover {
   filter: brightness(1.15);
+}
+
+/* Text tool hint (v0.267.0): how to add text and how to leave. Pointer
+   events stay on the chip only, so a click beside it still places text. */
+.text-hint-chip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(18px + var(--side-sliders-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 36;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 32px);
+  padding: 4px 6px 4px 14px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.4));
+  border-radius: 999px;
+  background: var(--panel, rgba(30, 30, 34, 0.92));
+  color: var(--fg, #eee);
+  font-size: 12px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+.text-hint-chip__close {
+  min-width: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.text-hint-chip__close:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+@media (pointer: coarse) {
+  .text-hint-chip__close {
+    min-width: 36px;
+    min-height: 36px;
+  }
 }
 
 /* Insertion-slot preview while a panel drag hovers a dock zone: a slim accent

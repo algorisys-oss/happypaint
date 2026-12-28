@@ -5952,17 +5952,20 @@ export class PaintEngine {
   private syncLinkedTexts(layer: Layer): boolean {
     if (this.missingFontIn(layer)) return false; // stays where its pixels are (R5)
     let changed = false;
-    for (const t of layer.texts ?? []) {
+    // New objects, never an edit in place: the document store holds these
+    // same text objects, and an in-place write skips its change tracking —
+    // the UI kept the old onPath, so a later Unlink did not show (v0.267.0).
+    const next = (layer.texts ?? []).map((t) => {
       const src = t.onPath?.source;
-      if (!src) continue;
+      if (!src) return t;
       const shape = this.paintLayerById(src.layer)?.paths?.find((p) => p.id === src.shape);
-      if (!shape) continue;
+      if (!shape) return t;
       const path = shapeToTextPath(shape, t);
-      if (path && !sameSubpath(path, t.onPath!.path)) {
-        t.onPath = { ...t.onPath!, path };
-        changed = true;
-      }
-    }
+      if (!path || sameSubpath(path, t.onPath!.path)) return t;
+      changed = true;
+      return { ...t, onPath: { ...t.onPath!, path } };
+    });
+    if (changed) layer.texts = next;
     return changed;
   }
 
@@ -13229,13 +13232,15 @@ export class PaintEngine {
       this.idleTimer = null;
       this.dropTailPreview();
       if (this.selectionTexture) this.gl.deleteTexture(this.selectionTexture);
-      // Hand the context back now (v0.241.11). WebKit (every iPad browser)
-      // keeps a context, and its GPU memory, until the canvas is garbage
-      // collected; a few drawings opened in a row piled them up until the
-      // device reset graphics and the next drawing failed to compile its
-      // shaders ("gl.createShader returned null").
-      releaseGl(this.gl);
     }
+    // Hand the context back now (v0.241.11). WebKit (every iPad browser)
+    // keeps a context, and its GPU memory, until the canvas is garbage
+    // collected; a few drawings opened in a row piled them up until the
+    // device reset graphics and the next drawing failed to compile its
+    // shaders ("gl.createShader returned null"). A context lost for real is
+    // handed back too (v0.267.0): it still counted as live, and the next
+    // drawing waits for none to be live (`whenEditorReleased`).
+    releaseGl(this.gl);
   }
 
   private strokeOverlay(): ActiveStrokeState | undefined {

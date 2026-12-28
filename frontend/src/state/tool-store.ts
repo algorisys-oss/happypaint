@@ -13,7 +13,6 @@ import { MAX_MESH, type EnvelopeMode } from '../engine/vector/envelope';
 import type { SelMode } from '../engine/selection/selection';
 import { recordUiAction } from './recording-store';
 import { syncBrushMemoryOnToolChange } from './brush-store';
-import { hostedElsewhere } from './dock-store';
 
 /**
  * Tool store — which tool is active plus tool-specific settings that don't
@@ -162,10 +161,6 @@ const [state, setState] = createStore<{
   /** The text object currently showing the per-object transform box (Text tool).
    *  Null = none selected. Cleared when leaving the Text tool. */
   activeText: { layerId: string; objIndex: number } | null;
-  /** Whether the Text options panel is shown. Floating, it lives under the Text
-   *  tool (closed on every tool switch; re-selecting Text re-opens it). Docked
-   *  or grouped it stays shown under every tool (`textPanelPinned`). */
-  textPanelOpen: boolean;
   /** Pen tool: persistent "clock method" 45° constrain toggle — the keyboard-free
    *  stand-in for Shift (also reachable by holding a second finger while dragging). */
   penConstrain: boolean;
@@ -265,7 +260,6 @@ const [state, setState] = createStore<{
   // Opened by an explicit Text-tool gesture (toolbar/hotkey), NOT by
   // programmatic tool restore — otherwise reopening a document whose last tool
   // was Text would pop the options panel every time.
-  textPanelOpen: false,
   penConstrain: false,
   penMode: 'pen',
   penFill: false,
@@ -296,6 +290,8 @@ export const toolState = state;
 
 /** The tool a one-shot eyedropper returns to (null = no one-shot pending). */
 let eyedropReturn: Tool | null = null;
+/** The tool in use before the Text tool (see `leaveTextTool`). */
+let textReturn: Tool | null = null;
 
 /** Tools that need a licensed feature (state/features.ts). */
 const TOOL_FEATURE: Partial<Record<Tool, FeatureId>> = {
@@ -318,19 +314,11 @@ export function setTool(tool: Tool): void {
   // Brush / eraser / smudge each keep their own size + opacity — park the
   // outgoing tool's and adopt the incoming one's before the switch lands.
   syncBrushMemoryOnToolChange(state.tool, tool);
+  // Entering Text remembers where it came from: a second Esc goes back there.
+  if (tool === 'text' && state.tool !== 'text') textReturn = state.tool;
   setState('tool', tool);
   // The per-object text transform box only lives under the Text tool.
   if (tool !== 'text') setState('activeText', null);
-  // setTool NEVER opens the Text options panel — not even when entering Text.
-  // The interactive entry points (toolbar button, `tool-text` hotkey) call
-  // setTextPanelOpen(true) right after. Resetting to closed here means every
-  // programmatic path — doc open / workspace restore / replay, and SPA
-  // gallery→editor navigation that keeps this store in memory — lands with the
-  // panel closed instead of inheriting a stale open state.
-  // Exception (artist feedback round 36): a Text panel the artist DOCKED (side
-  // dock or panel group) is workspace furniture, like Photoshop's Character
-  // panel — it stays shown under every tool, and only its ✕ closes it.
-  if (!textPanelPinned()) setState('textPanelOpen', false);
   recordUiAction('tool.set', tool);
 }
 
@@ -361,22 +349,16 @@ export function oneShotEyedropperPending(): boolean {
   return eyedropReturn !== null && state.tool === 'eyedropper';
 }
 
-/** Show/hide the Text options panel (without leaving the Text tool). */
-export function setTextPanelOpen(open: boolean): void {
-  setState('textPanelOpen', open);
-}
-
-/** Flip the Text options panel (View menu / command palette). */
-export function toggleTextPanel(open?: boolean): void {
-  setState('textPanelOpen', (cur) => open ?? !cur);
-}
-
 /**
- * Is the Text panel docked (a side dock or a floating panel group)? Then it
- * outlives tool switches; a lone floating Text panel belongs to the Text tool.
+ * Esc with nothing being typed: leave the Text tool for the tool used before
+ * it (v0.267.0), or Move when that one cannot be chosen now. Nothing told an
+ * artist how to get out of text mode; the hint chip on the canvas says Esc.
  */
-export function textPanelPinned(): boolean {
-  return hostedElsewhere('text');
+export function leaveTextTool(): void {
+  if (state.tool !== 'text') return;
+  const back = textReturn && textReturn !== 'text' && toolAvailable(textReturn) ? textReturn : 'move';
+  textReturn = null;
+  setTool(back);
 }
 
 /** Select (or clear) the text object that shows the per-object transform box. */

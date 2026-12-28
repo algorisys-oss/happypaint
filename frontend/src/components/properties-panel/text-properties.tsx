@@ -5,8 +5,6 @@ import AlignCenter from 'lucide-solid/icons/text-align-center';
 import AlignLeft from 'lucide-solid/icons/text-align-start';
 import AlignRight from 'lucide-solid/icons/text-align-end';
 import BoldIcon from 'lucide-solid/icons/bold';
-import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
-import X from 'lucide-solid/icons/x';
 import ItalicIcon from 'lucide-solid/icons/italic';
 import UnderlineIcon from 'lucide-solid/icons/underline';
 import Plus from 'lucide-solid/icons/plus';
@@ -31,84 +29,22 @@ import {
   setUnderline,
   textState,
 } from '../../state/text-store';
-import { setTextPanelOpen, toolState } from '../../state/tool-store';
+import { toolState } from '../../state/tool-store';
 import { findLayerMeta, updateTextObject } from '../../state/document-store';
 import type { TextSpec } from '../../engine/text/text-renderer';
 import type { PathVAlign } from '../../engine/text/text-on-path';
-import { createFloatDrag } from '../../utils/float-drag';
-import {
-  applyPanelDrop,
-  FLOAT_RESIZE,
-  floatHome,
-  panelDropPreview,
-  panelSizeStyle,
-  registerFloatPositioner,
-  setDockPreview,
-  setPanelSize,
-} from '../../state/dock-store';
-import { FloatResizeHandles } from '../dock/float-resize-handles';
-import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { currentHex, setHex } from '../../state/color-store';
-import './text-panel.css';
-
-// Module scope, like every dockable panel: docking re-mounts the component
-// and the drag has to outlive that.
-let textPanelEl: HTMLElement | undefined;
-export const setTextPanelEl = (el: HTMLElement): void => {
-  textPanelEl = el;
-};
-
-const POS_KEY = 'happypaint:text-panel-pos';
-
-/** Saved floating spot, or null = the default (centred above the bottom bar, in CSS). */
-function loadPos(): { x: number; y: number } | null {
-  try {
-    const raw = localStorage.getItem(POS_KEY);
-    if (raw) {
-      const p = JSON.parse(raw) as { x: number; y: number };
-      if (typeof p?.x === 'number' && typeof p?.y === 'number') return p;
-    }
-  } catch {
-    /* non-fatal — the panel just opens at its default spot */
-  }
-  return null;
-}
-
-const [panelPos, setPanelPosSignal] = createSignal(loadPos());
-function setPanelPos(p: { x: number; y: number }): void {
-  setPanelPosSignal(p);
-  try {
-    localStorage.setItem(POS_KEY, JSON.stringify(p));
-  } catch {
-    /* non-fatal */
-  }
-}
-// A floating group dissolving down to this panel floats it where the group was.
-registerFloatPositioner('text', (p) => setPanelPos(p));
-
-export const textDrag = createFloatDrag(
-  () => textPanelEl,
-  (p) => {
-    floatHome('text'); // leave a dock or a floating group first
-    setPanelPos(p);
-  },
-  {
-    onMove: (e) => setDockPreview(panelDropPreview(e, textPanelEl)),
-    onDrop: (e) => {
-      setDockPreview(null);
-      applyPanelDrop('text', e, textPanelEl);
-    },
-  },
-);
+import '../text-panel/text-panel.css';
 
 /**
- * TextPanelBody — the Text tool's options: font (built-in + custom), size,
+ * TextProperties — the Text tool's options: font (built-in + custom), size,
  * weight/style, alignment, spacing, colours, balloon, outline, and custom-font
- * management (upload a file or load a web font by URL). Hosted by its own
- * floating window (shown under the Text tool) or, once docked, by a side dock
- * or panel group — where it stays shown under every tool (round 36).
+ * management (upload a file or load a web font by URL). A section of the
+ * Properties panel, shown while the Text tool is in use (v0.267.0). It was a
+ * floating Text window until then, and that window opened over the middle of
+ * the canvas, on top of the text being typed.
  */
-export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
+export const TextProperties: Component = () => {
   const [urlName, setUrlName] = createSignal('');
   const [url, setUrl] = createSignal('');
 
@@ -189,30 +125,8 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
 
   return (
     <>
-      <div
-        class="text-panel__title panel-title"
-        onPointerDown={textDrag.down}
-        onDblClick={onFloatTitleDblClick('text', () => !props.docked)}
-      >
-        <GripHorizontal size={15} class="text-panel__grip panel-title__grip" />
-        <span class="panel-title__name">Text</span>
-        <div class="text-panel__title-actions">
-          <PinButton id="text" />
-          <Show when={!props.docked}>
-            <FloatCollapseButton id="text" />
-          </Show>
-          <button
-            type="button"
-            class="text-panel__close panel-title__close"
-            aria-label="Close text options"
-            title="Close (re-select the Text tool or View ▸ Text to reopen)"
-            onClick={() => setTextPanelOpen(false)}
-          >
-            <X size={15} />
-          </button>
-        </div>
-      </div>
-
+      <section class="vprops__section text-props" aria-label="Text" data-testid="text-props">
+        <h3 class="vprops__title">Text</h3>
       <div class="text-panel__body" data-testid="text-panel-body">
         <label class="text-panel__row">
           <span class="text-panel__label">Font</span>
@@ -549,8 +463,8 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
           />
         </label>
 
-        <div class="text-panel__divider" />
-
+        <details class="text-props__fonts" data-testid="text-fonts">
+          <summary>Fonts — upload or add from the web</summary>
         <div class="text-panel__row">
           <button class="button button--ghost text-panel__add" onClick={pickFontFile}>
             <Plus size={14} /> Upload font file
@@ -593,39 +507,15 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
           </div>
         </Show>
 
+        </details>
+
         <p class="text-panel__hint">
-          Click the canvas to place text. Esc cancels · ⌘/Ctrl+Enter commits. Re-edit
-          by selecting a text layer and clicking with the Text tool.
+          Click the canvas to add text; click a text to edit it. Esc or ✓ keeps
+          what you typed; ✕ cancels. Press Esc again to leave the Text tool.
+          Drag a text's right-edge handle to make it wrap.
         </p>
       </div>
+      </section>
     </>
   );
 };
-
-/** The floating window (placement 'home'/'float'); docked form lives in DockZone. */
-const TextPanel: Component = () => (
-  <div
-    ref={setTextPanelEl}
-    class="text-panel"
-    data-float-panel="text"
-    classList={{ 'text-panel--moved': !!panelPos(), ...floatCollapsedClass('text', true), ...floatDropClass('text') }}
-    style={{
-      ...(panelPos() ? { left: `${panelPos()!.x}px`, top: `${panelPos()!.y}px` } : {}),
-      ...panelSizeStyle('text'),
-    }}
-    role="dialog"
-    aria-label="Text options"
-  >
-    <TextPanelBody />
-    <FloatResizeHandles
-      getEl={() => textPanelEl}
-      min={FLOAT_RESIZE.text.min}
-      onResize={(r) => {
-        setPanelPos({ x: r.x, y: r.y });
-        setPanelSize('text', { w: r.w, h: r.h });
-      }}
-    />
-  </div>
-);
-
-export default TextPanel;

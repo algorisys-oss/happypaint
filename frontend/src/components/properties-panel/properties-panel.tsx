@@ -13,12 +13,14 @@ import {
   setDockPreview,
   setPanelSize,
 } from '../../state/dock-store';
-import { togglePropertiesPanel } from '../../state/ui-store';
+import { isCompact, isPhone, togglePropertiesPanel } from '../../state/ui-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { AdjustmentEditor } from './adjustment-editor';
 import { LayerLookEditor } from './layer-look-editor';
 import { activeVectorSel, VectorProperties } from './vector-properties';
+import { TextProperties } from './text-properties';
+import { toolState } from '../../state/tool-store';
 import './properties-panel.css';
 
 /**
@@ -54,8 +56,24 @@ function loadPos(): { x: number; y: number } {
 }
 
 const [panelPos, setPanelPosSignal] = createSignal(loadPos());
+/** Has the artist put the window somewhere (dragged or resized it)? */
+const [posSaved, setPosSaved] = createSignal(((): boolean => {
+  try {
+    return !!localStorage.getItem(POS_KEY);
+  } catch {
+    return false;
+  }
+})());
+/**
+ * Tablet portrait (601–900 px; phones get a bottom sheet in CSS): until the
+ * artist moves it, the window sits bottom-right above the toolbar, not over
+ * the middle of the canvas — the Text tool opens it, and the text being typed
+ * must stay visible (v0.267.0).
+ */
+const tabletDefault = () => isCompact() && !isPhone() && !posSaved();
 function setPanelPos(p: { x: number; y: number }): void {
   setPanelPosSignal(p);
+  setPosSaved(true);
   try {
     localStorage.setItem(POS_KEY, JSON.stringify(p));
   } catch {
@@ -120,6 +138,10 @@ export const PropertiesPanelBody: Component<{ docked?: boolean }> = (props) => (
     </div>
 
     <div class="properties-panel__body" data-testid="properties-body">
+      {/* The Text tool's settings (v0.267.0; they were a floating window). */}
+      <Show when={toolState.tool === 'text'}>
+        <TextProperties />
+      </Show>
       {/* A vector layer: the selected shapes first (v0.260.0), then the
           layer's own look below. */}
       <Show when={activeVectorSel()}>{(sel) => <VectorProperties sel={sel()} />}</Show>
@@ -145,8 +167,8 @@ const PropertiesPanel: Component = () => (
     ref={setPropertiesPanelEl}
     class="properties-panel"
     data-float-panel="properties"
-    classList={{ ...floatCollapsedClass('properties', true), ...floatDropClass('properties') }}
-    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('properties') }}
+    classList={{ 'properties-panel--tablet-default': tabletDefault(), ...floatCollapsedClass('properties', true), ...floatDropClass('properties') }}
+    style={{ ...(tabletDefault() ? {} : { left: `${panelPos().x}px`, top: `${panelPos().y}px` }), ...panelSizeStyle('properties') }}
     role="dialog"
     aria-label="Properties"
   >

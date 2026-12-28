@@ -16,6 +16,15 @@
   overflow: hidden;
 }
 
+/* Tablet portrait, before the artist moves it: bottom-right above the
+   toolbar and the hint chip, so the canvas's top and left stay free
+   (v0.267.0). Phones (≤600px) use the bottom sheet in global.css. */
+.properties-panel--tablet-default {
+  right: 12px;
+  bottom: calc(112px + env(safe-area-inset-bottom));
+  max-height: 46vh;
+}
+
 .properties-panel__title {
   display: flex;
   align-items: center;

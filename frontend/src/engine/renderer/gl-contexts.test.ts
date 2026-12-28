@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { createGl, glContextStats, glContextSummary, glOf, liveGl, releaseGl, releasedOnPurpose, resetGlContextsForTest } from './gl-contexts';
+import { createGl, glContextStats, glContextSummary, glOf, liveGl, releaseGl, releasedOnPurpose, resetGlContextsForTest, whenEditorReleased } from './gl-contexts';
 
 /** A canvas whose context counts loseContext calls. */
 function fakeCanvas() {
@@ -120,5 +120,37 @@ describe('every WebGL2 context goes through gl-contexts', () => {
     };
     walk(root);
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('the next drawing waits for the last one (v0.267.0)', () => {
+  beforeEach(() => resetGlContextsForTest());
+
+  test('no drawing open: resolves at once', async () => {
+    let done = false;
+    await whenEditorReleased(5000).then(() => (done = true));
+    expect(done).toBe(true);
+  });
+
+  test('resolves when the drawing gives its context back, not before', async () => {
+    const f = fakeCanvas();
+    const gl = createGl(f.canvas, 'editor');
+    let done = false;
+    const p = whenEditorReleased(5000).then(() => (done = true));
+    await Promise.resolve();
+    expect(done).toBe(false);
+    releaseGl(createGl(fakeCanvas().canvas, 'brush-preview')); // another owner: still waiting
+    await Promise.resolve();
+    expect(done).toBe(false);
+    releaseGl(gl);
+    await p;
+    expect(done).toBe(true);
+  });
+
+  test('gives up after the time limit, so a stuck save cannot block forever', async () => {
+    createGl(fakeCanvas().canvas, 'editor');
+    const t0 = performance.now();
+    await whenEditorReleased(30);
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(25);
   });
 });

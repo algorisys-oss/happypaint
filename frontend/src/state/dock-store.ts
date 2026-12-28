@@ -36,7 +36,6 @@ export const DOCK_PANEL_IDS = [
   'color',
   'palettes',
   'align',
-  'text',
   'navigator',
   'history',
 ] as const;
@@ -73,7 +72,6 @@ export interface Layout {
   palettes: Placement;
   align: Placement;
   properties: Placement;
-  text: Placement;
   /** Krita dockers (Pro workspace, phase 3): overview + undo history. */
   navigator: Placement;
   history: Placement;
@@ -137,7 +135,6 @@ export const FLOAT_RESIZE: Record<DockPanelId, { min: Size; axes: 'both' | 'x' }
   palettes: { min: { w: 220, h: 180 }, axes: 'both' },
   align: { min: { w: 200, h: 160 }, axes: 'both' },
   properties: { min: { w: 220, h: 160 }, axes: 'both' },
-  text: { min: { w: 240, h: 160 }, axes: 'both' },
   navigator: { min: { w: 180, h: 140 }, axes: 'both' },
   history: { min: { w: 180, h: 160 }, axes: 'both' },
 };
@@ -151,16 +148,15 @@ const DEFAULTS: Layout = {
   palettes: { kind: 'home' }, // its floating window (palette-panel pos)
   align: { kind: 'home' }, // its floating window, until docked
   properties: { kind: 'dock', side: 'right' }, // under Layers, as in Photoshop (closed until used)
-  text: { kind: 'home' }, // its floating window over the canvas, shown under the Text tool
   navigator: { kind: 'home' }, // its floating window, until docked (Pro docks it)
   history: { kind: 'home' }, // its floating window, until docked (Pro docks it)
   width: { left: DOCK_DEFAULT_W, right: DOCK_DEFAULT_W },
   order: { left: [], right: [] },
-  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1, properties: 1, text: 1, navigator: 1, history: 1 },
-  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
-  floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
-  pinned: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
-  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
+  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1, properties: 1, navigator: 1, history: 1 },
+  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, navigator: false, history: false },
+  floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, navigator: false, history: false },
+  pinned: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, navigator: false, history: false },
+  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, navigator: false, history: false },
   toolsDock: 'left', // pinned as a rail by default (2026-10-10); null = floating
   tabbed: { left: false, right: false },
   activeTab: { left: null, right: null },
@@ -268,8 +264,9 @@ export function parseLayout(raw: string | null): Layout {
         const grp: FloatGroup = {
           x: g.x,
           y: g.y,
-          members: g.members.filter((m): m is DockPanelId => typeof m === 'string') as DockPanelId[],
-          active: typeof g.active === 'string' ? (g.active as DockPanelId) : null,
+          // A panel that no longer exists (the Text window, v0.267.0) drops out.
+          members: g.members.filter((m): m is DockPanelId => typeof m === 'string' && (ids as readonly string[]).includes(m)),
+          active: typeof g.active === 'string' && (ids as readonly string[]).includes(g.active) ? (g.active as DockPanelId) : null,
           collapsed: g.collapsed === true,
         };
         if (typeof g.w === 'number' && typeof g.h === 'number') {
@@ -915,7 +912,6 @@ export const DOCK_PANEL_MIN_W: Record<DockPanelId, { fine: number; coarse: numbe
   palettes: { fine: 252, coarse: 276 },
   align: { fine: DOCK_MIN_W, coarse: DOCK_MIN_W },
   properties: { fine: DOCK_MIN_W, coarse: DOCK_MIN_W },
-  text: { fine: 256, coarse: 256 },
   navigator: { fine: 224, coarse: 248 },
   history: { fine: DOCK_MIN_W, coarse: DOCK_MIN_W },
 };

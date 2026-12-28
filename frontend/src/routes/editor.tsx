@@ -26,7 +26,6 @@ import { rendersOwnWindow } from '../state/panel-host';
 import AppLogo from '../components/app-logo/app-logo';
 import BrushHud from '../components/brush-hud/brush-hud';
 import ColorDropHud from '../components/color-drop/color-drop-hud';
-import TextPanel from '../components/text-panel/text-panel';
 import ReferenceWindow from '../components/reference-window/reference-window';
 import PalettePanel from '../components/palette-panel/palette-panel';
 import CopyPasteMenu from '../components/copy-paste-menu/copy-paste-menu';
@@ -95,7 +94,8 @@ import RecordingsDialog from '../components/recordings/recordings-dialog';
 import ReplayBar from '../components/recordings/replay-bar';
 import { viewportState } from '../state/viewport-store';
 import { applyStoredGuides, setActiveDpi } from '../state/guides-store';
-import { setTextPanelOpen, setTool, toolAvailable, textPanelPinned, toolState } from '../state/tool-store';
+import { setTool, toolAvailable, toolState } from '../state/tool-store';
+import { AfterPreviousDrawing } from '../components/canvas/after-previous-drawing';
 import type { Tool } from '../state/tool-store';
 import {
   applyBrush,
@@ -586,9 +586,6 @@ const Editor: Component = () => {
     // The Krita dockers are furniture wherever they sit: floating ones reopen too.
     toggleNavigatorPanel(panelOpenSaved('navigator'));
     toggleHistoryPanel(panelOpenSaved('history'));
-    // Only a docked/grouped Text panel is furniture; a floating one belongs to
-    // the Text tool and opens on an explicit Text gesture (test-text-panel-restore).
-    if (textPanelPinned()) setTextPanelOpen(panelOpenSaved('text'));
   };
   onMount(() => {
     applyPanelOpenState();
@@ -607,7 +604,6 @@ const Editor: Component = () => {
   createEffect(() => savePanelOpen('palettes', uiState.palettesOpen));
   createEffect(() => savePanelOpen('align', uiState.alignOpen));
   createEffect(() => savePanelOpen('properties', uiState.propertiesOpen));
-  createEffect(() => savePanelOpen('text', toolState.textPanelOpen));
   createEffect(() => savePanelOpen('navigator', uiState.navigatorOpen));
   createEffect(() => savePanelOpen('history', uiState.historyOpen));
   // The guided tour is opt-in only (v0.176.5). It used to auto-start on the
@@ -1487,6 +1483,7 @@ const Editor: Component = () => {
                     the id. (`engine.documentId` is the second half of the
                     guard — see PaintEngine.) */}
                 <Show when={doc().id} keyed>
+                <AfterPreviousDrawing>
                 <PaintCanvas
                   docWidth={docW()}
                   docHeight={docH()}
@@ -1515,22 +1512,11 @@ const Editor: Component = () => {
                   storedRev={doc().rev}
                   onSaveConflict={(copy, deleted, newer) => setElsewhere({ id: doc().id, name: doc().name, why: 'conflict', copy, deleted, newer })}
                 />
+                </AfterPreviousDrawing>
                 </Show>
                 <BrushHud />
                 <ColorDropHud />
                 <ReplayBar />
-                {/* Floating Text panel; when docked or grouped, DockZone / the
-                    group hosts it — and it stays open under every tool (round
-                    36). Phones have no docks: there it is a bottom sheet, and
-                    only under the Text tool, where it would not cover painting. */}
-                <Show
-                  when={
-                    toolState.textPanelOpen &&
-                    (isCompact() ? toolState.tool === 'text' : rendersOwnWindow('text'))
-                  }
-                >
-                  <TextPanel />
-                </Show>
                 {/* Floating reference window; when docked, DockZone hosts it. */}
                 <Show when={uiState.referenceOpen && rendersOwnWindow('reference')}>
                   <ReferenceWindow />

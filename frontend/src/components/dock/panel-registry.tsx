@@ -7,11 +7,9 @@ import { refDrag, ReferenceBody, setRefPanelEl } from '../reference-window/refer
 import { palDrag, PalettePanelBody, setPalettePanelEl } from '../palette-panel/palette-panel';
 import { alignDrag, AlignPanelBody, setAlignPanelEl } from '../align-panel/align-panel';
 import { propertiesDrag, PropertiesPanelBody, setPropertiesPanelEl } from '../properties-panel/properties-panel';
-import { setTextPanelEl, textDrag, TextPanelBody } from '../text-panel/text-panel';
 import { navigatorDrag, NavigatorPanelBody, setNavigatorPanelEl } from '../navigator-panel/navigator-panel';
 import { historyDrag, HistoryPanelBody, setHistoryPanelEl } from '../history-panel/history-panel';
 import type { DockPanelId } from '../../state/dock-store';
-import { setTextPanelOpen, toolState } from '../../state/tool-store';
 import {
   setBrushPanelOpen,
   setLayersPanelOpen,
@@ -43,7 +41,6 @@ export const PANEL_LABEL: Record<DockPanelId, string> = {
   palettes: 'Palettes',
   align: 'Transform & Align',
   properties: 'Properties',
-  text: 'Text',
   navigator: 'Navigator',
   history: 'Undo History',
 };
@@ -58,7 +55,6 @@ export const PANEL_DRAG: Record<DockPanelId, { begin: (e: PointerEvent) => void 
   palettes: palDrag,
   align: alignDrag,
   properties: propertiesDrag,
-  text: textDrag,
   navigator: navigatorDrag,
   history: historyDrag,
 };
@@ -73,7 +69,6 @@ export const CLOSE_PANEL: Record<DockPanelId, () => void> = {
   palettes: () => togglePalettes(false),
   align: () => toggleAlignPanel(false),
   properties: () => togglePropertiesPanel(false),
-  text: () => setTextPanelOpen(false),
   navigator: () => toggleNavigatorPanel(false),
   history: () => toggleHistoryPanel(false),
 };
@@ -89,8 +84,6 @@ export const PANEL_OPEN: Record<DockPanelId, () => boolean> = {
   palettes: () => uiState.palettesOpen,
   align: () => uiState.alignOpen,
   properties: () => uiState.propertiesOpen,
-  // Under any tool once docked: setTool leaves a docked panel's flag alone.
-  text: () => toolState.textPanelOpen,
   navigator: () => uiState.navigatorOpen,
   history: () => uiState.historyOpen,
 };
@@ -135,11 +128,6 @@ export const DockedPanelBody: Component<{ id: DockPanelId }> = (props) => (
     <Show when={props.id === 'properties'}>
       <div ref={setPropertiesPanelEl} class="properties-panel--docked">
         <PropertiesPanelBody docked />
-      </div>
-    </Show>
-    <Show when={props.id === 'text'}>
-      <div ref={setTextPanelEl} class="text-panel--docked">
-        <TextPanelBody docked />
       </div>
     </Show>
     <Show when={props.id === 'navigator'}>

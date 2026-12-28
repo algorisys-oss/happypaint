@@ -23,6 +23,19 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.267.0',
+    date: '2026-12-28',
+    title: 'Easier text, closer drawing sounds',
+    items: [
+      'Text settings are now in the Properties panel. The floating Text window, which opened on top of the text you were typing, is gone.',
+      'Esc keeps what you typed (it used to throw it away). Press Esc again to leave the Text tool for the tool you used before; ✕ still cancels.',
+      'A hint at the bottom of the canvas says how to add text and how to leave the Text tool. Its × hides it.',
+      'On a tablet held upright, Properties opens at the bottom right, so the canvas stays clear.',
+      'Drawing sounds follow the pen more closely: they start sooner and stop about twice as fast when your hand stops.',
+      'iPad: switching drawings or book pages no longer makes the graphics reset on big 16-bit drawings.',
+    ],
+  },
+  {
     version: '0.266.0',
     date: '2026-12-28',
     title: 'Pattern fills',

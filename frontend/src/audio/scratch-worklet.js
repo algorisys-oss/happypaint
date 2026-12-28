@@ -299,6 +299,18 @@ class RaspProcessor extends AudioWorkletProcessor {
     // Random slices sum in power: the windows' mean power is 0.375 each.
     const norm = 1 / Math.sqrt(0.375 * overlap);
     const bank = this.bank;
+    // A stroke starts: fill the bed at once with grains already part-way in
+    // (staggered phases), not one grain fading up over half its length,
+    // which made the pencil ~50 ms late (v0.267.0). env's 8 ms attack
+    // smooths the entry.
+    if (target > 0 && this.grains.length === 0) {
+      for (let k = 0; k < overlap; k++) {
+        this.spawn(s01);
+        const g = this.grains[this.grains.length - 1];
+        if (g) g.t = Math.round((g.len * (k + 1)) / (overlap + 1));
+      }
+      this.wait = 0;
+    }
     for (let i = 0; i < n; i++) {
       this.env += (target - this.env) * (target > this.env ? this.attack : this.release);
       if (target > 0) {

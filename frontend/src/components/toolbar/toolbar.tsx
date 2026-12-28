@@ -268,7 +268,6 @@ import {
   setPenEditMode,
   setPenOutput,
   type PenOutput,
-  setTextPanelOpen,
   setShapeKind,
   setConnectorRoute,
   setConnectorRadius,
@@ -334,6 +333,7 @@ import {
   toggleBrushPanel,
   toggleChrome,
   toggleLayersPanel,
+  togglePropertiesPanel,
   toggleToolbarOrientation,
   uiState,
 } from '../../state/ui-store';
@@ -2218,16 +2218,15 @@ const Toolbar: Component<{
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'text' }}
-          data-tip="Text — click empty to add; tap to edit; drag to move. Click again to show/hide the options panel"
+          data-tip="Text — click to add, drag for a text box; tap a text to edit it. Its settings are in Properties. Click again to show/hide Properties"
           aria-label="Text"
           onClick={() => {
-            // Entering Text opens the options panel; tapping Text again while
-            // already active toggles it — the discoverable way to bring a closed
-            // panel back without leaving the tool.
-            if (toolState.tool === 'text') setTextPanelOpen(!toolState.textPanelOpen);
+            // Entering Text shows Properties, where its settings are; tapping
+            // Text again while active toggles that panel (v0.267.0).
+            if (toolState.tool === 'text') togglePropertiesPanel();
             else {
               setTool('text');
-              setTextPanelOpen(true);
+              togglePropertiesPanel(true);
             }
           }}
         >
@@ -2396,7 +2395,7 @@ const Toolbar: Component<{
           hide={dockHidden}
           group="Type"
           items={[
-            { key: 'text', label: 'Text', tip: 'Text (T) — click empty to add; tap to edit; drag to move', icon: () => <TypeIcon size={ICON_SIZE} />, active: () => toolState.tool === 'text', choose: () => { setTool('text'); setTextPanelOpen(true); } },
+            { key: 'text', label: 'Text', tip: 'Text (T) — click empty to add; tap to edit; drag to move', icon: () => <TypeIcon size={ICON_SIZE} />, active: () => toolState.tool === 'text', choose: () => { setTool('text'); togglePropertiesPanel(true); } },
             { key: 'typepath', label: 'Type on a path', tip: 'Type on a path — click the outline of a shape or line to put text along it', icon: () => <TextPathIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'typepath', choose: () => pickVselMode('typepath') },
           ]}
         />

@@ -33,7 +33,7 @@ import {
   toggleTheme,
   toggleToolbarOrientation,
 } from '../../state/ui-store';
-import { setFillMethod, setShapeKind, setTool, setTextPanelOpen, toggleTextPanel } from '../../state/tool-store';
+import { setFillMethod, setShapeKind, setTool } from '../../state/tool-store';
 import { pickTool } from '../../state/tool-dock';
 import { setSwatchesPanelOpen } from '../../state/swatch-store';
 import { openRecolorArtwork } from '../../state/shape-ops-store';
@@ -218,7 +218,7 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   });
   add('tool:text', 'Text Tool', 'TOOLS', () => {
     setTool('text');
-    setTextPanelOpen(true);
+    togglePropertiesPanel(true);
   }, {
     shortcut: keyFor('tool-text'),
     keywords: ['type', 'font', 'typography', 'letters', 'writing'],
@@ -718,8 +718,12 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('panel:align', 'Transform & align panel', 'PANELS', () => toggleAlignPanel(), {
     keywords: ['align layers', 'center layer', 'distribute spacing', 'exact position size', 'width height pixels', 'rotation angle', 'align distribute'],
   });
-  add('panel:text', 'Text options panel', 'PANELS', () => toggleTextPanel(), {
-    keywords: ['font', 'typography', 'character panel', 'dock text panel'],
+  // The Text window became a section of Properties (v0.267.0): this opens both.
+  add('panel:text', 'Text options (in Properties)', 'PANELS', () => {
+    setTool('text');
+    togglePropertiesPanel(true);
+  }, {
+    keywords: ['font', 'typography', 'character panel', 'text panel'],
   });
   add('panel:palettes', 'Palette manager', 'PANELS', () => togglePalettes(), {
     keywords: ['color swatches', 'saved colors'],

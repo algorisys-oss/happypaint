@@ -243,7 +243,15 @@ interface Voice {
 }
 
 /** Seconds a moving stroke keeps sounding after its last pointer move. */
-const HOLD = 0.07;
+/**
+ * Seconds the sound waits for the next pen move before it falls silent. A
+ * pointermove comes every frame (~17 ms, ~33 ms if one is dropped); longer
+ * than that and the scratch outlasts the hand (0.07 until v0.267.0: the
+ * marker went on ~190 ms after the pen stopped).
+ */
+const HOLD = 0.045;
+/** Speed smoothing time constant, ms (see update). */
+export const SPEED_TAU = 15;
 
 export class DrawingSounds {
   private ctx: AudioContext | null = null;
@@ -454,8 +462,11 @@ export class DrawingSounds {
     const l = this.last;
     if (l && t > l.t) {
       const raw = Math.hypot(x - l.x, y - l.y) / (t - l.t);
-      // Low-pass the speed: per-event speed is noisy and would flutter.
-      this.speed += (Math.min(raw, FULL_SPEED * 3) - this.speed) * 0.35;
+      // Low-pass the speed: per-event speed is noisy and would flutter. The
+      // weight follows the time between events (SPEED_TAU), so a 120 Hz pen
+      // and a 60 Hz mouse follow the hand equally fast (v0.267.0).
+      const k = 1 - Math.exp(-(t - l.t) / SPEED_TAU);
+      this.speed += (Math.min(raw, FULL_SPEED * 3) - this.speed) * k;
     }
     this.last = { x, y, t };
     this.apply(pressure, dry, true);
@@ -481,10 +492,10 @@ export class DrawingSounds {
     const lv = voiceLevel(v.spec, this.speed, pressure, dry);
     const g = v.out.gain;
     g.cancelScheduledValues(now);
-    g.setTargetAtTime(lv.gain, now, 0.02);
+    g.setTargetAtTime(lv.gain, now, 0.012);
     // Fall silent when the pen stops (no more moves to cancel this), except
     // the airbrush, which hisses while it is held.
-    if (moving && v.spec.speedSens > 0) g.setTargetAtTime(0, now + HOLD, 0.05);
+    if (moving && v.spec.speedSens > 0) g.setTargetAtTime(0, now + HOLD, 0.02);
     v.spec.filters.forEach((f, i) => {
       v.filters[i].frequency.setTargetAtTime(Math.min(16000, f.freq * lv.bright), now, 0.05);
     });

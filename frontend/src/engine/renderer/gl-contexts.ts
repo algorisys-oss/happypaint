@@ -38,6 +38,8 @@ const created = new Map<GlOwner, number>();
 const released = new Map<GlOwner, number>();
 /** Contexts given back on purpose (v0.253.3): their loss event is ours. */
 const onPurpose = new WeakSet<object>();
+/** Waiting for the drawing's context to be given back (`whenEditorReleased`). */
+const editorWaiters = new Set<() => void>();
 
 interface CanvasLike {
   getContext(id: 'webgl2', attrs?: WebGLContextAttributes): unknown;
@@ -80,6 +82,32 @@ export function releaseGl(gl: WebGL2RenderingContext | null | undefined): void {
   } catch {
     // Already lost, or the extension is missing: nothing more to free.
   }
+  if (owner === 'editor' && !liveGl('editor')) {
+    const waiting = [...editorWaiters];
+    editorWaiters.clear();
+    for (const w of waiting) w();
+  }
+}
+
+/**
+ * Resolves once no drawing holds a context (v0.267.0), or after `timeoutMs`
+ * whatever happens. A drawing that closes keeps its textures until its last
+ * save has read them, and that takes seconds for float tiles on an iPad; the
+ * next drawing building its own in the meantime put both on the GPU at once,
+ * and the device reset graphics (iPad Pro report, 2026-12-28: 22 layers of
+ * 16-bit float, lost "open 0 s" into the next drawing).
+ */
+export function whenEditorReleased(timeoutMs: number): Promise<void> {
+  if (!liveGl('editor')) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      editorWaiters.delete(done);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    editorWaiters.add(done);
+  });
 }
 
 /**
@@ -140,6 +168,7 @@ export function glContextSummary(): string {
 /** Tests only: forget every count. */
 export function resetGlContextsForTest(): void {
   live.clear();
+  editorWaiters.clear();
   created.clear();
   released.clear();
 }

@@ -1,6 +1,7 @@
 import { CURRENT_PIGMENT_MODEL, pigmentModelOf } from '../../engine/color/pigment-model';
 import { bindPigmentModel } from '../../state/pigment-mixing';
 import { drawingSounds } from '../../audio/drawing-sounds';
+import { hideTextHint, textHintShown, textHintWords } from '../../state/text-hint';
 import { strokeSound } from '../../state/drawing-sounds-store';
 import { dipInkFor, dipNib, setInkLevel } from '../../state/dip-ink-store';
 import { glContextSummary, glOf, releaseGlOf, releasedOnPurpose } from '../../engine/renderer/gl-contexts';
@@ -316,11 +317,11 @@ import { createOutlinesHere } from '../../state/text-outlines-action';
 import { artboardAt, fitCanvasToArtboards, MIN_ARTBOARD, moveArtboard, newArtboardId, nextArtboardName, nextArtboardSpot, type Artboard } from '../../engine/artboards';
 import { artboardList, registerArtboardActions, selectArtboard, selectedArtboardId, setArtboardList, artboardMovesArt } from '../../state/artboard-store';
 import { activeIsVectorLayer, EXTRA_NAMES, offerPaintLayer, offerVectorLayer, pickTool } from '../../state/tool-dock';
-import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setShapeKind, setTextPanelOpen, setTool, setVselectMode, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
+import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, leaveTextTool, setShapeKind, setTool, setVselectMode, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
 import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon, drawTextSpecs, pathTextGlyphs, textSpecContains } from '../../engine/text/text-renderer';
 import { docTextPath, nearestLength, pathCaret, pathOffsetAt, pointAtLength, textPathEndPoint, textPathStartPoint, toTextPath } from '../../engine/text/text-on-path';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
-import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleOutlineView, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleSmartGuides, uiState } from '../../state/ui-store';
+import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleOutlineView, toggleHelp, togglePropertiesPanel, toggleLayersPanel, toggleReference, toggleSettings, toggleSmartGuides, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
 import {
   clearPointerReadout,
@@ -516,6 +517,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     baseSpec: TextSpec;
   }
   const [textEdit, setTextEdit] = createSignal<TextEdit | null>(null);
+  /** Touch-first screen (no Esc key at hand): the text hint words it for touch. */
+  const coarsePointer = (): boolean =>
+    typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   let textEditEl: HTMLDivElement | undefined;
   /** Set while a press on type on a path moves the caret: the blur it causes is not a commit. */
   let keepPathEditorFocus = false;
@@ -995,7 +999,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
   // ── Editing type on a path in place (v0.241.14) ──
   // The rich-text editor still takes the typing (keys, IME, B / I / U, the
-  // Text panel), but it is hidden: the overlay draws the text on its path as
+  // Properties ▸ Text), but it is hidden: the overlay draws the text on its path as
   // it will commit, with the caret and selection on the glyphs. Offsets are
   // characters (code points) of the editor's text, which on a path has no
   // line breaks, so the DOM's text nodes and the renderer's glyphs line up.
@@ -1059,9 +1063,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   });
   const onTextKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
+      // Esc keeps what was typed and stops editing (v0.267.0), as Photoshop
+      // and Figma do; it used to throw the text away with no warning. ✕ on
+      // the bar cancels. A second Esc leaves the Text tool (onKeyDown).
       e.preventDefault();
       e.stopPropagation();
-      cancelTextEditor();
+      void commitTextEditor();
     } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       e.stopPropagation();
@@ -1289,7 +1296,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       fontMissing,
       onMissingFont: (family) =>
         flashNotice(
-          `This text uses the font “${firstFamily(family)}”, which isn’t on this device, so it can’t be edited or moved without changing its look. Add the font (Text panel ▸ Add font), or convert the layer to a paint layer.`,
+          `This text uses the font “${firstFamily(family)}”, which isn’t on this device, so it can’t be edited or moved without changing its look. Add the font (Properties ▸ Text ▸ Fonts), or convert the layer to a paint layer.`,
           7000,
         ),
       background:
@@ -4531,7 +4538,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return true;
       }
       // The end bracket: where the text stops. On a closed path it starts on
-      // the start marker (a full lap), which wins; the Text panel's End
+      // the start marker (a full lap), which wins; the Text section's End
       // slider pulls it apart.
       const endPt = base.onPath ? textPathEndPoint(base) : null;
       if (endPt && near(endPt)) {
@@ -7895,7 +7902,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (!id) return;
         setTool('text');
         setActiveText({ layerId: id, objIndex: 0 });
-        setTextPanelOpen(true); // its Path row: start, Flip, Release
+        togglePropertiesPanel(true); // its Path row: start, Flip, Release
         // Straight into typing, the placeholder selected so the first key replaces it.
         setTextEdit({ x: spec.x, y: spec.y, layerId: id, objIndex: 0, baseSpec: spec });
         queueMicrotask(() => {
@@ -12663,7 +12670,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-text':
           setTool('text');
-          setTextPanelOpen(true);
+          togglePropertiesPanel(true);
           break;
         case 'tool-pen':
           setTool('pen');
@@ -13289,6 +13296,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           cancelXform();
           return;
         }
+        // Text tool: Esc with a text still open (focus moved to a panel)
+        // keeps it; with nothing open it leaves the tool for the one used
+        // before (v0.267.0).
+        if (toolState.tool === 'text') {
+          e.preventDefault();
+          if (textEdit()) void commitTextEditor();
+          else leaveTextTool();
+          return;
+        }
         resetSelectionDrafts();
         engine.cancelSelectionPreview();
         markDirty();
@@ -13605,6 +13621,22 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           </button>
         </div>
       </Show>
+      {/* Text tool hint chip (v0.267.0): how to add text and how to leave. */}
+      <Show when={toolState.tool === 'text' && textHintShown()}>
+        <div class="text-hint-chip" data-testid="text-hint" role="status">
+          <span data-testid="text-hint-words">{textHintWords(!!textEdit(), coarsePointer())}</span>
+          <button
+            type="button"
+            class="text-hint-chip__close"
+            aria-label="Hide this hint"
+            title="Hide this hint (Properties ▸ Text says the same)"
+            onPointerDown={(e) => e.preventDefault() /* keep the text box focused */}
+            onClick={() => hideTextHint()}
+          >
+            ×
+          </button>
+        </div>
+      </Show>
       <Show when={textEdit()}>
         {(ed) => {
           const scr = () =>
@@ -13664,12 +13696,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 // A press on the type itself (on a path) places the caret; the
                 // editor keeps going (see the canvas pointerdown).
                 if (keepPathEditorFocus) return;
-                // Don't commit when focus moves into the Text options panel —
+                // Don't commit when focus moves into Properties ▸ Text —
                 // the user is changing font/size/etc. and keeps editing. The
                 // Done/Cancel bar is handled explicitly (and keeps focus), so
                 // ignore it here too.
                 const rt = e.relatedTarget as HTMLElement | null;
-                if (rt && rt.closest('.text-panel, .text-panel--docked, .text-editor-actions')) return;
+                if (rt && rt.closest('.text-props, .text-editor-actions')) return;
                 void commitTextEditor();
               }}
             />
@@ -13742,7 +13774,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 type="button"
                 class="text-editor-actions__btn text-editor-actions__cancel"
                 aria-label="Cancel text"
-                title="Cancel (Esc)"
+                title="Cancel — throw away what was typed"
                 onPointerDown={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -13755,7 +13787,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 type="button"
                 class="text-editor-actions__btn text-editor-actions__done"
                 aria-label="Done — commit text"
-                title="Done (Cmd/Ctrl+Enter)"
+                title="Done (Esc or Cmd/Ctrl+Enter)"
                 onPointerDown={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
