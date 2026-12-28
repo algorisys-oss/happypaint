@@ -19,6 +19,7 @@ import type { PathFillStyle, PathSpec, PathStrokeStyle } from '../stroke/bezier-
 import { roughenOf, shadowOf, withoutShadow } from './effects';
 import { bakeCorners } from './live-corners';
 import { hasHeads, headedParts } from './arrowheads';
+import { artParts, hasArt } from './art-brush';
 
 export type AppearanceEntry =
   | { kind: 'fill'; fill: PathFillStyle; hidden?: boolean }
@@ -45,7 +46,8 @@ function own(spec: PathSpec): PathSpec {
 export function paintsOf(spec: PathSpec): PathSpec[] {
   const list = spec.appearance;
   // Arrowheads (v0.254.0) split a stroke part into its line and its heads.
-  if (!list?.length) return hasHeads(spec.stroke) ? headedParts(spec) : [spec];
+  // A brush stroke (v0.265.0) draws its artwork; it has no arrowheads.
+  if (!list?.length) return hasArt(spec.stroke) ? artParts(spec) : hasHeads(spec.stroke) ? headedParts(spec) : [spec];
   // The drop shadow belongs to the whole shape, not to each part (v0.251.0).
   const base = own(withoutShadow(spec));
   const { fill: _f, stroke: _s, ...bare } = base;
@@ -62,7 +64,7 @@ export function paintsOf(spec: PathSpec): PathSpec[] {
     else out.push({ ...bare, stroke: e.stroke });
   }
   if (!placed) out.push(base);
-  return out.some((p) => hasHeads(p.stroke)) ? out.flatMap(headedParts) : out;
+  return out.some((p) => hasHeads(p.stroke) || hasArt(p.stroke)) ? out.flatMap((p) => (hasArt(p.stroke) ? artParts(p) : headedParts(p))) : out;
 }
 
 /** Does any stroke of the shape (its own or the stack's) draw arrowheads? */
@@ -167,7 +169,7 @@ export function stackOf(spec: PathSpec): AppearanceEntry[] {
 export function expandAppearance(spec: PathSpec): PathSpec[] {
   // Roughen (v0.251.0) becomes real points (live corners stay live).
   const baked = roughenOf(spec) ? bakeCorners(spec) : spec;
-  if (!hasAppearance(baked) && !anyHeads(baked)) return [baked];
+  if (!hasAppearance(baked) && !anyHeads(baked) && !anyArt(baked)) return [baked];
   // A drop shadow belongs to the whole stack and cannot be a vector shape:
   // the parts go out without it (see `expandDropsShadow`).
   const live = withoutShadow(baked);
@@ -184,10 +186,15 @@ export function expandAppearance(spec: PathSpec): PathSpec[] {
 
 /** Whether Expand Appearance changes the shape (a stack or a roughen). */
 export function canExpand(spec: PathSpec): boolean {
-  return hasAppearance(spec) || !!roughenOf(spec) || anyHeads(spec);
+  return hasAppearance(spec) || !!roughenOf(spec) || anyHeads(spec) || anyArt(spec);
+}
+
+/** Does any stroke of the shape draw a brush's artwork (v0.265.0)? */
+export function anyArt(spec: PathSpec): boolean {
+  return allStrokes(spec).some((s) => hasArt(s));
 }
 
 /** Whether Expand Appearance drops the shape's drop shadow (it has a stack). */
 export function expandDropsShadow(spec: PathSpec): boolean {
-  return (hasAppearance(spec) || anyHeads(spec)) && !!shadowOf(spec);
+  return (hasAppearance(spec) || anyHeads(spec) || anyArt(spec)) && !!shadowOf(spec);
 }

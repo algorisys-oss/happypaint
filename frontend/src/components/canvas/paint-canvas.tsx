@@ -24,7 +24,7 @@ import { registerThumbnailer } from '../../state/navigator-store';
 import { withoutTaper } from '../../engine/brush/brush-presets';
 import { brushAssetsToStored } from '../../storage/brush-assets';
 import { bindEmbedFonts, firstFamily, fontMissing, fontsForSave } from '../../state/drawing-fonts';
-import { fillForNewPath, loadVectorStyle, recolorSpec, registerStyleEditor, restyleSpec, sameSpec, strokeForNewPath, styleFromSpec, vectorStyle } from '../../state/vector-style-store';
+import { fillForNewPath, loadVectorStyle, recolorSpec, registerArtEditor, registerStyleEditor, restyleSpec, sameSpec, strokeForNewPath, styleFromSpec, vectorStyle, withArtOptions } from '../../state/vector-style-store';
 import { shapeToSubpath } from '../../engine/vector/shape-paths';
 import { drawVectorSpecs, type VectorContext } from '../../engine/vector/vector-paths';
 import { hitTestSpecs, nextSelection, nodeAt, type NodeHit } from '../../engine/vector/hit-test';
@@ -33,6 +33,7 @@ import { expandToInstances, instanceMaster, instanceParts, makeSymbol, placeInst
 import { deleteSymbol, libraryMaster, nextSymbolName, renameSymbol, symbolEntries, upsertSymbol } from '../../engine/vector/symbol-library';
 import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from '../../state/symbol-store';
 import { setGlobalSwatchesView } from '../../state/swatch-store';
+import { setArtBrushesView, setSelectedArtView } from '../../state/art-brush-store';
 import { collectColors, remapColors } from '../../engine/vector/recolor-artwork';
 import { cleanWidths, locateOnStroke, pointAlong, removeWidthPoint, setWidthPoint, widthAt, withWidths, WIDTH_PROFILES } from '../../engine/vector/stroke-width';
 import { allCorners, bakeCorners, centreDistance, cornerInfo, geometryOf, radiusAtDistance, setCornerRadius, type CornerInfo } from '../../engine/vector/live-corners';
@@ -51,7 +52,8 @@ import { cutModeLayer, endCutMode, selectedAnchors, setSelectedAnchors, startCut
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind, invertAffine } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
 import { offsetSpec, outlineStrokeSpecs } from '../../engine/vector/offset';
-import { canExpand, expandAppearance, expandDropsShadow, stackOf, withAppearance } from '../../engine/vector/appearance';
+import { canExpand, expandAppearance, expandDropsShadow, paintsOf, stackOf, withAppearance } from '../../engine/vector/appearance';
+import { artFromShapes, hasArt, type ArtBrushKind } from '../../engine/vector/art-brush';
 import { anchorCount, simplifySpec } from '../../engine/vector/simplify';
 import { roundSpecCorners } from '../../engine/vector/round-corners';
 import { closeSpec, joinSpecs } from '../../engine/vector/join';
@@ -437,6 +439,8 @@ interface PaintCanvasProps {
   symbols?: import('../../engine/vector/symbol-library').SymbolDef[];
   /** The document's global swatches (v0.245.0), restored after the engine starts. */
   swatches?: import('../../engine/vector/global-swatches').GlobalSwatch[];
+  /** The drawing's art, scatter and pattern brushes (v0.265.0). */
+  artBrushes?: import('../../engine/vector/art-brush').StrokeArt[];
   /** Whether the drawing carries its fonts (R5; false = off). */
   embedFonts?: boolean;
   /** Fired after a canvas resize so the editor can reflow its size props. */
@@ -1362,6 +1366,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         if (!restoringSavedSelections) scheduleSave();
       },
+      onArtBrushesChanged: (lib) => {
+        setArtBrushesView(lib);
+        markDirty();
+        if (!restoringSavedSelections) scheduleSave();
+      },
       onArtboardsChanged: (boards) => {
         setArtboardList(boards);
         markDirty();
@@ -1404,6 +1413,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     engine.loadArtboards(props.artboards);
     engine.loadSymbols(props.symbols);
     engine.loadSwatches(props.swatches);
+    engine.loadArtBrushes(props.artBrushes);
     // Paths saved before v0.241.26 keep their brush from now on (R5); saved
     // once the save machinery is up (below).
     const frozenPaths = engine.freezePathBrushes();
@@ -2704,6 +2714,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             artboards: engine.artboardsForSave(),
             symbols: engine.symbolsForSave(),
             swatches: engine.swatchesForSave(),
+            artBrushes: engine.artBrushesForSave(),
             ...drawingAssetsForSave(),
             psd: stored?.psd ?? undefined,
             // Not stored yet ⇒ the drawing was made in this session, by this version.
@@ -3121,6 +3132,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             artboards: engine.artboardsForSave(),
             symbols: engine.symbolsForSave(),
             swatches: engine.swatchesForSave(),
+            artBrushes: engine.artBrushesForSave(),
             ...drawingAssetsForSave(),
             workspace: captureWorkspace(),
           },
@@ -7004,7 +7016,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     registerStyleEditor((style, patch) => {
       // Only stroke settings restyle; Fill FG / BG just picks a swatch for
       // Recolour and Fill, and must not push an empty undo step.
-      const strokeKeys = ['stroke', 'width', 'cap', 'join', 'dash', 'startHead', 'endHead', 'headScale', 'startScale', 'endScale', 'startOffset', 'endOffset', 'startFlip', 'endFlip'] as const;
+      const strokeKeys = ['stroke', 'width', 'cap', 'join', 'dash', 'startHead', 'endHead', 'headScale', 'startScale', 'endScale', 'startOffset', 'endOffset', 'startFlip', 'endFlip', 'art'] as const;
       if (toolState.tool === 'vselect' && strokeKeys.some((k) => k in patch)) {
         // Only shapes the restyle changes: a field committed twice (Enter,
         // then its change event) must not push an empty undo step.
@@ -7013,6 +7025,35 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return sameSpec(out, spec) ? spec : out;
         });
       }
+    });
+    // Brush options (v0.265.0): the selected shapes' brush copies take the
+    // change, and so does the drawing's brush of the same id (so the next
+    // strokes draw with it too) — one undo step.
+    registerArtEditor((patch) => {
+      const named = typeof patch.name === 'string' && patch.name.trim() ? { name: patch.name.trim().slice(0, 64) } : {};
+      const sel = toolState.tool === 'vselect' ? selectedNow() : [];
+      const v = activeVector();
+      if (!v || !sel.length) {
+        // Nothing selected: the drawing's brush picked for new lines.
+        const lib = engine.artBrushes();
+        if (lib.some((b) => b.id === vectorStyle.art)) engine.setArtBrushes(lib.map((b) => (b.id === vectorStyle.art ? { ...withArtOptions(b, patch), ...named } : b)), 'Brush Options');
+        return;
+      }
+      const ids = new Set<string>();
+      engine.batchHistory(() => {
+        editVSelectionAt(sel, (spec) => {
+          const s = spec.stroke;
+          if (!hasArt(s)) return spec;
+          ids.add(s.art.id);
+          const art = withArtOptions(s.art, patch);
+          return sameSpec(art, s.art) ? spec : { ...spec, stroke: { ...s, art } };
+        });
+        const lib = engine.artBrushes();
+        if (lib.some((b) => ids.has(b.id))) {
+          engine.setArtBrushes(lib.map((b) => (ids.has(b.id) ? { ...withArtOptions(b, patch), ...named } : b)), 'Brush Options');
+        }
+      }, 'Brush Options');
+      markDirty();
     });
     // ── Artboards (v0.228.0; components/canvas/artboard-tool.ts) ──
     const artTool = createArtboardTool({
@@ -8071,6 +8112,38 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         } else setVectorSelection(v.id, members);
         markDirty();
       },
+      makeArtBrush: (kind: ArtBrushKind) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select the artwork for the brush first', 2400);
+        // The shapes as drawn, each paint its own part (stacks, arrowheads,
+        // other brushes and live corners made plain). Textured Brush
+        // strokes are left out: a brush's art is vector.
+        const parts = sel.flatMap((i) => {
+          const spec = v.paths[i];
+          if (!spec || spec.hidden) return [];
+          return paintsOf(bakeCorners(spec)).filter((p) => p.fill || p.stroke?.kind === 'plain');
+        });
+        const label = kind === 'art' ? 'Art Brush' : kind === 'scatter' ? 'Scatter Brush' : 'Pattern Brush';
+        const lib = engine.artBrushes();
+        let n = 1;
+        while (lib.some((b) => b.name === `${label} ${n}`)) n++;
+        const art = artFromShapes(parts, kind, `${label} ${n}`, `b-${Math.random().toString(36).slice(2, 10)}`);
+        if (!art) return void flashNotice('A brush needs shapes with a fill or a plain stroke', 2600);
+        engine.setArtBrushes([...lib, art], 'New Brush');
+        // Picked for the next strokes; the selection itself is not restyled.
+        loadVectorStyle({ stroke: 'plain', art: art.id });
+        flashNotice(`Made “${art.name}” — draw a line with it, or pick it in Brush for a selected line`, 3200);
+        markDirty();
+      },
+      deleteArtBrush: (id) => {
+        const lib = engine.artBrushes();
+        if (!lib.some((b) => b.id === id)) return;
+        engine.setArtBrushes(lib.filter((b) => b.id !== id), 'Delete Brush');
+        if (vectorStyle.art === id) loadVectorStyle({ art: 'none' });
+        flashNotice('Brush deleted — lines drawn with it keep their copy', 2400);
+        markDirty();
+      },
       repeatInfo: () => {
         void documentState.layers;
         const r = selectedRepeat();
@@ -8149,6 +8222,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     });
     onCleanup(() => {
       registerStyleEditor(null);
+      registerArtEditor(null);
       registerVectorSelectionActions(null);
     });
     // Picking an object shows its style in the bar (Illustrator does the same),
@@ -8166,6 +8240,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         (style) => {
           if (style) loadVectorStyle(JSON.parse(style));
         },
+      ),
+    );
+    // The first selected shape's brush, for the bar's Brush options (v0.265.0).
+    createEffect(
+      on(
+        () => {
+          const sel = vectorSelection();
+          const v = activeVector();
+          const s = sel && v && sel.layerId === v.id && toolState.tool === 'vselect' ? v.paths[sel.indices[0]]?.stroke : undefined;
+          return hasArt(s) ? JSON.stringify(s.art) : '';
+        },
+        (art) => setSelectedArtView(art ? JSON.parse(art) : null),
       ),
     );
     // Another layer, or another tool, ends the selection.

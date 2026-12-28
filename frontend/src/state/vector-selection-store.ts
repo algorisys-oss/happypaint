@@ -366,6 +366,11 @@ export interface VectorSelectionActions {
   /** Release (Ctrl/⌘+Alt+Shift+B), Expand, Reverse front to back, a straight
    *  spine again, or Replace Spine (the selected path becomes the spine). */
   blendCommand(kind: 'release' | 'expand' | 'reverse' | 'straight' | 'spine'): void;
+  /** New Brush (v0.265.0): the selected shapes become an art, scatter or
+   *  pattern brush in the drawing's list, picked for the next strokes. */
+  makeArtBrush(kind: import('../engine/vector/art-brush').ArtBrushKind): void;
+  /** Take a brush out of the drawing's list (strokes keep their copies). */
+  deleteArtBrush(id: string): void;
   /** Repeat (v0.264.0): the repeat the selection is in, for its options. */
   repeatInfo(): { group: string; name: string; options: import('../engine/vector/repeat').RepeatOptions; sources: number; copies: number } | null;
   /** Repeat the selected shapes: radial, grid or mirror. */

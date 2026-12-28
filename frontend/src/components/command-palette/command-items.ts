@@ -465,6 +465,9 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:puppet-reset', 'Puppet Warp: Reset pins', 'LAYERS', shapes((a) => a.puppetCommand('reset')), { keywords: ['unwarp', 'puppet'] });
   add('shape:puppet-remove', 'Puppet Warp: Remove', 'LAYERS', shapes((a) => a.puppetCommand('remove')), { keywords: ['remove pins', 'puppet'] });
   add('shape:puppet-expand', 'Puppet Warp: Expand', 'LAYERS', shapes((a) => a.puppetCommand('expand')), { keywords: ['puppet to points', 'bake warp'] });
+  add('shape:art-brush', 'New Art Brush from selection', 'LAYERS', shapes((a) => a.makeArtBrush('art')), { keywords: ['art brush', 'brush from shapes', 'stretch along path', 'illustrator'] });
+  add('shape:scatter-brush', 'New Scatter Brush from selection', 'LAYERS', shapes((a) => a.makeArtBrush('scatter')), { keywords: ['scatter brush', 'stamp along path', 'confetti', 'leaves'] });
+  add('shape:pattern-brush', 'New Pattern Brush from selection', 'LAYERS', shapes((a) => a.makeArtBrush('pattern')), { keywords: ['pattern brush', 'tile along path', 'chain', 'border'] });
   add('shape:repeat-radial', 'Repeat: Radial', 'LAYERS', shapes((a) => a.makeRepeat('radial')), { keywords: ['repeat', 'radial', 'mandala', 'circle copies', 'illustrator'] });
   add('shape:repeat-grid', 'Repeat: Grid', 'LAYERS', shapes((a) => a.makeRepeat('grid')), { keywords: ['repeat', 'grid', 'tile', 'pattern', 'rows', 'columns'] });
   add('shape:repeat-mirror', 'Repeat: Mirror', 'LAYERS', shapes((a) => a.makeRepeat('mirror')), { keywords: ['repeat', 'mirror', 'symmetry', 'reflect copy'] });

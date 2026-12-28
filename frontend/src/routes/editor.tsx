@@ -194,6 +194,8 @@ interface LoadedDoc {
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
   /** Global swatches (v0.245.0). */
   swatches?: import('../engine/vector/global-swatches').GlobalSwatch[];
+  /** Art, scatter and pattern brushes (v0.265.0). */
+  artBrushes?: import('../engine/vector/art-brush').StrokeArt[];
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
@@ -414,6 +416,7 @@ async function applyLoadedDoc(
     artboards: stored.meta.artboards,
     symbols: stored.meta.symbols,
     swatches: stored.meta.swatches,
+    artBrushes: stored.meta.artBrushes,
     embedFonts: stored.meta.embedFonts !== false,
     layers,
     workspace: stored.meta.workspace,
@@ -1498,6 +1501,7 @@ const Editor: Component = () => {
                   artboards={doc().artboards}
                   symbols={doc().symbols}
                   swatches={doc().swatches}
+                  artBrushes={doc().artBrushes}
                   embedFonts={doc().embedFonts}
                   workspace={doc().workspace}
                   onDocResized={(w, h) => {

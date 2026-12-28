@@ -1,3 +1,4 @@
+import { isArtPart } from './art-brush';
 import { hasWidths, maxWidthMul, widthRings } from './stroke-width';
 import { allStrokes, paintsOf } from './appearance';
 import { headReach, isHeadPart, paintGroups } from './arrowheads';
@@ -148,7 +149,22 @@ export function vectorSpecBounds(spec: PathSpec): { x: number; y: number; width:
   }
   if (!(maxX >= minX)) return null;
   let reach = 0;
-  for (const part of paintsOf(spec)) if (part.stroke) reach = Math.max(reach, plainStrokePad(part.stroke));
+  const parts = paintsOf(spec);
+  // A brush stroke's artwork (v0.265.0) can reach past the line (a scatter
+  // brush, a wide pattern): measure it as drawn.
+  for (const part of parts) {
+    if (!isArtPart(part)) continue;
+    const pad = part.stroke ? plainStrokePad(part.stroke) : 0;
+    for (const sub of part.subpaths) {
+      for (const an of sub.anchors) {
+        add(an.x - pad, an.y - pad);
+        add(an.x + pad, an.y + pad);
+        if (an.inX !== undefined || an.inY !== undefined) add(an.x + (an.inX ?? 0), an.y + (an.inY ?? 0));
+        if (an.outX !== undefined || an.outY !== undefined) add(an.x + (an.outX ?? 0), an.y + (an.outY ?? 0));
+      }
+    }
+  }
+  for (const part of parts) if (part.stroke && !isArtPart(part)) reach = Math.max(reach, plainStrokePad(part.stroke));
   // Arrowheads (v0.254.0) reach past the line's end.
   for (const st of allStrokes(spec)) reach = Math.max(reach, headReach(st));
   // A line jump (v0.255.0) bulges out of the line.

@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.265.0',
+    date: '2026-12-28',
+    title: 'Art, scatter and pattern brushes',
+    items: [
+      'New: a Brush list for plain vector lines. Draw artwork along a line instead of a stroke — stretched (Taper, Comet), scattered (Dots, Leaves, Confetti) or tiled (Chain, Zigzag, Stitch). The Width sets its size.',
+      'Brush options (the ··· beside the list): colour the artwork in tints of your stroke colour, flip it, and space, scatter, size and turn a scatter brush.',
+      'Make your own: select shapes, then New Art, Scatter or Pattern Brush in the shape menu. It is saved with the drawing.',
+    ],
+  },
+  {
     version: '0.264.0',
     date: '2026-12-28',
     title: 'Repeat, and Symmetry on vector layers',

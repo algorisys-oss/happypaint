@@ -1,9 +1,13 @@
-import { type Component, createSignal, For, Show } from 'solid-js';
+import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { Portal } from 'solid-js/web';
+import { pushEscape } from '../../utils/escape-stack';
 import {
   HEAD_CHOICES,
   HEAD_OFFSET_PX_MAX,
   HEAD_SCALE_PCT_MAX,
   HEAD_SCALE_PCT_MIN,
+  editSelectedArt,
+  resolveArt,
   setVectorStyle,
   vectorStyle,
   VECTOR_WIDTH_MAX,
@@ -13,6 +17,10 @@ import {
 import { evaluateNumericExpression } from '../../utils/eval-expr';
 import type { StrokeCap, StrokeJoin } from '../../engine/stroke/bezier-path';
 import type { DashPreset } from '../../engine/vector/vector-paths';
+import { ART_BRUSH_PRESETS } from '../../engine/vector/art-brush-presets';
+import { SCATTER_MAX, SPACING_MAX, SPACING_MIN, TURN_MAX, type StrokeArt } from '../../engine/vector/art-brush';
+import { drawingArtBrushes, selectedArt } from '../../state/art-brush-store';
+import { vectorSelectionActions } from '../../state/vector-selection-store';
 import './vector-style-bar.css';
 
 /**
@@ -117,6 +125,122 @@ const VectorStyleBar: Component<{
     );
   };
 
+  // ── Art, scatter and pattern brushes (v0.265.0) ──
+  // The panel's place on screen (under its button), or null when closed.
+  const [artOpts, setArtOpts] = createSignal<{ x: number; y: number } | null>(null);
+  let artPanel: HTMLDivElement | undefined;
+  createEffect(() => {
+    const at = artOpts();
+    if (!at || !artPanel) return;
+    const w = artPanel.offsetWidth;
+    const h = artPanel.offsetHeight;
+    artPanel.style.left = `${Math.max(8, Math.min(at.x, window.innerWidth - w - 8))}px`;
+    artPanel.style.top = `${Math.max(8, Math.min(at.y, window.innerHeight - h - 8))}px`;
+  });
+  createEffect(() => {
+    if (artOpts()) onCleanup(pushEscape(() => setArtOpts(null)));
+  });
+  // No brush to edit (deleted, deselected): the panel closes.
+  createEffect(() => {
+    if (artOpts() && !editedArt()) setArtOpts(null);
+  });
+  const ownBrush = (id: string) => drawingArtBrushes().some((b) => b.id === id);
+  /** The brush the options edit: the selected line's, else the drawing's
+   *  brush picked for new lines (a built-in cannot change on its own). */
+  const editedArt = (): StrokeArt | null => selectedArt() ?? (ownBrush(vectorStyle.art) ? resolveArt(vectorStyle.art) : null);
+  const KIND_LABEL: Record<StrokeArt['kind'], string> = { art: 'Art', scatter: 'Scatter', pattern: 'Pattern' };
+  const artNum = (label: string, testid: string, tip: string, get: (a: StrokeArt) => number, put: (v: number) => Partial<StrokeArt>, suffix: string) => (
+    <label class="art-opts__row" data-tip={tip}>
+      <span>{label}</span>
+      <input
+        class="toolbar__value toolbar__value--edit vector-style__width"
+        type="text"
+        inputmode="decimal"
+        autocomplete="off"
+        spellcheck={false}
+        data-testid={testid}
+        aria-label={label}
+        value={`${editedArt() ? Math.round(get(editedArt()!) * 100) / 100 : 0}${suffix}`}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+        onChange={(e) => {
+          const a = editedArt();
+          if (!a) return;
+          const v = evaluateNumericExpression(e.currentTarget.value.replace(/(%|°)$/, ''), get(a));
+          if (v !== null) editSelectedArt(put(v));
+          const now = editedArt();
+          e.currentTarget.value = `${now ? Math.round(get(now) * 100) / 100 : 0}${suffix}`;
+        }}
+      />
+    </label>
+  );
+  const artOptions = () => {
+    const a = editedArt();
+    if (!a) return null;
+    const own = ownBrush(a.id);
+    return (
+      <div class="art-opts__body" data-testid="vector-art-options-row">
+        <div class="art-opts__title">{KIND_LABEL[a.kind]} brush · {own ? 'this drawing' : selectedArt() ? "this line's copy" : 'built-in'}</div>
+        <Show when={own}>
+          <label class="art-opts__row" data-tip="The brush's name in this drawing's list">
+            <span>Name</span>
+            <input
+              class="toolbar__value toolbar__value--edit vector-style__name"
+              type="text"
+              autocomplete="off"
+              spellcheck={false}
+              data-testid="vector-art-name"
+              aria-label="Brush name"
+              value={a.name}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              onChange={(e) => editSelectedArt({ name: e.currentTarget.value })}
+            />
+          </label>
+        </Show>
+        <select
+          class="brush-panel__select"
+          value={a.colorize ?? 'own'}
+          data-testid="vector-art-colorize"
+          title="Colours — Own: the artwork's colours. Tints: tints of the stroke colour (black becomes the stroke colour, white stays white)"
+          aria-label="Brush colours"
+          onChange={(e) => editSelectedArt({ colorize: e.currentTarget.value === 'tint' ? 'tint' : undefined })}
+        >
+          <option value="own">Colours: Own</option>
+          <option value="tint">Colours: Tints</option>
+        </select>
+        <label class="art-opts__row art-opts__check" data-tip="Mirror the artwork across the line">
+          <input type="checkbox" data-testid="vector-art-flip" checked={!!a.flip} onChange={(e) => editSelectedArt({ flip: e.currentTarget.checked || undefined })} />
+          <span>Flip across the line</span>
+        </label>
+        <Show when={a.kind === 'scatter'}>
+          {artNum('Spacing', 'vector-art-spacing', `From one copy to the next, in percent of the copy's length: 100% touching (${SPACING_MIN * 100}–${SPACING_MAX * 100}%)`, (x) => (x.spacing ?? 1) * 100, (v) => ({ spacing: v / 100 }), '%')}
+          {artNum('Scatter', 'vector-art-scatter', `Copies move off the line at random, up to this percent of the width to either side (0–${SCATTER_MAX * 100}%)`, (x) => (x.scatter ?? 0) * 100, (v) => ({ scatter: v / 100 }), '%')}
+          {artNum('Size ±', 'vector-art-size', 'Each copy is up to this percent bigger or smaller, at random (0–100%)', (x) => (x.sizeJitter ?? 0) * 100, (v) => ({ sizeJitter: v / 100 }), '%')}
+          {artNum('Turn ±', 'vector-art-turn', `Each copy turns up to this many degrees either way, at random (0–${TURN_MAX}°)`, (x) => x.turn ?? 0, (v) => ({ turn: v }), '°')}
+          <label class="art-opts__row art-opts__check" data-tip="Copies stay upright instead of turning with the line">
+            <input type="checkbox" data-testid="vector-art-upright" checked={!!a.upright} onChange={(e) => editSelectedArt({ upright: e.currentTarget.checked || undefined })} />
+            <span>Keep copies upright</span>
+          </label>
+        </Show>
+        <Show when={own}>
+          <button
+            class="button"
+            data-testid="vector-art-delete"
+            data-tip="Take this brush out of the drawing's list. Lines drawn with it keep their copy"
+            onClick={() => vectorSelectionActions()?.deleteArtBrush(a.id)}
+          >
+            Delete brush
+          </button>
+        </Show>
+      </div>
+    );
+  };
+
   return (
     <div class="toolbar__group vector-style" role="group" aria-label="Stroke and fill style">
       <Show when={props.stroke}>
@@ -154,6 +278,54 @@ const VectorStyleBar: Component<{
               onChange={(e) => commitWidth(e.currentTarget)}
             />
           </label>
+          <select
+            class="brush-panel__select"
+            value={vectorStyle.art}
+            data-testid="vector-stroke-art"
+            title="Brush — None: a line. Art: one artwork stretched along the line. Scatter: copies placed along it. Pattern: a tile repeated along it. The Width sets the brush's size. Make your own from selected shapes in the shape menu (New Art / Scatter / Pattern Brush)"
+            aria-label="Brush"
+            onChange={(e) => setVectorStyle({ art: e.currentTarget.value })}
+          >
+            <option value="none">Brush: None</option>
+            <optgroup label="Built-in">
+              <For each={ART_BRUSH_PRESETS}>{(b) => <option value={b.id}>{KIND_LABEL[b.kind]}: {b.name}</option>}</For>
+            </optgroup>
+            <Show when={drawingArtBrushes().length}>
+              <optgroup label="This drawing">
+                <For each={drawingArtBrushes()}>{(b) => <option value={b.id}>{KIND_LABEL[b.kind]}: {b.name}</option>}</For>
+              </optgroup>
+            </Show>
+            <Show when={vectorStyle.art !== 'none' && !resolveArt(vectorStyle.art) && selectedArt()?.id === vectorStyle.art}>
+              <option value={vectorStyle.art}>{KIND_LABEL[selectedArt()!.kind]}: {selectedArt()!.name} (this line's)</option>
+            </Show>
+          </select>
+          <Show when={vectorStyle.art !== 'none'}>
+            <button
+              class="button vector-style__swap"
+              classList={{ 'is-active': !!artOpts() }}
+              data-testid="vector-art-options"
+              data-tip={editedArt() ? "Brush options: colours, flip, and for a scatter brush the spacing, scatter, size and turn" : 'Brush options: select a line drawn with this brush (a built-in brush changes only on a line)'}
+              aria-label="Brush options"
+              aria-expanded={!!artOpts()}
+              aria-haspopup="dialog"
+              disabled={!editedArt()}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setArtOpts(artOpts() ? null : { x: r.left, y: r.bottom + 4 });
+              }}
+            >
+              ···
+            </button>
+            <Show when={artOpts() && editedArt()}>
+              <Portal>
+                <div class="layer-menu__backdrop" onClick={() => setArtOpts(null)}>
+                  <div ref={artPanel} class="layer-menu art-opts" role="dialog" aria-label="Brush options" onClick={(e) => e.stopPropagation()}>
+                    {artOptions()}
+                  </div>
+                </div>
+              </Portal>
+            </Show>
+          </Show>
           <select
             class="brush-panel__select"
             value={vectorStyle.cap}

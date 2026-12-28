@@ -86,6 +86,11 @@ export interface PathStrokeStyle {
    *  engine/vector/stroke-width.ts) — points along each subpath (t 0..1)
    *  with a width multiplier. Absent ⇒ an even stroke, as before. */
   widths?: { t: number; w: number }[];
+  /** Plain only (v0.265.0; engine/vector/art-brush.ts): an art, scatter or
+   *  pattern brush — the stroke draws this artwork along the path instead
+   *  of a line, sized by `size`. A copy, so the shape draws the same in any
+   *  drawing. Absent ⇒ a line, as before; an older build draws the line. */
+  art?: import('../vector/art-brush').StrokeArt;
   /** Plain only (v0.254.0; engine/vector/arrowheads.ts): heads at the start
    *  and end of each open subpath. Absent ⇒ none, as before. */
   startHead?: import('../vector/arrowheads').ArrowHead;

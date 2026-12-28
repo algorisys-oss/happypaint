@@ -1,6 +1,6 @@
 import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
 import { shadowOf, withoutShadow, type ShadowEffect } from '../engine/vector/effects';
-import { anyHeads, hasAppearance, paintsOf } from '../engine/vector/appearance';
+import { anyArt, anyHeads, hasAppearance, paintsOf } from '../engine/vector/appearance';
 import { paintGroups } from '../engine/vector/arrowheads';
 import { jumpedShapes } from '../engine/vector/connector-jumps';
 import { geometryOf } from '../engine/vector/live-corners';
@@ -149,7 +149,8 @@ export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) =
   // An appearance stack (v0.250.0): one element per paint, bottom first, in
   // a group so the shape stays one object in an editor.
   // Arrowheads (v0.254.0) likewise: the line cut back, then the heads filled.
-  if (hasAppearance(spec) || anyHeads(spec)) {
+  // A brush stroke (v0.265.0): its art shapes.
+  if (hasAppearance(spec) || anyHeads(spec) || anyArt(spec)) {
     // A translucent line and its heads as one group (`paintGroups`), so
     // their overlap does not show darker.
     const inner = paintGroups(paintsOf(spec))

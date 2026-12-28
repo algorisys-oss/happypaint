@@ -92,6 +92,17 @@ export function RepeatIcon(props: IconProps) {
   );
 }
 
+/** Art, scatter and pattern brushes (v0.265.0): leaves along a curve. */
+export function ArtBrushIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <path d="M3 18c4-9 13-12 18-12" />
+      <path d="M6 13.5c1.6-2.4 4.4-2.4 4.4-2.4s-.6 2.8-3 3.6" fill="currentColor" />
+      <path d="M12 9.4c1.6-2.2 4.6-2 4.6-2s-.8 2.8-3.2 3.4" fill="currentColor" />
+    </Svg>
+  );
+}
+
 /** Distort (v0.261.0): a grid bent out of square, with corner points. */
 export function DistortIcon(props: IconProps) {
   return (

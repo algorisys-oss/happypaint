@@ -1,6 +1,6 @@
 import { roughenOf, withoutRoughen } from './effects';
 import { hasWidths, widthOutline, widthSubpaths } from './stroke-width';
-import { anyHeads, expandAppearance, hasAppearance } from './appearance';
+import { anyArt, anyHeads, expandAppearance, hasAppearance } from './appearance';
 import { bakeCorners, geometryOf } from './live-corners';
 import type { PathSpec, Pt, Subpath } from '../stroke/bezier-path';
 import { clipMultiPolys, multiPolyToSubpaths, specArea, subpathPoints, type MultiPoly, type Ring } from './pathfinder';
@@ -260,7 +260,8 @@ export function outlineStrokeSpecs(spec: PathSpec): { specs: PathSpec[]; failed:
   // An appearance stack (v0.250.0): every stroke in it is outlined, each
   // fill kept as a shape, in drawing order.
   // A stack, or arrowheads (v0.254.0): each part outlined on its own.
-  if (hasAppearance(spec) || anyHeads(spec)) {
+  // A brush stroke (v0.265.0): its art shapes, each outlined.
+  if (hasAppearance(spec) || anyHeads(spec) || anyArt(spec)) {
     const out: PathSpec[] = [];
     let failed = false;
     let any = false;

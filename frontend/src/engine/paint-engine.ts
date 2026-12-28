@@ -9,6 +9,7 @@ import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from
 import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
 import { canMergeAsVectors, mergeVectorSpecs, type MergePlan } from './vector/merge-vectors';
 import { sanitizeSwatches, type GlobalSwatch } from './vector/global-swatches';
+import { sanitizeArtList, type StrokeArt } from './vector/art-brush';
 import { geometryOf } from './vector/live-corners';
 import { previewConnectors, settleConnectors } from './vector/connectors';
 import { blendOf, DEFAULT_BLEND, expandBlend, releaseBlend, settleBlends, type BlendOptions } from './vector/blend';
@@ -425,6 +426,8 @@ export interface PaintEngineOptions {
   onSymbolsChanged?: (lib: SymbolDef[]) => void;
   /** The drawing's global swatches changed (v0.245.0). */
   onSwatchesChanged?: (lib: GlobalSwatch[]) => void;
+  /** The drawing's art, scatter and pattern brushes changed (v0.265.0). */
+  onArtBrushesChanged?: (lib: StrokeArt[]) => void;
   /** Called when the document's artboards change (v0.228.0). */
   onArtboardsChanged?: (boards: Artboard[]) => void;
   /**
@@ -4769,6 +4772,7 @@ export class PaintEngine {
       case 'setArtboards': this.setArtboards(a.boards as Artboard[]); break;
       case 'setSymbolLibrary': this.setSymbolLibrary(a.lib as SymbolDef[]); break;
       case 'setGlobalSwatches': this.setGlobalSwatches(a.lib as GlobalSwatch[]); break;
+      case 'setArtBrushes': this.setArtBrushes(a.lib as StrokeArt[]); break;
       case 'shiftPaintRegion': this.shiftPaintRegion(a.rect as Rect, a.dx as number, a.dy as number, a.copy as boolean, a.label as string); break;
       case 'airbrush': this.brushEngine.spray(a.n as number); break;
       case 'endStroke': this.endStroke(); break;
@@ -11361,6 +11365,52 @@ export class PaintEngine {
   /** The swatches in their stored form; undefined when there are none. */
   swatchesForSave(): GlobalSwatch[] | undefined {
     return this.swatchLib.length ? this.globalSwatches() : undefined;
+  }
+
+  // ── Art, scatter and pattern brushes (v0.265.0; engine/vector/art-brush.ts) ──
+  // The drawing's own brushes, for picking. A stroke that uses one keeps its
+  // own copy, so this list never affects how anything draws.
+  private artLib: StrokeArt[] = [];
+
+  /** The drawing's brushes (copies). */
+  artBrushes(): StrokeArt[] {
+    return JSON.parse(JSON.stringify(this.artLib)) as StrokeArt[];
+  }
+
+  private artBrushesChanged(): void {
+    this.options.onArtBrushesChanged?.(this.artBrushes());
+  }
+
+  /** Replace the list as one undo step (recorded for replay). */
+  setArtBrushes(next: readonly StrokeArt[], label = 'Brushes'): void {
+    const before = this.artLib;
+    const after = sanitizeArtList(next);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.record('setArtBrushes', { lib: after });
+    this.artLib = after;
+    this.history.push({
+      bytes: JSON.stringify(after).length + JSON.stringify(before).length,
+      undo: () => {
+        this.artLib = before;
+        this.artBrushesChanged();
+      },
+      redo: () => {
+        this.artLib = after;
+        this.artBrushesChanged();
+      },
+    }, label);
+    this.artBrushesChanged();
+  }
+
+  /** Restore a document's brushes (no undo step). */
+  loadArtBrushes(stored: unknown): void {
+    this.artLib = sanitizeArtList(stored);
+    this.artBrushesChanged();
+  }
+
+  /** The brushes in their stored form; undefined when there are none. */
+  artBrushesForSave(): StrokeArt[] | undefined {
+    return this.artLib.length ? this.artBrushes() : undefined;
   }
 
   // ── Saved selections (v0.194.0; Photoshop's Select › Save / Load Selection) ──

@@ -4,6 +4,9 @@ import { dashFor, type DashPreset } from '../engine/vector/vector-paths';
 import type { BrushSettings } from '../engine/brush/brush-presets';
 import { snapshotBrush } from '../engine/stroke/path-brush';
 import { ARROW_HEAD_KINDS, flips, type ArrowHead, type ArrowHeadKind } from '../engine/vector/arrowheads';
+import { sanitizeArt, type StrokeArt } from '../engine/vector/art-brush';
+import { artPreset } from '../engine/vector/art-brush-presets';
+import { drawingArtBrushes } from './art-brush-store';
 
 /**
  * vector-style-store — how the Pen draws a new Shape path (the first step of
@@ -39,6 +42,9 @@ export interface VectorStyle {
   endOffset: number;
   startFlip: boolean;
   endFlip: boolean;
+  /** Plain strokes (v0.265.0): an art, scatter or pattern brush's id (a
+   *  built-in's or the drawing's), or 'none' for a line. */
+  art: string;
 }
 
 export type HeadChoice = ArrowHeadKind | 'none';
@@ -67,6 +73,7 @@ export const DEFAULT_VECTOR_STYLE: VectorStyle = {
   endOffset: 0,
   startFlip: false,
   endFlip: false,
+  art: 'none',
 };
 
 const oneOf = <T extends string>(v: unknown, all: readonly T[], fallback: T): T =>
@@ -105,6 +112,7 @@ export function parseVectorStyle(raw: string | null): VectorStyle {
       endOffset: px(o.endOffset),
       startFlip: o.startFlip === true,
       endFlip: o.endFlip === true,
+      art: typeof o.art === 'string' && o.art && o.art.length <= 64 ? o.art : 'none',
     };
   } catch {
     return { ...d };
@@ -164,6 +172,32 @@ function expandPatch(patch: Partial<VectorStyle>): Partial<VectorStyle> {
   return out;
 }
 
+/** The brush with this id: a built-in's or the drawing's (a copy), or null. */
+export function resolveArt(id: string): StrokeArt | null {
+  if (!id || id === 'none') return null;
+  const own = artPreset(id) ?? drawingArtBrushes().find((b) => b.id === id);
+  return own ? sanitizeArt(JSON.parse(JSON.stringify(own))) : null;
+}
+
+/** Brush options edited on the selected shapes (v0.265.0): the stroke bar's
+ *  Brush options call this; paint-canvas applies it to the selection. */
+let artEditor: ((patch: Partial<StrokeArt>) => void) | null = null;
+export function registerArtEditor(fn: ((patch: Partial<StrokeArt>) => void) | null): void {
+  artEditor = fn;
+}
+export function editSelectedArt(patch: Partial<StrokeArt>): void {
+  artEditor?.(patch);
+}
+
+/** A stroke's brush with options changed, cleaned (the art itself stays). */
+export function withArtOptions(art: StrokeArt, patch: Partial<StrokeArt>): StrokeArt {
+  const { shapes: _s, w: _w, h: _h, id: _i, kind: _k, ...opts } = patch;
+  void _s; void _w; void _h; void _i; void _k;
+  const merged: Record<string, unknown> = { ...art, ...opts };
+  for (const k of Object.keys(opts)) if ((opts as Record<string, unknown>)[k] === undefined) delete merged[k];
+  return sanitizeArt(merged) ?? art;
+}
+
 /**
  * The stroke a new Shape path gets. `brush` is what the Pen made before
  * (a snapshot of the current brush); `plain` adds the vector style.
@@ -180,6 +214,9 @@ export function strokeForNewPath(
     return { brushId: brush.brushId, size: brush.size, color, opacity: brush.opacity, seed: brush.seed, ...own };
   }
   const dash = dashFor(style.dash, style.width);
+  // An art, scatter or pattern brush (v0.265.0): the stroke keeps its own
+  // copy, and a seed for the scatter's randomness.
+  const art = resolveArt(style.art);
   return {
     kind: 'plain',
     brushId: brush.brushId,
@@ -190,6 +227,7 @@ export function strokeForNewPath(
     join: style.join,
     ...(dash ? { dash } : {}),
     ...headsFromStyle(style),
+    ...(art ? { art, seed: brush.seed } : {}),
   };
 }
 
@@ -258,6 +296,7 @@ export function styleFromSpec(spec: PathSpec): Partial<VectorStyle> {
     endOffset: s.endHead?.offset ?? 0,
     startFlip: !!s.startHead?.flip,
     endFlip: !!s.endHead?.flip,
+    art: s.art?.id ?? 'none',
   };
 }
 
@@ -267,22 +306,27 @@ export function styleFromSpec(spec: PathSpec): Partial<VectorStyle> {
  * are kept. An object with no stroke gets none. Fill and colours change only
  * through `recolorSpec`. Pure.
  */
-export function restyleSpec(spec: PathSpec, style: VectorStyle): PathSpec {
+export function restyleSpec(spec: PathSpec, style: VectorStyle, resolve: (id: string) => StrokeArt | null = resolveArt): PathSpec {
   const s = spec.stroke;
   if (!s) return spec;
   if (style.stroke === 'brush') {
-    const { kind: _k, cap: _c, join: _j, miterLimit: _m, dash: _d, startHead: _h0, endHead: _h1, ...rest } = s;
-    void _k; void _c; void _j; void _m; void _d; void _h0; void _h1;
+    const { kind: _k, cap: _c, join: _j, miterLimit: _m, dash: _d, startHead: _h0, endHead: _h1, art: _a, ...rest } = s;
+    void _k; void _c; void _j; void _m; void _d; void _h0; void _h1; void _a;
     return { ...spec, stroke: { ...rest, seed: s.seed ?? Math.floor(Math.random() * 0x7fffffff) } };
   }
   const dash = dashFor(style.dash, style.width);
-  const { dash: _old, startHead: _h0, endHead: _h1, ...keep } = s;
+  const { dash: _old, startHead: _h0, endHead: _h1, art: had, ...keep } = s;
   void _old;
   void _h0;
   void _h1;
+  // The brush (v0.265.0): the shape keeps its own copy (and any options
+  // edited on it) while the bar shows the same brush; another brush is a
+  // fresh copy, 'none' a line again.
+  const art = style.art === 'none' ? null : had && had.id === style.art ? had : resolve(style.art);
+  const seed = art && keep.seed === undefined ? { seed: Math.floor(Math.random() * 0x7fffffff) } : {};
   return {
     ...spec,
-    stroke: { ...keep, kind: 'plain', size: style.width, cap: style.cap, join: style.join, ...(dash ? { dash } : {}), ...headsFromStyle(style) },
+    stroke: { ...keep, kind: 'plain', size: style.width, cap: style.cap, join: style.join, ...(dash ? { dash } : {}), ...headsFromStyle(style), ...(art ? { art } : {}), ...seed },
   };
 }
 

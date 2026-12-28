@@ -23,6 +23,7 @@
  * its last tangent.
  */
 
+import { artGroup } from './art-brush';
 import type { PathAnchor, PathSpec, PathStrokeStyle, Pt, Subpath } from '../stroke/bezier-path';
 import { cubicAt, segmentControls, segmentIsCurved } from '../stroke/bezier-path';
 import { geometryOf } from './live-corners';
@@ -488,7 +489,7 @@ function stripRadius(sub: Subpath): Subpath {
 }
 
 /** Paint parts in order, with a translucent line and its heads as one group. */
-export type PaintGroup = { part: PathSpec } | { group: [PathSpec, PathSpec]; opacity: number };
+export type PaintGroup = { part: PathSpec } | { group: PathSpec[]; opacity: number };
 
 /**
  * The parts as drawing units. A cut line and its heads overlap a little (the
@@ -502,6 +503,14 @@ export function paintGroups(parts: readonly PathSpec[]): PaintGroup[] {
   const skip = new Set<PathSpec>();
   for (const p of parts) {
     if (skip.has(p)) continue;
+    // A translucent brush stroke's art shapes (v0.265.0): one group.
+    const ag = artGroup(p);
+    if (ag) {
+      const members = ag.members.filter((m) => parts.includes(m));
+      for (const m of members) skip.add(m);
+      out.push({ group: members, opacity: ag.opacity });
+      continue;
+    }
     const h = headOfLine.get(p);
     const o = p.stroke?.opacity ?? 1;
     if (h && o < 1 && parts.includes(h)) {

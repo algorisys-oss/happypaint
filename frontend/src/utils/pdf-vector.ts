@@ -1,5 +1,5 @@
 import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
-import { anyHeads, hasAppearance, paintsOf } from '../engine/vector/appearance';
+import { anyArt, anyHeads, hasAppearance, paintsOf } from '../engine/vector/appearance';
 import { paintGroups } from '../engine/vector/arrowheads';
 import { jumpedShapes } from '../engine/vector/connector-jumps';
 import { shadowCopy, withoutShadow } from '../engine/vector/effects';
@@ -341,7 +341,8 @@ class PageWriter {
     // Arrowheads (v0.254.0) likewise: the cut line, then the filled heads.
     // A translucent line and its heads draw as one transparency group
     // (`paintGroups`, v0.255.0), so where they overlap it is not darker.
-    if (hasAppearance(spec) || anyHeads(spec)) {
+    // A brush stroke (v0.265.0): its art shapes.
+    if (hasAppearance(spec) || anyHeads(spec) || anyArt(spec)) {
       for (const g of paintGroups(paintsOf(spec))) {
         if ('part' in g) {
           await this.drawSpec(out, g.part);

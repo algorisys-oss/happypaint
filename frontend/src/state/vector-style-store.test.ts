@@ -12,6 +12,8 @@ import {
   resetVectorStyleForTests,
   setVectorStyle,
   strokeForNewPath,
+  resolveArt,
+  withArtOptions,
   vectorStyle,
 } from './vector-style-store';
 
@@ -86,7 +88,7 @@ describe('editing selected objects', () => {
   };
 
   test('the bar shows a selected object’s stroke, dash preset included', () => {
-    expect(styleFromSpec(plainSpec)).toEqual({ stroke: 'plain', width: 4, cap: 'butt', join: 'miter', dash: 'dash', startHead: 'none', endHead: 'none', headScale: 100, startScale: 100, endScale: 100, startOffset: 0, endOffset: 0, startFlip: false, endFlip: false });
+    expect(styleFromSpec(plainSpec)).toEqual({ stroke: 'plain', width: 4, cap: 'butt', join: 'miter', dash: 'dash', startHead: 'none', endHead: 'none', headScale: 100, startScale: 100, endScale: 100, startOffset: 0, endOffset: 0, startFlip: false, endFlip: false, art: 'none' });
     expect(styleFromSpec({ subpaths: [], stroke: { ...plainSpec.stroke, dash: [4, 6] } }).dash).toBe('dot');
     expect(styleFromSpec({ subpaths: [], stroke: { brushId: 'b', size: 9, color: [0, 0, 0], opacity: 1 } })).toEqual({ stroke: 'brush' });
     expect(styleFromSpec({ subpaths: [] })).toEqual({});
@@ -102,6 +104,38 @@ describe('editing selected objects', () => {
     expect(brushed.stroke!.size).toBe(4);
     expect(typeof brushed.stroke!.seed).toBe('number');
     expect(restyleSpec({ subpaths: [] }, DEFAULT_VECTOR_STYLE)).toEqual({ subpaths: [] });
+  });
+
+  test('an art brush (v0.265.0): picked, kept while the same, dropped for a line', () => {
+    const taper = { ...DEFAULT_VECTOR_STYLE, stroke: 'plain' as const, width: 6, art: 'builtin:taper' };
+    const on = restyleSpec(plainSpec, taper);
+    expect(on.stroke!.art?.name).toBe('Taper');
+    expect(typeof on.stroke!.seed).toBe('number');
+    expect(styleFromSpec(on).art).toBe('builtin:taper');
+    // Options edited on the shape survive a restyle with the same brush.
+    const edited = { ...on, stroke: { ...on.stroke!, art: withArtOptions(on.stroke!.art!, { flip: true }) } };
+    expect(restyleSpec(edited, { ...taper, width: 9 }).stroke!.art?.flip).toBe(true);
+    expect(restyleSpec(edited, { ...taper, art: 'builtin:dots' }).stroke!.art?.kind).toBe('scatter');
+    expect(restyleSpec(edited, { ...taper, art: 'none' }).stroke!.art).toBeUndefined();
+    expect(restyleSpec(edited, { ...taper, stroke: 'brush' }).stroke!.art).toBeUndefined();
+    expect(parseVectorStyle(JSON.stringify({ art: 'builtin:chain' })).art).toBe('builtin:chain');
+    expect(parseVectorStyle(JSON.stringify({ art: 5 })).art).toBe('none');
+    const stroke = strokeForNewPath(taper, { brushId: 'b', size: 3, opacity: 1, seed: 42 }, [0, 0, 0]);
+    expect(stroke.art?.id).toBe('builtin:taper');
+    expect(stroke.seed).toBe(42);
+    expect(strokeForNewPath(DEFAULT_VECTOR_STYLE, { brushId: 'b', size: 3, opacity: 1, seed: 42 }, [0, 0, 0]).art).toBeUndefined();
+  });
+
+  test('brush options: cleaned, the art itself kept', () => {
+    const art = resolveArt('builtin:dots')!;
+    const o = withArtOptions(art, { spacing: 50, scatter: 1, shapes: [], kind: 'art' });
+    expect(o.spacing).toBe(10);
+    expect(o.scatter).toBe(1);
+    expect(o.kind).toBe('scatter');
+    expect(o.shapes.length).toBe(art.shapes.length);
+    expect(withArtOptions(o, { scatter: undefined }).scatter).toBeUndefined();
+    expect(resolveArt('none')).toBeNull();
+    expect(resolveArt('nope')).toBeNull();
   });
 
   test('recolouring: stroke colour, fill set / removed / untouched', () => {
