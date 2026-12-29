@@ -1,4 +1,5 @@
 import { primeFloatReads, readFloat, readsHalf, widenHalf } from './renderer/float-read';
+import { nextNumberedName } from './layer-names';
 import { closeGapsRegion } from './fill/close-gaps';
 import { acquireBuffer, disposeGpuPool, releaseBuffer, resetGpuPool } from './renderer/gpu-pool';
 import { gpuProfile, wantsCanvasAntialias } from './renderer/gpu-profile';
@@ -1046,7 +1047,6 @@ export class PaintEngine {
 
   /** Active recording (null = not recording). Set via startRecording(). */
   private recorder: Recorder | null = null;
-  private layerNameCounter = 1; // the default document starts with "Layer 1"
 
   private readonly options: PaintEngineOptions;
   /**
@@ -9889,7 +9889,7 @@ export class PaintEngine {
     // A panel's Border stays a direct child of its panel (v0.256.4).
     if (!loc || (!isGroup(loc.node) && loc.node.panelBorder)) return;
     const before = this.captureStructure();
-    const group = createGroup(undefined, groupId);
+    const group = createGroup(this.nextGroupName(), groupId);
     // Pass Through (round 39): a layer's blend mode keeps blending with the
     // painting below once grouped, as in Procreate and Photoshop — an isolated
     // group made a Color Dodge layer lose its glow.
@@ -9943,7 +9943,7 @@ export class PaintEngine {
     for (let i = container.length - 1; i >= 0; i--) {
       if (selected.has(container[i].id)) container.splice(i, 1);
     }
-    const group = createGroup(undefined, groupId);
+    const group = createGroup(this.nextGroupName(), groupId);
     // Pass Through (round 39): a layer's blend mode keeps blending with the
     // painting below once grouped, as in Procreate and Photoshop — an isolated
     // group made a Color Dodge layer lose its glow.
@@ -12295,8 +12295,21 @@ export class PaintEngine {
     this.layersChanged();
   }
 
+  /** Every node name in the tree, groups and layers, at any depth. */
+  private *allNodeNames(nodes: LayerNode[] = this.doc.layers): Generator<string> {
+    for (const n of nodes) {
+      yield n.name;
+      if (isGroup(n)) yield* this.allNodeNames(n.children);
+    }
+  }
+
+  /** One past the highest "Layer N" in the drawing (layer-names.ts). */
   private nextLayerName(): string {
-    return `Layer ${++this.layerNameCounter}`;
+    return nextNumberedName('Layer', this.allNodeNames());
+  }
+
+  private nextGroupName(): string {
+    return nextNumberedName('Group', this.allNodeNames());
   }
 
   private fullRect(): Rect {

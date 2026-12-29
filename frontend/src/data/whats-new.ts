@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.271.2',
+    date: '2026-12-30',
+    title: 'Search your drawings',
+    items: [
+      'Search the gallery: type part of a drawing’s or a book’s name. Every word has to match, in any order, ignoring capitals and accents. Book pages are found too, labelled with their book.',
+      'New layers and groups no longer repeat a name: after reopening a drawing, the next layer continues from the highest number (Layer 4 after Layer 3), not from Layer 2 again.',
+      'Flat Brush lays down a new colour on a painted layer: before, it mostly smeared the paint already there. Pick Flat Brush again in Brushes to get the new setting.',
+    ],
+  },
+  {
     version: '0.271.1',
     date: '2026-12-29',
     title: 'Export a whole book',

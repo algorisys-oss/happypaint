@@ -1279,6 +1279,10 @@ export const BRUSH_PRESETS: BrushPreset[] = [
   },
   {
     // Flat paint brush — square tip raked along the stroke; smears a little.
+    // Mix 0.3 since v0.271.2: at 0.7 it was 70 % smear, so a new colour on a
+    // painted layer barely showed (Sumedh, 2026-12-29: one white stroke over
+    // grey moved it a quarter of the way, Acrylic half). Brushes saved by the
+    // user and recorded strokes keep their own values.
     id: 'flat-brush',
     name: 'Flat Brush',
     category: 'Paint',
@@ -1295,7 +1299,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     pressureCurve: 1.0,
     tipId: 'square',
     dynamics: { rotation: { source: 'angle' } },
-    wet: { wetness: 0.75, load: 1, mix: 0.7, pigment: true },
+    wet: { wetness: 0.75, load: 1, mix: 0.3, pigment: true },
   },
   {
     // Loose wet wash — very soft, low-flow watercolour that mixes underlying paint.

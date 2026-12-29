@@ -11,6 +11,9 @@ import Camera from 'lucide-solid/icons/camera';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Copy from 'lucide-solid/icons/copy';
 import Pencil from 'lucide-solid/icons/pencil';
+import Search from 'lucide-solid/icons/search';
+import X from 'lucide-solid/icons/x';
+import { matchesQuery } from '../utils/search-match';
 import AppLogo from '../components/app-logo/app-logo';
 import NewDocumentDialog from '../components/new-document-dialog/new-document-dialog';
 import type { NewDocumentSpec } from '../components/new-document-dialog/new-document-dialog';
@@ -184,12 +187,28 @@ const Gallery: Component = () => {
     setShowPages(v);
     localStorage.setItem('happypaint-gallery-show-pages', v ? '1' : '0');
   };
+  /** Gallery search (v0.271.2): names of drawings and books. */
+  const [query, setQuery] = createSignal('');
+  const searching = () => query().trim() !== '';
+  /** The book a page belongs to, for its card and for search. */
+  const bookNameOf = () => {
+    const m = new Map<string, string>();
+    for (const p of projects() ?? []) for (const id of p.pageIds) m.set(id, p.name);
+    return m;
+  };
   const drawings = () => {
     const list = docs() ?? [];
+    // A search looks through every drawing, book pages included: the page
+    // you are looking for is often one that the grid hides inside its book.
+    if (searching()) {
+      const books = bookNameOf();
+      return list.filter((d) => matchesQuery([d.name, books.get(d.id)], query()));
+    }
     if (showPages()) return list;
     const pages = bookPageIds();
     return list.filter((d) => !pages.has(d.id));
   };
+  const books = () => (projects() ?? []).filter((p) => matchesQuery(p.name, query()));
   /** A book's cover: its first page that has a thumbnail. */
   const coverUrl = (p: StoredProject) => {
     const m = docById();
@@ -490,7 +509,41 @@ const Gallery: Component = () => {
           </section>
         </Match>
         <Match when={(docs() ?? []).length > 0}>
-      <Show when={(projects() ?? []).length > 0}>
+      <div class="gallery__search" role="search">
+        <Search size={16} aria-hidden="true" />
+        <input
+          type="search"
+          data-testid="gallery-search"
+          placeholder="Search drawings and books"
+          aria-label="Search drawings and books"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck={false}
+          enterkeyhint="search"
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && query()) {
+              e.preventDefault();
+              setQuery('');
+            }
+          }}
+        />
+        <Show when={query()}>
+          <button class="gallery__search-clear" data-testid="gallery-search-clear" aria-label="Clear search" onClick={() => setQuery('')}>
+            <X size={16} />
+          </button>
+        </Show>
+      </div>
+      <Show when={searching()}>
+        <p class="gallery__note" data-testid="gallery-search-count" aria-live="polite">
+          {drawings().length === 0 && books().length === 0
+            ? `Nothing matches "${query().trim()}".`
+            : `${drawings().length} ${drawings().length === 1 ? 'drawing' : 'drawings'}` +
+              (books().length ? `, ${books().length} ${books().length === 1 ? 'book' : 'books'}` : '')}
+        </p>
+      </Show>
+      <Show when={books().length > 0}>
         {/* Books first: a chapter is the thing you came back for, and its
             pages also appear below as ordinary drawings — they ARE ordinary
             drawings, which is what makes every per-document feature work
@@ -498,13 +551,13 @@ const Gallery: Component = () => {
         <section class="gallery__books">
           <div class="gallery__section-head">
             <h2 class="gallery__section-title">Books</h2>
-            <label class="gallery__show-pages" data-tip="Also list each book page as a drawing below">
+            <label hidden={searching()} class="gallery__show-pages" data-tip="Also list each book page as a drawing below">
               <input type="checkbox" data-testid="gallery-show-pages" checked={showPages()} onChange={toggleShowPages} />
               Show book pages in Drawings
             </label>
           </div>
           <div class="gallery__book-row">
-            <For each={projects() ?? []}>
+            <For each={books()}>
               {(p) => (
                 <div class="book-card" data-testid="book-card" role="button" tabIndex={0} onClick={() => openBook(p)} onKeyDown={(e) => e.key === 'Enter' && openBook(p)}>
                   <div class="book-card__cover">
@@ -547,9 +600,9 @@ const Gallery: Component = () => {
           </div>
         </section>
       </Show>
-      <Show when={(projects() ?? []).length > 0}>
+      <Show when={(projects() ?? []).length > 0 && !(searching() && drawings().length === 0)}>
         <h2 class="gallery__section-title">Drawings</h2>
-        <Show when={drawings().length === 0}>
+        <Show when={drawings().length === 0 && !searching()}>
           <p class="gallery__note" data-testid="gallery-all-pages">
             Every drawing is a page of a book. Open a book above, or tick Show book pages to list them here.
           </p>
@@ -584,6 +637,9 @@ const Gallery: Component = () => {
                 <span class="doc-card__meta">
                   {doc.width}×{doc.height} · {new Date(doc.updatedAt).toLocaleDateString()}
                 </span>
+                <Show when={searching() && bookNameOf().get(doc.id)}>
+                  {(b) => <span class="doc-card__meta doc-card__book" data-testid="doc-card-book">In {b()}</span>}
+                </Show>
               </div>
               <div class="doc-card__actions">
                 <button

@@ -6675,6 +6675,70 @@ select.toolbar__fill-select {
   color: var(--fg-muted);
 }
 
+/* Gallery search (v0.271.2). */
+.gallery__search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 480px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+}
+.gallery__search:focus-within {
+  border-color: var(--accent);
+}
+.gallery__search input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+}
+/* Our own clear button replaces the browser's. */
+.gallery__search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+.gallery__search-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.gallery__search-clear:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.doc-card__book {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .gallery__search input {
+    height: 44px;
+    font-size: 16px; /* under 16 px, iOS Safari zooms the page on focus */
+  }
+  .gallery__search-clear {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 .gallery__book-row {
   display: flex;
   flex-wrap: wrap;

@@ -173,6 +173,15 @@ const Docs: Component = () => {
             opening a document.
           </p>
           <p>
+            <strong>Search:</strong> the box above your drawings finds them by
+            name. Every word you type has to appear, in any order, and capitals
+            and accents don’t matter (“cafe sketch” finds “Café Dragon
+            sketch”). Books are found by their name, and book pages, normally
+            kept inside their book, are listed too, each labelled with its
+            book. The line under the box counts the matches. Press{' '}
+            <kbd>Esc</kbd> or tap ✕ to clear it.
+          </p>
+          <p>
             <strong>Guided tour &amp; What’s new:</strong> a short{' '}
             <em>guided tour</em> spotlights the toolbar, canvas, layers and
             status bar. It never interrupts you — start it (and re-run it) from
