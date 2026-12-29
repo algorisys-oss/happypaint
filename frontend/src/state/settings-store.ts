@@ -110,6 +110,10 @@ interface SettingsState {
    *  circle, ellipse or other shape. On by default; off for artists who pause
    *  mid-stroke (an XP-Pen user's slow strokes kept turning into lines). */
   quickShape: boolean;
+  /** Manga panels (v0.267.2): a stroke that starts inside another panel
+   *  draws on that panel's layer (`engine/panel/panel-target.ts`). On by
+   *  default; off keeps every stroke on the layer picked in Layers. */
+  panelAutoTarget: boolean;
   /** How long the pen must stay still before QuickShape snaps, in ms. */
   quickShapeHoldMs: number;
   /** QuickShape also for mouse and trackpad strokes (on by default, as
@@ -280,6 +284,7 @@ function load(): SettingsState {
           penDipRecovery: parsed.penDipRecovery === true,
           brushLibView: coerceBrushLibView(parsed.brushLibView),
           quickShape: parsed.quickShape !== false,
+          panelAutoTarget: parsed.panelAutoTarget !== false,
           quickShapeHoldMs: clampQuickShapeHold(parsed.quickShapeHoldMs ?? DEFAULT_QUICKSHAPE_HOLD_MS),
           quickShapeMouse: parsed.quickShapeMouse !== false,
           penPressure: coercePenCurve(parsed.penPressure),
@@ -315,6 +320,7 @@ function load(): SettingsState {
     penDipRecovery: false,
     brushLibView: 'large',
     quickShape: true,
+    panelAutoTarget: true,
     quickShapeHoldMs: DEFAULT_QUICKSHAPE_HOLD_MS,
     quickShapeMouse: true,
     penPressure: { ...DEFAULT_PEN_CURVE },
@@ -452,6 +458,11 @@ export function setMaxOpenTabs(n: number): void {
 /** Set how brush size is measured (canvas/doc px vs screen px). */
 export function setBrushSizeScaling(mode: BrushSizeScaling): void {
   setState('brushSizeScaling', coerceScaling(mode));
+  persist();
+}
+
+export function setPanelAutoTarget(on: boolean): void {
+  setState('panelAutoTarget', on);
   persist();
 }
 

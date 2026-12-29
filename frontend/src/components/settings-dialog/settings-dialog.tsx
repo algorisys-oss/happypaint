@@ -28,6 +28,7 @@ import {
   setCursorTipShape,
   setCursorUseColor,
   setPenDipRecovery,
+  setPanelAutoTarget,
   setQuickShape,
   setQuickShapeHoldMs,
   setQuickShapeMouse,
@@ -612,6 +613,28 @@ const SettingsDialog: Component = () => {
                   <option value={String(settingsState.quickShapeHoldMs)}>{`Hold ${(settingsState.quickShapeHoldMs / 1000).toFixed(2)} s`}</option>
                 </Show>
               </select>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Draw in the panel under the pen
+              <span class="settings__sublabel">
+                Manga pages: a stroke that starts inside another panel draws
+                on that panel’s layer, the one you last drew on there, so you
+                need not pick it in Layers first. Strokes in a gutter, or while
+                a layer outside the panels is picked, stay on the picked layer.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  data-testid="panel-auto-target-toggle"
+                  checked={settingsState.panelAutoTarget}
+                  onChange={(e) => setPanelAutoTarget(e.currentTarget.checked)}
+                />
+                On
+              </label>
             </div>
           </div>
           <PenPressureSetting />

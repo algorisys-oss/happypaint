@@ -846,6 +846,21 @@ const Docs: Component = () => {
             stray stroke cannot land on it. Hide a panel's Border to drop that
             one frame line, or lower its opacity to soften it.
             <br />
+            <strong>Drawing in another panel.</strong> You do not have to pick a
+            panel's layer in the Layers panel before you draw in it: start a
+            stroke inside any panel and it draws there. It goes on the layer you
+            last drew on in that panel, or on its top paint layer the first
+            time, and a short chip says which (<em>Drawing in Panel 3 ▸
+            Art</em>). The brush, eraser, smudge, mixer, fill and gradient all
+            follow it; the Shape tool keeps the layer you picked. A stroke stays
+            in the panel it started in, clipped at that frame, even if it runs
+            on into the next one. Two cases keep the picked layer on purpose: a
+            stroke that starts in a gutter or the margin, and any stroke while
+            the picked layer sits outside every panel, such as speed lines
+            across the whole page. Hidden or locked panels are left alone. To
+            draw only on the layer you pick, turn off{' '}
+            <em>Settings ▸ Brush ▸ Draw in the panel under the pen</em>.
+            <br />
             <strong>Moving panels with the Move tool.</strong> Tap a panel's
             group in the Layers panel, press V and drag: that panel's frame,
             Border and art move together, and the other panels stay where they

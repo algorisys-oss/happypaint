@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.267.2',
+    date: '2026-12-29',
+    title: 'Draw in any manga panel without picking its layer',
+    items: [
+      'Start a stroke inside any panel and it draws there, on the layer you last drew on in that panel. No more trips to the Layers panel first, and no more strokes that vanish because another panel\u2019s frame clipped them.',
+      'A short chip says where the stroke went. Strokes in a gutter, or while a layer outside the panels is picked (speed lines over the page), stay on the picked layer.',
+      'Prefer to pick layers yourself? Settings \u25b8 Brush \u25b8 Draw in the panel under the pen.',
+    ],
+  },
+  {
     version: '0.267.1',
     date: '2026-12-28',
     title: 'Big drawings open more safely on iPad',

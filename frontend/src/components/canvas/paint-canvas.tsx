@@ -74,6 +74,7 @@ import { setConnectorLabel } from '../../state/connector-label-action';
 import type { DocTransform, InitialNode, LayerMeta, SmudgeDab } from '../../engine/paint-engine';
 import { docTransformAffine, EnginePixelsUnavailableError, EngineSaveStaleError, PaintEngine } from '../../engine/paint-engine';
 import { initialPixelsReleased, releaseInitialPixels } from '../../engine/initial-pixels';
+import { panelAt, panelOf, panelStrokeTarget } from '../../engine/panel/panel-target';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { GraphicsLostError } from '../../engine/renderer/gl-utils';
 import { glTrail } from '../../engine/renderer/gl-trail';
@@ -786,6 +787,27 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   const isPaintTool = (tool: string) =>
     tool === 'brush' || tool === 'eraser' || tool === 'smudge' || tool === 'mixer' ||
     tool === 'fill' || tool === 'gradient' || tool === 'shape';
+  // The layer last drawn on in each manga panel (panel group id → layer id),
+  // for a stroke that comes back to that panel (engine/panel/panel-target.ts).
+  const panelLastUsed = new Map<string, string>();
+  createEffect(() => {
+    const id = documentState.activeLayerId;
+    if (!id) return;
+    const holder = untrack(() => panelOf(documentState.layers, id));
+    if (holder && holder.id !== id) panelLastUsed.set(holder.id, id);
+  });
+  /** Make the panel under `pt` the stroke's target, if it is another panel
+   *  (Settings ▸ Brush ▸ "Draw in the panel under the pen"). */
+  const retargetToPanelAt = (pt: { x: number; y: number }): void => {
+    if (!settingsState.panelAutoTarget) return;
+    const next = panelStrokeTarget(documentState.layers, documentState.activeLayerId, pt, panelLastUsed);
+    if (!next) return;
+    setActiveLayer(next);
+    const panelName = panelAt(documentState.layers, pt)?.id;
+    const p = panelName ? findLayerMeta(panelName) : null;
+    const l = findLayerMeta(next);
+    if (p && l) flashNotice(`Drawing in ${p.name} ▸ ${l.name}`, 1600);
+  };
   const activeIsTextLayer = () => {
     const id = documentState.activeLayerId;
     return !!id && !!findLayerMeta(id)?.texts?.length;
@@ -11236,6 +11258,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           pickAt({ x: e.clientX, y: e.clientY });
           return;
         }
+        // Manga panels (v0.267.2): a stroke that starts inside another panel
+        // draws there — on the layer last drawn on in it, else its top paint
+        // layer — instead of on the picked layer, whose frame would clip the
+        // whole stroke away. The Shape tool keeps the picked layer: on a
+        // vector layer it draws shapes, which a paint layer cannot hold.
+        if (isPaintTool(tool) && tool !== 'shape') retargetToPanelAt(toDocRaw(e.clientX, e.clientY));
         // Painting is disabled on text (vector) layers — they must be converted
         // to a paint layer first. Liquify/adjustments instead auto-rasterize.
         if (isPaintTool(tool) && activeIsTextLayer()) {
