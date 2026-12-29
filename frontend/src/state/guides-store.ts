@@ -99,6 +99,9 @@ interface GuidesState {
     color: string;
     /** Edit mode: canvas drags move VP handles instead of painting. */
     editing: boolean;
+    /** The vector Perspective Grid's origin, doc fractions (v0.270.0); null =
+     *  the default spot (`perspectiveOrigin`). */
+    origin: VanishingPoint | null;
   };
   /** Snap strokes to true horizontal / vertical — its own toggle, combinable
    * with perspective (then strokes lock to the nearest of H, V, or a VP line). */
@@ -151,6 +154,7 @@ function defaultGuidesState(): GuidesState {
       density: 6,
       color: '#e87828',
       editing: false,
+      origin: null,
     },
     snapHV: false,
     visible: true,
@@ -293,6 +297,18 @@ export function setPerspectivePreset(points: number): void {
 /** Move one vanishing point to new doc-fraction coordinates. */
 export function moveVanishingPoint(index: number, x: number, y: number): void {
   setState('perspective', 'points', index, { x, y });
+}
+/** The vector Perspective Grid's origin (doc fractions): the one set, else
+ *  below the middle, and off to the side with one point, so the side wall
+ *  is not seen edge-on (v0.270.0). */
+export function perspectiveOrigin(): VanishingPoint {
+  const o = state.perspective.origin;
+  if (o) return { x: o.x, y: o.y };
+  return state.perspective.points.length === 1 ? { x: 0.3, y: 0.8 } : { x: 0.5, y: 0.8 };
+}
+export function setPerspectiveOrigin(x: number, y: number): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  setState('perspective', 'origin', { x, y });
 }
 
 // ── Guide visibility (snapping stays active when hidden) ──
@@ -441,6 +457,9 @@ function guidesConfigured(): boolean {
     state.grid.enabled ||
     state.symmetry.mode !== 'off' ||
     state.perspective.enabled ||
+    // The vector Perspective Grid uses the points without the guide on (v0.270.0).
+    state.perspective.origin !== null ||
+    JSON.stringify(state.perspective.points) !== JSON.stringify(PERSPECTIVE_PRESETS[2]) ||
     state.snapHV ||
     !state.visible ||
     state.lineColor !== DEFAULT_GUIDE_COLOR
@@ -466,6 +485,7 @@ export function guidesForSave(): StoredGuides | undefined {
       curved: state.perspective.curved,
       density: state.perspective.density,
       color: state.perspective.color,
+      ...(state.perspective.origin ? { origin: { x: state.perspective.origin.x, y: state.perspective.origin.y } } : {}),
     },
     snapHV: state.snapHV,
     visible: state.visible,
@@ -531,6 +551,10 @@ export function applyStoredGuides(stored: StoredGuides | undefined): void {
       curved: !!persp.curved && pts.length >= 5,
       density: Math.min(32, Math.max(2, Math.round(Number(persp.density) || 6))),
       color: typeof persp.color === 'string' ? persp.color : '#e87828',
+      origin:
+        persp.origin && Number.isFinite(Number(persp.origin.x)) && Number.isFinite(Number(persp.origin.y))
+          ? { x: Number(persp.origin.x), y: Number(persp.origin.y) }
+          : null,
     });
   }
   if (typeof stored.snapHV === 'boolean') setState('snapHV', stored.snapHV);

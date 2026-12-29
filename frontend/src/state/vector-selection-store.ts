@@ -431,6 +431,15 @@ export interface VectorSelectionActions {
   setLivePaintGap(gap: number): void;
   /** Release (the colour goes) or Expand (the areas become plain shapes). */
   livePaintCommand(kind: 'release' | 'expand'): void;
+  /** Perspective Grid (v0.270.0): the selected shapes on a plane — how many
+   *  of them, the plane and its depth when they share one — or null. */
+  perspectiveInfo(): { onPlane: number; selected: number; axis: import('../engine/vector/perspective-grid').PlaneAxis | null; depth: number | null } | null;
+  /** Put the selected shapes on the active plane where they show. */
+  attachToPlane(): boolean;
+  /** Move the selected on-plane shapes to `depth` along their plane's normal. */
+  setPlaneDepth(depth: number): boolean;
+  /** Take the selected shapes off the grid, keeping how they look. */
+  releasePerspective(): boolean;
   /** Puppet Warp (v0.263.0): the selection's shared warp — how many pins,
    *  which one is picked (or -1) and whether it may stretch — or null. */
   puppetInfo(): { pins: number; picked: number; stretch: boolean } | null;

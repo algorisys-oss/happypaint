@@ -35,6 +35,7 @@
 
 import { cubicAt, segmentControls, type Affine, type PathAnchor, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
 import { fitCubics } from './simplify';
+import { affinePlane, type PlaneMark } from './perspective-grid';
 
 export type EnvelopeMode = 'free' | 'perspective' | 'mesh';
 
@@ -51,6 +52,10 @@ export interface EnvelopeEffect {
   /** Shapes distorted together carry the same group id. */
   group?: string;
   hidden?: boolean;
+  /** On a Perspective Grid plane (v0.270.0, perspective-grid.ts): the
+   *  plane's map, so the corners can be worked out again when the shape
+   *  slides along it. Absent: a plain distort. */
+  plane?: PlaneMark;
 }
 
 /** Most cells a mesh may have on a side. */
@@ -303,7 +308,14 @@ export function affineEnvelope(e: EnvelopeEffect, m: Affine): EnvelopeEffect {
     e: m.a * e.frame.e + m.c * e.frame.f + m.e,
     f: m.b * e.frame.e + m.d * e.frame.f + m.f,
   };
-  return { ...e, frame, pts: e.pts.map((p) => apply(m, p)) };
+  const out: EnvelopeEffect = { ...e, frame, pts: e.pts.map((p) => apply(m, p)) };
+  // A shape on a perspective plane keeps its plane, moved with it (v0.270.0).
+  if (e.plane) {
+    const plane = affinePlane(e.plane, m);
+    if (plane) out.plane = plane;
+    else delete out.plane;
+  }
+  return out;
 }
 
 /**

@@ -10,6 +10,7 @@ import {
 import type { ShapeKind } from '../engine/stroke/shape-tool';
 import type { ConnectorRoute } from '../engine/vector/connectors';
 import { MAX_MESH, type EnvelopeMode } from '../engine/vector/envelope';
+import type { PlaneAxis } from '../engine/vector/perspective-grid';
 import type { SelMode } from '../engine/selection/selection';
 import { recordUiAction } from './recording-store';
 import { syncBrushMemoryOnToolChange } from './brush-store';
@@ -56,7 +57,7 @@ export type Tool =
   | 'select-wand';
 
 export type { LiquifyMode };
-export type VselectMode = 'select' | 'direct' | 'group' | 'lasso' | 'rotate' | 'scale' | 'reflect' | 'typepath' | 'smooth' | 'erase' | 'join' | 'free' | 'distort' | 'blend' | 'puppet' | 'repeat' | 'livepaint';
+export type VselectMode = 'select' | 'direct' | 'group' | 'lasso' | 'rotate' | 'scale' | 'reflect' | 'typepath' | 'smooth' | 'erase' | 'join' | 'free' | 'distort' | 'blend' | 'puppet' | 'repeat' | 'livepaint' | 'perspective';
 export type { ShapeKind };
 
 export function isSelectTool(tool: Tool): boolean {
@@ -198,6 +199,9 @@ const [state, setState] = createStore<{
   distortMode: EnvelopeMode;
   distortRows: number;
   distortCols: number;
+  /** Perspective Grid (v0.270.0): the plane shapes go on (its normal: x the
+   *  left / side wall, z the right / front wall, y the floor). */
+  perspectivePlane: PlaneAxis;
   /** Shape tool's Pencil: how far (screen px) the fitted path may stray from
    *  the drawn one (0.5..20, v0.244.0). */
   pencilSmooth: number;
@@ -279,6 +283,7 @@ const [state, setState] = createStore<{
   distortMode: 'free',
   distortRows: 2,
   distortCols: 2,
+  perspectivePlane: 'x',
   pencilSmooth: DEFAULT_PENCIL_SMOOTH,
   pencilPressure: true,
   connectorRoute: 'elbow',
@@ -546,6 +551,10 @@ export function setDistortLattice(mode: EnvelopeMode, rows?: number, cols?: numb
   setState('distortMode', mode);
   if (rows !== undefined) setState('distortRows', clamp(rows));
   if (cols !== undefined) setState('distortCols', clamp(cols));
+}
+/** The Perspective Grid's active plane (v0.270.0). */
+export function setPerspectivePlane(axis: PlaneAxis): void {
+  setState('perspectivePlane', axis);
 }
 /** Is Select Shape working as `mode`? */
 export const vselectIs = (mode: VselectMode): boolean => state.tool === 'vselect' && state.vselectMode === mode;

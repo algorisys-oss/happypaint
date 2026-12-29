@@ -297,12 +297,14 @@ import {
   toolState,
   setEyedropperSample,
   setDistortLattice,
+  setPerspectivePlane,
 } from '../../state/tool-store';
 import type { PathSpec } from '../../engine/stroke/bezier-path';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { canDeleteText, deleteSelectedText } from '../../state/text-delete-action';
 import { isExtraShapeKind, type ShapeKind, MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
-import { ArcIcon, BlendIcon, DistortIcon, PuppetIcon, RepeatIcon, SpiralIcon, TextPathIcon } from './vector-icons';
+import { ArcIcon, BlendIcon, DistortIcon, PerspectiveGridIcon, PuppetIcon, RepeatIcon, SpiralIcon, TextPathIcon } from './vector-icons';
+import { planeName, PLANE_AXES } from '../../engine/vector/perspective-grid';
 import { dockHidden, openCustomiseDock } from '../../state/vector-dock-prefs';
 import {
   combosFor,
@@ -374,6 +376,7 @@ import {
   setPerspectivePreset,
   cyclePerspectiveSnap,
   togglePerspectiveCurved,
+  setPerspectiveCurved,
   setPerspectiveDensity,
   setPerspectiveColor,
   setRadialCount,
@@ -2380,6 +2383,7 @@ const Toolbar: Component<{
             { key: 'builder', label: 'Shape Builder', tip: 'Shape Builder (Shift+M) — select shapes, then drag across their pieces to merge them; Alt deletes pieces', icon: () => <ShapesIcon size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && shapeBuilderLayer() === documentState.activeLayerId, choose: () => { setTool('vselect'); setVselectMode('select'); if (shapeBuilderLayer() !== documentState.activeLayerId) vectorSelectionActions()?.toggleShapeBuilder(); } },
             { key: 'livepaint', label: 'Live Paint Bucket', tip: 'Live Paint Bucket — tap an area that lines close in to colour it with the current colour, as if it were a shape; the lines stay editable and the colour follows them. Alt-tap (or Clear) takes the colour out. Works on the selected lines, or on the layer’s ungrouped shapes', icon: () => <PaintBucket size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'livepaint', choose: () => pickVselMode('livepaint') },
             { key: 'free', label: 'Free Transform', tip: 'Free Transform — drag a corner to resize, beyond it (or the top knob) to turn, a side handle across to stretch or along to slant (shear). Shift: keep proportions / scale or shear only · Alt: from the centre', icon: () => <Move3d size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'free', choose: () => pickVselMode('free') },
+            { key: 'perspective', label: 'Perspective Grid', tip: 'Perspective Grid — 1, 2 or 3 point walls and floor to draw on. Drag on empty canvas to draw a rectangle on the active plane; drag a shape to put it on the plane and slide it along (it shrinks toward the horizon); drag the dots to move the vanishing points and the origin. Shapes stay editable', icon: () => <PerspectiveGridIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'perspective', choose: () => pickVselMode('perspective') },
             { key: 'distort', label: 'Distort', tip: 'Distort — drag a point of the grid over the selected shapes to bend them: Free (four corners), Perspective (four corners; straight lines stay straight) or Mesh (a grid of points). It stays editable: change or reset it later, or Expand it to plain points', icon: () => <DistortIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'distort', choose: () => pickVselMode('distort') },
             { key: 'blend', label: 'Blend', tip: 'Blend — tap one shape, then another: in-between shapes go from one to the other (shape, colour, size). It stays live: edit an end and the steps follow. Or select shapes and press Ctrl/⌘+Alt+B', icon: () => <BlendIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'blend', choose: () => pickVselMode('blend') },
             { key: 'puppet', label: 'Puppet Warp', tip: 'Puppet Warp — select shapes, then tap on them to add pins and drag a pin to bend them like rubber; pins left still hold their part in place. Alt-click a pin to remove it. It stays editable: move the pins later, Reset or Expand', icon: () => <PuppetIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'puppet', choose: () => pickVselMode('puppet') },
@@ -2889,6 +2893,9 @@ const Toolbar: Component<{
                   </Show>
                   <Show when={activeIsVector() && (toolState.vselectMode === 'livepaint' || !!vectorSelectionActions()?.livePaintInfo())}>
                     <LivePaintOptions />
+                  </Show>
+                  <Show when={activeIsVector() && toolState.vselectMode === 'perspective'}>
+                    <PerspectiveOptions />
                   </Show>
                   <Show when={activeIsVector() && toolState.vselectMode !== 'distort' && (toolState.vselectMode === 'blend' || !!vectorSelectionActions()?.blendInfo())}>
                     <BlendOptions />
@@ -5011,6 +5018,93 @@ function LivePaintOptions() {
             <button class="button" data-testid="livepaint-expand" data-tip="Expand: the coloured areas become plain shapes (no longer live)" onClick={() => vectorSelectionActions()?.livePaintCommand('expand')}>
               Expand
             </button>
+          </>
+        )}
+      </Show>
+    </>
+  );
+}
+
+/**
+ * Perspective Grid's options (v0.270.0): the grid's points (1P / 2P / 3P),
+ * the active plane, and for selected shapes Put on plane, Depth and Release.
+ */
+function PerspectiveOptions() {
+  const info = () => vectorSelectionActions()?.perspectiveInfo() ?? null;
+  const kind = () => (guidesState.perspective.curved ? 0 : guidesState.perspective.points.length);
+  return (
+    <>
+      <span class="toolbar__label">Grid</span>
+      <For each={[1, 2, 3]}>
+        {(k) => (
+          <button
+            class="button"
+            classList={{ 'is-active': kind() === k }}
+            aria-pressed={kind() === k}
+            data-testid={`persp-grid-${k}`}
+            data-tip={`${k}-point perspective: ${k === 1 ? 'one vanishing point; a front plane that faces you' : k === 2 ? 'two vanishing points on the horizon; verticals stay upright' : 'two on the horizon and one above or below for the verticals'}`}
+            onClick={() => {
+              if (guidesState.perspective.curved) setPerspectiveCurved(false);
+              setPerspectivePreset(k);
+            }}
+          >
+            {k}P
+          </button>
+        )}
+      </For>
+      <Show when={kind() >= 1 && kind() <= 3}>
+        <span class="toolbar__label">Plane</span>
+        <For each={[...PLANE_AXES]}>
+          {(axis) => (
+            <button
+              class="button"
+              classList={{ 'is-active': toolState.perspectivePlane === axis }}
+              aria-pressed={toolState.perspectivePlane === axis}
+              data-testid={`persp-plane-${axis}`}
+              data-tip={`Draw on and put shapes on the ${planeName(axis, kind())} plane`}
+              onClick={() => setPerspectivePlane(axis)}
+            >
+              {planeName(axis, kind())}
+            </button>
+          )}
+        </For>
+      </Show>
+      <Show
+        when={info()}
+        fallback={
+          <span class="toolbar__label" data-testid="persp-hint">
+            Drag on the grid to draw · drag a shape onto it · drag the dots to move the grid
+          </span>
+        }
+      >
+        {(r) => (
+          <>
+            <Show when={r().onPlane < r().selected}>
+              <button class="button" data-testid="persp-attach" data-tip="Put the selected shapes on the active plane, where they show" onClick={() => vectorSelectionActions()?.attachToPlane()}>
+                Put on plane
+              </button>
+            </Show>
+            <Show when={r().depth !== null}>
+              <label class="toolbar__control" data-tip="Depth: move the plane the selection is on along its normal (world px; 0 = through the grid origin)">
+                Depth
+                <input
+                  class="toolbar__value toolbar__value--edit"
+                  type="number"
+                  step="10"
+                  value={Math.round((r().depth ?? 0) * 10) / 10}
+                  data-testid="persp-depth"
+                  onChange={(e) => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isFinite(v)) vectorSelectionActions()?.setPlaneDepth(v);
+                  }}
+                />
+              </label>
+            </Show>
+            <Show when={r().onPlane > 0}>
+              <button class="button" data-testid="persp-release" data-tip="Release: take the selection off the grid; it keeps how it looks, as plain points" onClick={() => vectorSelectionActions()?.releasePerspective()}>
+                Release
+              </button>
+            </Show>
           </>
         )}
       </Show>

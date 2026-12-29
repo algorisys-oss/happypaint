@@ -48,6 +48,7 @@ import { clipInfo, expandToUnits, flattenIds, groupAbove, inScope, listGroups, l
 import { blendOf, spineWalk } from '../../engine/vector/blend';
 import { repeatOf, type RepeatOptions } from '../../engine/vector/repeat';
 import { DEFAULT_LIVE_PAINT, faceAt, liveFaces, livePaintAt, livePaintFaceCount, livePaintOf, type LiveFace } from '../../engine/vector/live-paint';
+import { gridCamera, gridPlaneLines, onPlane, placeOnPlane, planeAtDepth, planeName, planeRect, PLANE_AXES, slideOnPlane, type Camera, type PlaneAxis, type PlaneMark } from '../../engine/vector/perspective-grid';
 import { duplicateTree } from '../../engine/vector/duplicate-tree';
 import type { VectorGroupInfo } from '../../engine/vector/vector-tree';
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
@@ -100,6 +101,8 @@ import {
   registerGuideHistory,
   setGuideAngle,
   setPerspectiveEditing,
+  perspectiveOrigin,
+  setPerspectiveOrigin,
   setSymmetryCenter,
   toggleSymmetry,
   toggleSymmetryEditing,
@@ -3763,6 +3766,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
 
+    // The Perspective Grid's plane, origin and points → repaint (v0.270.0).
+    createEffect(() => {
+      void toolState.perspectivePlane;
+      void toolState.vselectMode;
+      void guidesState.perspective.origin;
+      for (const q of guidesState.perspective.points) {
+        void q.x;
+        void q.y;
+      }
+      markDirty();
+    });
     // Entering/leaving a transform session toggles the box → repaint the overlay.
     createEffect(() => {
       void documentState.transformPending;
@@ -5985,6 +5999,62 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let lpHover: LiveFace | null = null;
     /** The Live Paint group the bucket last painted (its options show in the bar). */
     const [lpLast, setLpLast] = createSignal<{ layer: string; group: string } | null>(null);
+    // ── Perspective Grid (v0.270.0, engine/vector/perspective-grid.ts) ──
+    /** The grid in document px (the Guides panel's vanishing points and the
+     *  grid origin), or why there is none. */
+    const perspGrid = (): { cam: Camera; kind: number } | { why: string } => {
+      const g = guidesState.perspective;
+      if (g.curved) return { why: 'The Perspective Grid needs straight perspective: turn Fish-eye off in Guides' };
+      const k = g.points.length;
+      if (k < 1 || k > 3) return { why: 'The Perspective Grid works with 1, 2 or 3 vanishing points: pick 1P, 2P or 3P' };
+      const { width: dw, height: dh } = docSize();
+      const o = perspectiveOrigin();
+      const cam = gridCamera(
+        g.points.map((q) => ({ x: q.x * dw, y: q.y * dh })),
+        { x: o.x * dw, y: o.y * dh },
+      );
+      return cam ? { cam, kind: k } : { why: 'The grid origin sits on a vanishing point: drag it away' };
+    };
+    /** The grid's handles in document px: each vanishing point and the origin. */
+    const perspHandles = (): { kind: 'vp' | 'origin'; index: number; p: Pt }[] => {
+      const { width: dw, height: dh } = docSize();
+      const o = perspectiveOrigin();
+      return [
+        ...guidesState.perspective.points.map((q, index) => ({ kind: 'vp' as const, index, p: { x: q.x * dw, y: q.y * dh } })),
+        { kind: 'origin' as const, index: -1, p: { x: o.x * dw, y: o.y * dh } },
+      ];
+    };
+    /** A made shape (blend step, repeat copy, Live Paint area): not moved on its own. */
+    const madeShape = (q: PathSpec | undefined) => !q || !!q.blendStep || !!q.repeatCopy || !!q.livePaintFace || !!q.locked || !!q.hidden;
+    /** The selected shapes' shared plane, when they all sit on one. */
+    const planeOfSpecs = (specs: readonly PathSpec[]): { env: EnvelopeEffect; mark: PlaneMark } | null => {
+      let first: { env: EnvelopeEffect; mark: PlaneMark } | null = null;
+      for (const sp of specs) {
+        const env = envelopeOf(sp);
+        const mark = onPlane(env);
+        if (!env || !mark) return null;
+        if (!first) first = { env, mark };
+        else if (JSON.stringify(env.pts) !== JSON.stringify(first.env.pts) || JSON.stringify(env.frame) !== JSON.stringify(first.env.frame)) return null;
+      }
+      return first;
+    };
+    /** `indices` put on `axis` where they show, as one piece (one envelope). */
+    const attachSpecs = (paths: readonly PathSpec[], indices: number[], cam: Camera, axis: PlaneAxis): Map<number, PathSpec> | null => {
+      const flat = indices.map((i) => withoutEnvelope(structuredClone(unwrap(paths[i]))));
+      const box = geometryBox(flat);
+      if (!box) return null;
+      const group = indices.length > 1 ? (crypto.randomUUID?.() ?? `env-${Math.random().toString(36).slice(2, 10)}`) : undefined;
+      const env = placeOnPlane(cam, axis, { x: box.x, y: box.y, w: box.width, h: box.height }, 0, group);
+      if (!env) return null;
+      return new Map(indices.map((i, k) => [i, withEnvelope(flat[k], env)]));
+    };
+    /** The Perspective tool's drag: a grid handle, shapes sliding on their
+     *  plane, or a rectangle being drawn on the active plane. */
+    let vselPersp:
+      | { kind: 'handle'; layerId: string; which: { kind: 'vp' | 'origin'; index: number }; start: Pt; moved: boolean }
+      | { kind: 'slide'; layerId: string; base: { index: number; spec: PathSpec }[]; env: EnvelopeEffect; mark: PlaneMark; start: Pt; moved: boolean; attached: boolean }
+      | { kind: 'rect'; layerId: string; cam: Camera; axis: PlaneAxis; start: Pt; cur: Pt; moved: boolean }
+      | null = null;
     /** The index of the source a repeat copy was made from (its id ends
      *  `~r<instance>~<source>`), or `i` itself for any other shape. */
     const repeatSourceOf = (v: { paths: readonly PathSpec[]; tree?: readonly VectorNode[] }, i: number): number => {
@@ -6117,6 +6187,63 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const touch = e.pointerType === 'touch';
         const r = mode === 'smooth' ? (touch ? 22 : 14) : mode === 'erase' ? (touch ? 12 : 6) : touch ? 22 : 12;
         vselBrush = { layerId: v.id, mode, pts: [at], r };
+        markDirty();
+        return;
+      }
+      if (mode === 'perspective') {
+        // Perspective Grid (v0.270.0): a grid handle moves the grid; a shape
+        // goes on the active plane (if it is not on one) and slides along
+        // its plane; empty canvas draws a rectangle on the active plane.
+        const g = perspGrid();
+        if ('why' in g) return void flashNotice(g.why, 3200);
+        const touch = e.pointerType === 'touch';
+        const hr = ((touch ? 22 : 10) + 4) / viewportState.scale;
+        let hb: { kind: 'vp' | 'origin'; index: number } | null = null;
+        let hd = Infinity;
+        for (const h of perspHandles()) {
+          const dd = Math.hypot(h.p.x - at.x, h.p.y - at.y);
+          if (dd <= hr && dd < hd) {
+            hd = dd;
+            hb = { kind: h.kind, index: h.index };
+          }
+        }
+        if (hb) {
+          vselPersp = { kind: 'handle', layerId: v.id, which: hb, start: at, moved: false };
+          markDirty();
+          return;
+        }
+        if (locked) return void flashNotice('Layer is locked', 2000);
+        const hit = hitTestSpecs(v.paths, at, (touch ? 10 : 6) / viewportState.scale);
+        if (hit >= 0 && !madeShape(v.paths[hit])) {
+          const units = expandToUnits(v.tree, v.paths, [hit], isolationScope(v.id)).filter((i) => !madeShape(v.paths[i]));
+          if (!units.length) return;
+          setVectorSelection(v.id, units);
+          beginPathEdit(v.id);
+          const cur = units.map((i) => structuredClone(unwrap(v.paths[i])) as PathSpec);
+          const on = planeOfSpecs(cur);
+          if (on) {
+            vselPersp = { kind: 'slide', layerId: v.id, base: units.map((index, k) => ({ index, spec: cur[k] })), env: on.env, mark: on.mark, start: at, moved: false, attached: false };
+            markDirty();
+            return;
+          }
+          const put = attachSpecs(v.paths, units, g.cam, toolState.perspectivePlane);
+          const env = put && envelopeOf(put.values().next().value as PathSpec);
+          const mark = onPlane(env);
+          if (!put || !env || !mark) {
+            cancelPathEdit(v.id);
+            flashNotice(`It cannot go on the ${planeName(toolState.perspectivePlane, g.kind)} plane there: it is past the plane's horizon. Pick another plane, or move it first`, 3600);
+            markDirty();
+            return;
+          }
+          vselLive = put;
+          previewPathObjects(v.id, put);
+          vselPersp = { kind: 'slide', layerId: v.id, base: units.map((index) => ({ index, spec: put.get(index)! })), env, mark, start: at, moved: false, attached: true };
+          markDirty();
+          return;
+        }
+        if (!requireFeature('vector-shapes')) return;
+        setVectorSelection(v.id, []);
+        vselPersp = { kind: 'rect', layerId: v.id, cam: g.cam, axis: toolState.perspectivePlane, start: at, cur: at, moved: false };
         markDirty();
         return;
       }
@@ -6591,6 +6718,25 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      if (vselPersp) {
+        const d = vselPersp;
+        const p = toDocRaw(e.clientX, e.clientY);
+        if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) * viewportState.scale < 2) return;
+        d.moved = true;
+        if (d.kind === 'handle') {
+          const { width: dw, height: dh } = docSize();
+          if (d.which.kind === 'vp') moveVanishingPoint(d.which.index, p.x / dw, p.y / dh);
+          else setPerspectiveOrigin(p.x / dw, p.y / dh);
+        } else if (d.kind === 'slide') {
+          const next = slideOnPlane(d.env, d.mark, d.start, p);
+          if (next) {
+            vselLive = new Map(d.base.map((b) => [b.index, withEnvelope(b.spec, next)]));
+            previewPathObjects(d.layerId, vselLive);
+          }
+        } else d.cur = p;
+        markDirty();
+        return;
+      }
       if (vselDistort) {
         const d = vselDistort;
         const p = toDocRaw(e.clientX, e.clientY);
@@ -6895,6 +7041,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (vselXform) cancelPathEdit(vselXform.layerId);
         if (vselDistort) cancelPathEdit(vselDistort.layerId);
         vselDistort = null;
+        if (vselPersp?.kind === 'slide') cancelPathEdit(vselPersp.layerId);
+        vselPersp = null;
         if (vselPuppet) cancelPathEdit(vselPuppet.layerId);
         vselPuppet = null;
         vselMove = null;
@@ -6969,6 +7117,34 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // A new pin is an edit even if it was not dragged.
         if (d.moved || d.added) commitPathEdit(d.layerId, d.base.map((b) => b.index));
         else cancelPathEdit(d.layerId);
+        markDirty();
+        return;
+      }
+      if (vselPersp) {
+        const d = vselPersp;
+        vselPersp = null;
+        vselLive = null;
+        if (d.kind === 'slide') {
+          if (d.moved || d.attached) commitPathEdit(d.layerId, d.base.map((b) => b.index));
+          else cancelPathEdit(d.layerId);
+        } else if (d.kind === 'rect' && d.moved) {
+          const r = planeRect(d.cam, d.axis, d.start, d.cur);
+          if (r) {
+            const { x, y, w, h } = r.box;
+            const sub: Subpath = {
+              closed: true,
+              anchors: [
+                { x, y, kind: 'corner' },
+                { x: x + w, y, kind: 'corner' },
+                { x: x + w, y: y + h, kind: 'corner' },
+                { x, y: y + h, kind: 'corner' },
+              ],
+            };
+            const spec = vectorPathSpec(sub, true);
+            addPathObject(d.layerId, { ...spec, effects: [r.env] });
+            pushRecent(currentHex());
+          } else flashNotice('Draw below the plane\'s horizon, where the grid shows', 2600);
+        }
         markDirty();
         return;
       }
@@ -8134,6 +8310,63 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // and any envelope under the warp are made real with it).
         return editVSelectionAt(t.sel, (spec) => (puppetOf(spec) ? bakeCorners(spec) : storedPuppet(spec) ? withoutPuppet(spec) : spec));
       },
+      perspectiveInfo: () => {
+        void documentState.layers; // track edits
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return null;
+        const specs = sel.map((i) => v.paths[i]).filter(Boolean);
+        const marks = specs.map((sp) => onPlane(envelopeOf(sp)));
+        const on = marks.filter((m): m is PlaneMark => !!m);
+        const same = on.length === specs.length && on.every((m) => m.axis === on[0].axis && m.offset === on[0].offset);
+        return { onPlane: on.length, selected: specs.length, axis: same ? on[0].axis : null, depth: same ? on[0].offset : null };
+      },
+      attachToPlane: () => {
+        const v = activeVector();
+        const g = perspGrid();
+        if ('why' in g) {
+          flashNotice(g.why, 3200);
+          return false;
+        }
+        if (!v || findLayerMeta(v.id)?.locked) return false;
+        const sel = selectedNow().filter((i) => !madeShape(v.paths[i]));
+        if (!sel.length) return false;
+        // Each selected unit (a group, or a shape) goes on as one piece.
+        const next = new Map<number, PathSpec>();
+        let missed = 0;
+        for (const unit of unitsOf(v.tree, v.paths, sel, isolationScope(v.id))) {
+          const put = attachSpecs(v.paths, unit, g.cam, toolState.perspectivePlane);
+          if (put) for (const [i, sp] of put) next.set(i, sp);
+          else missed++;
+        }
+        if (missed) flashNotice(`${missed === 1 ? 'One piece is' : `${missed} pieces are`} past the ${planeName(toolState.perspectivePlane, g.kind)} plane's horizon and stayed off it`, 3200);
+        if (!next.size) return false;
+        beginPathEdit(v.id);
+        previewPathObjects(v.id, next);
+        commitPathEdit(v.id, [...next.keys()]);
+        markDirty();
+        return true;
+      },
+      setPlaneDepth: (depth) => {
+        if (!Number.isFinite(depth)) return false;
+        let refused = false;
+        const ok = editVSelectionAt(selectedNow(), (spec) => {
+          const env = envelopeOf(spec);
+          const mark = onPlane(env);
+          if (!env || !mark || mark.offset === depth) return spec;
+          const next = planeAtDepth(env, mark, depth);
+          if (!next) {
+            refused = true;
+            return spec;
+          }
+          return withEnvelope(spec, next);
+        });
+        if (refused) flashNotice('That depth takes it past the horizon', 2400);
+        return ok;
+      },
+      releasePerspective: () =>
+        // The outline as drawn becomes the points (as Distort's Expand does).
+        editVSelectionAt(selectedNow(), (spec) => (onPlane(envelopeOf(spec)) ? bakeCorners(spec) : spec)),
       expandDistort: () =>
         editVSelectionAt(selectedNow(), (spec) => {
           if (!envelopeOf(spec)) return spec;
@@ -8811,6 +9044,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       const v = activeVector();
       if (v && lpHover && toolState.vselectMode === 'livepaint') drawLiveHover(ctx, lpHover);
+      if (v && toolState.tool === 'vselect' && toolState.vselectMode === 'perspective') drawPerspectiveGrid(ctx);
       const sel = selectedNow();
       if (!v || !sel.length) return;
       const sb = activeBuilder();
@@ -8963,7 +9197,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Cut mode, where a press cuts rather than scales).
       // Rotate / Scale / Reflect / Lasso / Type on a path (v0.259.1) take
       // every press, so the handles would only mislead.
-      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort', 'blend', 'puppet', 'livepaint'].includes(toolState.vselectMode);
+      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort', 'blend', 'puppet', 'livepaint', 'perspective'].includes(toolState.vselectMode);
       const box = vselMarquee || vselLasso || activeCut() || activeWidth() || handleFree ? null : vselBox();
       if (!box || findLayerMeta(v.id)?.locked) return;
       const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
@@ -9997,6 +10231,89 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     /** The Live Paint Bucket's area under the pointer (v0.269.0): tinted in
      *  the colour it would take, with a dark-and-white outline. */
+    /** The Perspective Grid (v0.270.0): the three planes (the active one
+     *  stronger), the horizon, the handles, and a rectangle being drawn. */
+    const drawPerspectiveGrid = (ctx: CanvasRenderingContext2D) => {
+      const g = perspGrid();
+      if ('why' in g) return;
+      const view = viewSize();
+      const doc = docSize();
+      const S = (p: Pt) => documentToScreen(p, viewportState, view, doc);
+      const cell = Math.max(8, guidesState.grid.size);
+      const active = toolState.perspectivePlane;
+      const tint: Record<PlaneAxis, string> = { x: '64,140,255', z: '255,120,60', y: '60,190,110' };
+      ctx.save();
+      for (const axis of PLANE_AXES) {
+        const on = axis === active;
+        ctx.lineWidth = on ? 1.1 : 0.8;
+        ctx.strokeStyle = `rgba(${tint[axis]},${on ? 0.7 : 0.28})`;
+        ctx.beginPath();
+        for (const [a, b] of gridPlaneLines(g.cam, axis, cell, 40)) {
+          const p = S(a);
+          const q = S(b);
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(q.x, q.y);
+        }
+        ctx.stroke();
+      }
+      // The horizon (through the first two points; 1P: level through its point).
+      const pts = perspHandles().filter((h) => h.kind === 'vp');
+      if (pts.length) {
+        const a = S(pts[0].p);
+        const b = pts.length > 1 ? S(pts[1].p) : { x: a.x + 1, y: a.y };
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const l = Math.hypot(dx, dy) || 1;
+        const far = 1e5;
+        // Dark under light, so it shows on white paper and on a dark one.
+        ctx.beginPath();
+        ctx.moveTo(a.x - (dx / l) * far, a.y - (dy / l) * far);
+        ctx.lineTo(a.x + (dx / l) * far, a.y + (dy / l) * far);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const d = vselPersp;
+      if (d?.kind === 'rect' && d.moved) {
+        const r = planeRect(d.cam, d.axis, d.start, d.cur);
+        if (r) {
+          // pts are 0 1 / 2 3: draw the ring 0 1 3 2.
+          ctx.beginPath();
+          for (const k of [0, 1, 3, 2]) {
+            const q = S(r.env.pts[k]);
+            if (k === 0) ctx.moveTo(q.x, q.y);
+            else ctx.lineTo(q.x, q.y);
+          }
+          ctx.closePath();
+          ctx.globalAlpha = 0.25;
+          ctx.fillStyle = currentHex();
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = `rgba(${tint[d.axis]},1)`;
+          ctx.stroke();
+        }
+      }
+      const touch = coarsePointer();
+      for (const h of perspHandles()) {
+        const q = S(h.p);
+        const r = h.kind === 'origin' ? (touch ? 9 : 6) : touch ? 10 : 7;
+        ctx.beginPath();
+        if (h.kind === 'origin') ctx.rect(q.x - r, q.y - r, r * 2, r * 2);
+        else ctx.arc(q.x, q.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = h.kind === 'origin' ? 'rgba(255,255,255,0.95)' : guidesState.perspective.color;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
     const drawLiveHover = (ctx: CanvasRenderingContext2D, f: LiveFace) => {
       const v = viewSize();
       const doc = docSize();
@@ -11955,7 +12272,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePanelDrag(e);
           return;
         }
-        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPersp || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           moveVSelect(e);
           return;
         }
@@ -12321,7 +12638,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPanelDrag();
           return;
         }
-        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPersp || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           endVSelect();
           return;
         }
@@ -12482,7 +12799,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (artTool.active()) artTool.cancel();
         // A gesture took over mid-drag on the selection: put the shapes back.
-        if (vselMove || vselXform || vselDistort || vselMarquee || vselLasso || vselBrush || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselXform || vselDistort || vselPersp || vselMarquee || vselLasso || vselBrush || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           sbDrag = null;
           vselCut = null;
           vselAnchorBox = null;
@@ -12495,6 +12812,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endSmart();
           vselXform = null;
           vselDistort = null;
+          if (vselPersp?.kind === 'slide') cancelPathEdit(vselPersp.layerId);
+          vselPersp = null;
           vselNodeDrag = null;
           vselDblPending = null;
           vselMarquee = null;

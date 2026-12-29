@@ -201,6 +201,9 @@ export interface StoredGuides {
     curved: boolean;
     density: number;
     color: string;
+    /** The vector Perspective Grid's origin (where its walls meet the
+     *  floor), doc fractions. Absent before v0.270.0: the default spot. */
+    origin?: { x: number; y: number };
   };
   snapHV?: boolean;
   visible?: boolean;

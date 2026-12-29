@@ -127,3 +127,14 @@ export function DistortIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** Perspective Grid (v0.270.0): two walls and a floor meeting at a corner. */
+export function PerspectiveGridIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <path d="M12 6 L12 20 L2 15 L2 8 Z" />
+      <path d="M12 6 L22 8 L22 15 L12 20" />
+      <path d="M2 11.5 L12 13 L22 11.5" stroke-width="1.5" />
+    </Svg>
+  );
+}

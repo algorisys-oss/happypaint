@@ -14,6 +14,9 @@ import {
   setGuidesEditing,
   setRulers,
   setSymmetryMode,
+  perspectiveOrigin,
+  setPerspectiveOrigin,
+  setPerspectivePreset,
 } from './guides-store';
 
 /**
@@ -52,6 +55,27 @@ describe('guidesForSave', () => {
     setGuidesEditing(true);
     expect(JSON.stringify(guidesForSave())).not.toContain('linesEditing');
     expect(JSON.stringify(guidesForSave())).not.toContain('measuring');
+  });
+
+  test('the Perspective Grid origin is saved and restored (v0.270.0)', () => {
+    setPerspectiveOrigin(0.4, 0.7);
+    const saved = guidesForSave();
+    expect(saved?.perspective?.origin).toEqual({ x: 0.4, y: 0.7 });
+    resetGuides();
+    expect(guidesState.perspective.origin).toBeNull();
+    applyStoredGuides(saved);
+    expect(perspectiveOrigin()).toEqual({ x: 0.4, y: 0.7 });
+  });
+
+  test('1P / 3P points alone are worth saving (the grid uses them with the guide off)', () => {
+    setPerspectivePreset(3);
+    expect(guidesForSave()?.perspective?.points).toHaveLength(3);
+  });
+
+  test('no origin saved: the default spot, off to the side in 1P', () => {
+    applyStoredGuides({ perspective: { enabled: false, points: [{ x: 0.5, y: 0.5 }], snap: 'off', curved: false, density: 6, color: '#000000' } });
+    expect(guidesState.perspective.origin).toBeNull();
+    expect(perspectiveOrigin().x).not.toBe(0.5);
   });
 
   test('the saved copy does not alias the store', () => {

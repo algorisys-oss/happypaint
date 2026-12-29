@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.270.0',
+    date: '2026-12-29',
+    title: 'Perspective Grid for vector shapes',
+    items: [
+      'Perspective Grid (vector Modify group) shows walls and a floor in 1, 2 or 3 point perspective. Drag on the grid to draw a rectangle on a wall or the floor.',
+      'Tap a flat shape to put it on a plane where it shows, then drag it along: it shrinks toward the horizon. Depth moves a wall further back; Release takes a shape off the grid, keeping its look.',
+      'Drag the dots to move the vanishing points and the origin. The grid shares its points with the Guides panel, so brush sketches and vector shapes line up.',
+    ],
+  },
+  {
     version: '0.269.0',
     date: '2026-12-29',
     title: 'Live Paint: colour between the lines',
