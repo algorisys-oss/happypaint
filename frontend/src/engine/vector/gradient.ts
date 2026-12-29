@@ -1,6 +1,7 @@
 import type { Affine, GradientStop, PathGradient, PathSpec, Pt } from '../stroke/bezier-path';
 import type { PatternDef } from './pattern-fill';
 import { geometryBox } from './selection-transform';
+import { defaultFreeform, defaultMesh } from './color-field';
 import { sampleStops as sampleResolved, type ResolvedStop } from '../../utils/gradient';
 
 type Rgb3 = [number, number, number];
@@ -200,11 +201,12 @@ export function linearStops(stops: readonly GradientStop[]): GradientStop[] {
   return out;
 }
 
-export type FillKind = 'none' | 'solid' | 'linear' | 'radial' | 'pattern';
+export type FillKind = 'none' | 'solid' | 'linear' | 'radial' | 'pattern' | 'freeform' | 'mesh';
 
 /** What kind of fill a spec has. */
 export function fillKindOf(spec: PathSpec): FillKind {
   if (!spec.fill) return 'none';
+  if (spec.fill.field) return spec.fill.field.kind;
   if (spec.fill.pattern) return 'pattern';
   return spec.fill.gradient ? spec.fill.gradient.kind : 'solid';
 }
@@ -219,19 +221,36 @@ export function fillKindOf(spec: PathSpec): FillKind {
  * colour. The fill's opacity is kept (a new fill takes the stroke's). Pure.
  */
 export function withFillKind(spec: PathSpec, kind: FillKind, from: Rgb3, to: Rgb3, pattern?: PatternDef): PathSpec {
-  const { fill: old, ...rest } = spec;
+  const { fill: had, ...rest } = spec;
   if (kind === 'none') return rest;
+  // A freeform gradient or mesh (v0.268.0) is placed over the shape's box;
+  // one the fill already has of that kind is kept. Any other kind drops it.
+  if (kind === 'freeform' || kind === 'mesh') {
+    if (had?.field?.kind === kind) return spec;
+    const opacity = had?.opacity ?? spec.stroke?.opacity ?? 1;
+    const color = [...(had?.color ?? from)] as Rgb3;
+    const fbox = geometryBox([spec]) ?? { x: 0, y: 0, width: 1, height: 1 };
+    const field = kind === 'mesh' ? defaultMesh(fbox, color) : defaultFreeform(fbox, color, to);
+    return { ...rest, fill: { color, opacity, field, ...(had?.swatch ? { swatch: had.swatch } : {}) } };
+  }
+  let old = had;
+  if (old?.field) {
+    const { field: _f, ...plain } = old;
+    old = plain;
+  }
+  // The spec to hand back unchanged: without the field it had.
+  const base: PathSpec = old && old !== had ? { ...rest, fill: old } : spec;
   const opacity = old?.opacity ?? spec.stroke?.opacity ?? 1;
   if (kind === 'solid') return { ...rest, fill: { color: [...(old?.color ?? from)] as Rgb3, opacity } };
   if (kind === 'pattern') {
-    if (old?.pattern || !pattern) return spec;
+    if (old?.pattern || !pattern) return base;
     const copy = JSON.parse(JSON.stringify(pattern)) as PatternDef;
     const color = [...(old?.color ?? from)] as Rgb3;
     return { ...rest, fill: { color, opacity, pattern: { ...copy, transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } } } };
   }
   const box = geometryBox([spec]) ?? { x: 0, y: 0, width: 1, height: 1 };
   if (old?.gradient) {
-    if (old.gradient.kind === kind) return spec;
+    if (old.gradient.kind === kind) return base;
     // Another kind: placed afresh over the shape (a linear aim makes a poor
     // radial — its centre would sit on the shape's edge), same colours.
     const placed = defaultGradient(kind, box, from, to);

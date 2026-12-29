@@ -67,7 +67,7 @@ export function nextSwatchName(lib: readonly GlobalSwatch[]): string {
 /** The swatch a part is linked to — only while its colour still matches. */
 export function linkedSwatch(spec: PathSpec, part: SwatchPart, lib: readonly GlobalSwatch[]): GlobalSwatch | null {
   const p = part === 'fill' ? spec.fill : spec.stroke;
-  if (!p?.swatch || (part === 'fill' && spec.fill?.gradient)) return null;
+  if (!p?.swatch || (part === 'fill' && (spec.fill?.gradient || spec.fill?.field))) return null;
   const sw = lib.find((s) => s.id === p.swatch);
   return sw && sameColor(p.color, sw.color) ? sw : null;
 }
@@ -84,7 +84,7 @@ export function applySwatch(spec: PathSpec, part: SwatchPart, sw: GlobalSwatch):
     if (spec.stroke.swatch === sw.id && sameColor(spec.stroke.color, sw.color)) return spec;
     return { ...spec, stroke: { ...spec.stroke, color: [...sw.color] as Rgb, swatch: sw.id } };
   }
-  if (spec.fill && !spec.fill.gradient && spec.fill.swatch === sw.id && sameColor(spec.fill.color, sw.color)) return spec;
+  if (spec.fill && !spec.fill.gradient && !spec.fill.field && spec.fill.swatch === sw.id && sameColor(spec.fill.color, sw.color)) return spec;
   return { ...spec, fill: { color: [...sw.color] as Rgb, opacity: spec.fill?.opacity ?? spec.stroke?.opacity ?? 1, swatch: sw.id } };
 }
 
@@ -110,7 +110,7 @@ export function recolorLinked(specs: readonly PathSpec[], id: string, from: Rgb,
     for (const part of ['fill', 'stroke'] as const) {
       const p = part === 'fill' ? s.fill : s.stroke;
       if (!p || p.swatch !== id) continue;
-      const follows = !(part === 'fill' && s.fill?.gradient) && sameColor(p.color, from);
+      const follows = !(part === 'fill' && (s.fill?.gradient || s.fill?.field)) && sameColor(p.color, from);
       if (follows && to) {
         if (sameColor(p.color, to)) continue;
         s = part === 'fill' ? { ...s, fill: { ...s.fill!, color: [...to] as Rgb } } : { ...s, stroke: { ...s.stroke!, color: [...to] as Rgb } };

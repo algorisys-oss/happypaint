@@ -211,9 +211,10 @@ export function shadowCopy(spec: PathSpec): PathSpec | null {
   return mapPaints(
     moved,
     (f) => {
-      const { gradient: _gr, swatch: _sw, ...rest } = f;
+      const { gradient: _gr, swatch: _sw, field: _fl, ...rest } = f;
       void _gr;
       void _sw;
+      void _fl; // a shadow is one colour, not the field's (v0.268.0)
       return { ...rest, color: [...sh.color] as Rgb, opacity: f.opacity * sh.opacity };
     },
     (s) => (s.kind === 'plain' ? { ...s, color: [...sh.color] as Rgb, opacity: s.opacity * sh.opacity } : s),

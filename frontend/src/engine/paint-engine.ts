@@ -209,6 +209,7 @@ import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type
 import { jumpedShapes } from './vector/connector-jumps';
 import { clipLookup, drawVectorSpecs, traceSubpaths, isPlainStroke, isVectorSpec, mergeDamage, vectorSpecBounds, type ClipLookup, type VectorContext } from './vector/vector-paths';
 import { gradientSampler } from './vector/gradient';
+import { fieldImage, hasField } from './vector/color-field';
 import { hasPattern, sanitizePatternList, type PatternDef } from './vector/pattern-fill';
 import { arrangeObjects, replaceObjects, type ArrangeDir } from './vector/object-ops';
 import { screenToDocument, type Size, type ViewportState } from '../utils/coords';
@@ -6456,6 +6457,16 @@ export class PaintEngine {
         this.compositeCoverage(layer, rect, (x, y) => cov[(rect.y + y) * w + (rect.x + x)], f.color, f.opacity, shade);
         return;
       }
+    }
+    // A freeform gradient or a mesh (v0.268.0): its colours over the rect,
+    // one sample per pixel centre; the coverage stays the fill's.
+    if (hasField(f)) {
+      const img = fieldImage(f.field, rect, rect.width, rect.height, [f.color[0], f.color[1], f.color[2], 1]);
+      this.compositeCoverage(layer, rect, (x, y) => cov[(rect.y + y) * w + (rect.x + x)], f.color, f.opacity, (x, y) => {
+        const i = (y * rect.width + x) * 4;
+        return [img[i], img[i + 1], img[i + 2], img[i + 3]];
+      });
+      return;
     }
     // A gradient is sampled at each pixel centre, in document space.
     const shade = f.gradient ? gradientSampler(f.gradient) : null;

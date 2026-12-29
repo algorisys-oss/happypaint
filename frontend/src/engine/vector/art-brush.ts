@@ -101,8 +101,11 @@ export function sanitizeArt(raw: unknown): StrokeArt | null {
     const out: PathSpec = { subpaths: spec.subpaths };
     // No pattern fills inside a brush (v0.266.0): one level of artwork.
     if (fill) {
-      const { pattern: _p, ...plainFill } = fill;
+      // Nor freeform gradients or meshes (v0.268.0): a brush bends its art,
+      // and a field only follows affine maps.
+      const { pattern: _p, field: _f, ...plainFill } = fill;
       void _p;
+      void _f;
       out.fill = plainFill;
     }
     if (stroke) {
@@ -297,6 +300,7 @@ export function recolour(spec: PathSpec, to: Rgb): PathSpec {
   if (spec.fill) {
     out.fill = { ...spec.fill, color: tint(spec.fill.color, to) };
     if (spec.fill.gradient) out.fill.gradient = { ...spec.fill.gradient, stops: spec.fill.gradient.stops.map((s) => ({ ...s, color: tint(s.color, to) })) };
+    if (spec.fill.field) out.fill.field = { ...spec.fill.field, points: spec.fill.field.points.map((p) => ({ ...p, color: tint(p.color, to) })) };
   }
   if (spec.stroke) out.stroke = { ...spec.stroke, color: tint(spec.stroke.color, to) };
   return out;

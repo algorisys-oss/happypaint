@@ -15,6 +15,7 @@ import { LABEL_SIZE_DEFAULT, LABEL_SIZE_MAX, LABEL_SIZE_MIN } from '../../state/
 import ShapesIcon from 'lucide-solid/icons/shapes';
 import { fillKindOf, type FillKind } from '../../engine/vector/gradient';
 import { PatternFillControls } from '../vector-style/pattern-fill-controls';
+import { FieldFillControls } from '../vector-style/field-fill-controls';
 import SplinePointer from 'lucide-solid/icons/spline-pointer';
 import SquaresUnite from 'lucide-solid/icons/squares-unite';
 import SquaresSubtract from 'lucide-solid/icons/squares-subtract';
@@ -2864,6 +2865,10 @@ const Toolbar: Component<{
                         ? 'Cut: click an outline · drag across shapes (Alt: straight) · Esc to finish'
                       : editingPoints()
                         ? 'Editing points'
+                        : aimingGradient() && vselFillKind() === 'mesh'
+                        ? 'Mesh points: drag to bend · tap to pick, then choose a colour · Esc to finish'
+                        : aimingGradient() && vselFillKind() === 'freeform'
+                        ? 'Colour points: drag to move · tap to pick, then choose a colour · tap the shape to add · Delete removes · Esc'
                         : aimingGradient()
                         ? 'Aiming gradient: drag on the canvas'
                         : buildingShapes()
@@ -3114,7 +3119,7 @@ const Toolbar: Component<{
                       class="brush-panel__select"
                       data-testid="vselect-fill-kind"
                       aria-label="Fill"
-                      title="Fill — none, a solid colour, a gradient (a new gradient runs foreground → background across the shape), or a pattern tiled across the shape"
+                      title="Fill — none, a solid colour, a gradient (a new gradient runs foreground → background across the shape), a freeform gradient (colour points that blend), a gradient mesh (a bendable grid of colours), or a pattern tiled across the shape"
                       value={vselFillKind()}
                       onChange={(e) => vectorSelectionActions()?.setFillKind(e.currentTarget.value as FillKind)}
                     >
@@ -3122,10 +3127,15 @@ const Toolbar: Component<{
                       <option value="solid">Fill: Solid</option>
                       <option value="linear">Fill: Linear</option>
                       <option value="radial">Fill: Radial</option>
+                      <option value="freeform">Fill: Freeform</option>
+                      <option value="mesh">Fill: Mesh</option>
                       <option value="pattern">Fill: Pattern</option>
                     </select>
                     <Show when={vselFillKind() === 'pattern'}>
                       <PatternFillControls testPrefix="vselect-fill" />
+                    </Show>
+                    <Show when={vselFillKind() === 'freeform' || vselFillKind() === 'mesh'}>
+                      <FieldFillControls testPrefix="vselect-fill" />
                     </Show>
                     <Show when={vselCount() === 1 && (vselFillKind() === 'linear' || vselFillKind() === 'radial')}>
                       <button

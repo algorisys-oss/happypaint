@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.268.0',
+    date: '2026-12-29',
+    title: 'Freeform gradients and gradient meshes',
+    items: [
+      'Fill: Freeform shades a vector shape from colour points that blend like paint. Drag a point to move it, tap one and pick a colour to recolour it, tap the shape to add one in the current colour, Delete to remove it, and Spread to widen its reach.',
+      'Fill: Mesh lays a grid of colour points over the shape. Drag a point to bend the shading, recolour points one by one, and set Rows and Columns for a finer or coarser grid.',
+      'Both move, turn and scale with the shape, save with the drawing, and export to SVG and PDF. Points are bigger under a finger on a tablet.',
+    ],
+  },
+  {
     version: '0.267.2',
     date: '2026-12-29',
     title: 'Draw in any manga panel without picking its layer',

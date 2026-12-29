@@ -82,3 +82,14 @@
   width: 9em;
   text-align: left;
 }
+
+/* Freeform gradient / mesh controls (v0.268.0), beside the Fill picker. */
+.field-fill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.field-fill__num input {
+  width: 3.6rem;
+}

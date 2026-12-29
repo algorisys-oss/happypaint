@@ -99,6 +99,8 @@ export function clonePathSpec(spec: PathSpec): PathSpec {
     }
     // A pattern's artwork and placement are copied too (v0.266.0).
     if (spec.fill.pattern) out.fill.pattern = JSON.parse(JSON.stringify(spec.fill.pattern)) as NonNullable<PathSpec['fill']>['pattern'];
+    // And a colour field's points (v0.268.0).
+    if (spec.fill.field) out.fill.field = JSON.parse(JSON.stringify(spec.fill.field)) as NonNullable<PathSpec['fill']>['field'];
   }
   if (spec.symbol) out.symbol = { ...spec.symbol, transform: { ...spec.symbol.transform } };
   // A clone is the same shape (an undo snapshot, a transform): it keeps its
@@ -165,6 +167,8 @@ export function translateObjectSpecs(specs: ObjectSpecs, dx: number, dy: number)
       if (g) g.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, g.transform);
       const pat = copy.fill?.pattern;
       if (pat) pat.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, pat.transform);
+      const fld = copy.fill?.field;
+      if (fld) fld.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, fld.transform);
       if (copy.symbol) copy.symbol.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, copy.symbol.transform);
       return copy;
     });
@@ -222,6 +226,8 @@ export function scaleObjectSpecs(specs: ObjectSpecs, sx: number, sy: number): Ob
       if (g) g.transform = composeAffine(m, g.transform);
       const pat = copy.fill?.pattern;
       if (pat) pat.transform = composeAffine(m, pat.transform);
+      const fld = copy.fill?.field;
+      if (fld) fld.transform = composeAffine(m, fld.transform);
       if (copy.symbol) copy.symbol.transform = composeAffine(m, copy.symbol.transform);
       return copy;
     });

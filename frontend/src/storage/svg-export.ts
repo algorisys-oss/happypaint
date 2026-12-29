@@ -9,6 +9,8 @@ import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vect
 import { clipLookup, isolatesShape, vectorSpecBounds, withoutShapeLook } from '../engine/vector/vector-paths';
 import { invertAffine, linearStops } from '../engine/vector/gradient';
 import { hasPattern, patternArt } from '../engine/vector/pattern-fill';
+import { fieldImage, hasField } from '../engine/vector/color-field';
+import { geometryBox } from '../engine/vector/selection-transform';
 import { DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isPlainStroke, subpathsToSvgD } from '../engine/vector/vector-paths';
 
 /**
@@ -126,7 +128,41 @@ export function gradientElement(id: string, g: PathGradient): string {
  * `pattern` does the same for a pattern fill (v0.266.0); riding on this
  * callback, it reaches every nested part that can take a gradient.
  */
-export type DefineGradient = ((g: PathGradient) => string) & { pattern?: (p: PathPattern, color: readonly number[]) => string };
+export type DefineGradient = ((g: PathGradient) => string) & {
+  pattern?: (p: PathPattern, color: readonly number[]) => string;
+  /** A freeform gradient or mesh fill (v0.268.0) over the shape's box. */
+  field?: (spec: PathSpec) => string | null;
+};
+
+/** Longest side, in pixels, of the image a colour field is exported as. */
+const FIELD_EXPORT_MAX = 2048;
+
+/**
+ * A freeform gradient or mesh as an SVG `<pattern>` holding one image of
+ * the field over the shape's box (v0.268.0). SVG 2's mesh gradients never
+ * reached the browsers, so this is the form every viewer draws; the path's
+ * own outline cuts it. Null when there is no canvas to make the image.
+ */
+export function fieldPatternElement(id: string, spec: PathSpec): string | null {
+  const f = spec.fill;
+  const box = geometryBox([spec]);
+  if (!hasField(f) || !box || box.width <= 0 || box.height <= 0 || typeof document === 'undefined') return null;
+  const k = Math.min(1, FIELD_EXPORT_MAX / Math.max(box.width, box.height));
+  const w = Math.max(1, Math.round(box.width * k));
+  const h = Math.max(1, Math.round(box.height * k));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const img = fieldImage(f.field, box, w, h, [f.color[0], f.color[1], f.color[2], 1]);
+  const data = ctx.createImageData(w, h);
+  for (let i = 0; i < img.length; i++) data.data[i] = Math.round(Math.max(0, Math.min(1, img[i])) * 255);
+  ctx.putImageData(data, 0, 0);
+  const href = canvas.toDataURL('image/png');
+  const [x, y, bw, bh] = [box.x, box.y, box.width, box.height].map(num6);
+  return `<pattern id="${id}" patternUnits="userSpaceOnUse" x="${x}" y="${y}" width="${bw}" height="${bh}"><image href="${href}" x="${x}" y="${y}" width="${bw}" height="${bh}" preserveAspectRatio="none"/></pattern>`;
+}
 
 /**
  * A pattern fill as an SVG `<pattern>` (v0.266.0): one cell in user space,
@@ -197,7 +233,8 @@ export function pathElement(spec: PathSpec, defineGradient?: DefineGradient, def
   if (spec.fill && spec.fill.opacity > 0 && closed) {
     const g = spec.fill.gradient;
     const f = spec.fill;
-    const paint = hasPattern(f) && defineGradient?.pattern ? `url(#${defineGradient.pattern(f.pattern, f.color)})` : g && defineGradient ? `url(#${defineGradient(g)})` : hexColor(f.color);
+    const fid = hasField(f) ? (defineGradient?.field?.(spec) ?? null) : null;
+    const paint = fid ? `url(#${fid})` : hasPattern(f) && defineGradient?.pattern ? `url(#${defineGradient.pattern(f.pattern, f.color)})` : g && defineGradient ? `url(#${defineGradient(g)})` : hexColor(f.color);
     a.push(`fill="${paint}"`, `fill-rule="${spec.fillRule ?? 'evenodd'}"`);
     if (spec.fill.opacity < 1) a.push(`fill-opacity="${num(spec.fill.opacity)}"`);
   } else a.push('fill="none"');
@@ -243,6 +280,14 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
     const id = `pattern${++patN}`;
     // Its gradients go into <defs> first (pushed while it is written).
     const el = patternElement(id, p, color, defineGradient);
+    defs.push(el);
+    return id;
+  };
+  let fieldN = 0;
+  defineGradient.field = (spec) => {
+    const id = `field${++fieldN}`;
+    const el = fieldPatternElement(id, spec);
+    if (!el) return null;
     defs.push(el);
     return id;
   };

@@ -41,6 +41,7 @@ export function collectColors(specs: readonly PathSpec[]): ArtColor[] {
   for (const s of specs) {
     for (const f of allFills(s)) {
       if (f.gradient) for (const st of f.gradient.stops) add(st.color);
+      else if (f.field) for (const p of f.field.points) add(p.color);
       else add(f.color);
     }
     for (const st of allStrokes(s)) add(st.color);
@@ -60,6 +61,19 @@ export function remapColors(specs: readonly PathSpec[], map: ReadonlyMap<string,
     return n ? [n[0], n[1], n[2]] : null;
   };
   const fill = (f: PathFillStyle): PathFillStyle => {
+    // A freeform gradient's or mesh's points (v0.268.0), each on its own.
+    if (f.field) {
+      let hit = false;
+      const points = f.field.points.map((p) => {
+        const n = to(p.color);
+        if (!n) return p;
+        hit = true;
+        return { ...p, color: n };
+      });
+      if (!hit) return f;
+      const { swatch: _unlinked, ...rest } = f;
+      return { ...rest, field: { ...f.field, points } };
+    }
     if (f.gradient) {
       let hit = false;
       const stops = f.gradient.stops.map((st) => {

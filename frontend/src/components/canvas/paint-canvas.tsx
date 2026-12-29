@@ -52,7 +52,7 @@ import type { VectorGroupInfo } from '../../engine/vector/vector-tree';
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
 import { buildSnapTargets, NO_HINT, snapMove, snapPoint, snapRotation, straightEdges, type Edge, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
 import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, sideShearMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
-import { widthModeLayer, startWidthMode, endWidthMode } from '../../state/vector-selection-store';
+import { widthModeLayer, startWidthMode, endWidthMode, fieldPointIndex, setFieldPointIndex } from '../../state/vector-selection-store';
 import { cutModeLayer, endCutMode, selectedAnchors, setSelectedAnchors, startCutMode, clearVectorSelection, enterIsolation, enterSymbolIsolation, exitIsolation, isolationScope, symbolEditScope, vectorIsolation, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind, invertAffine } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
@@ -68,7 +68,8 @@ import { fitFreehand } from '../../engine/vector/pencil';
 import { blobMerge, blobShape, brushPressure, pressureMul, pressureProfile, type BlobPaint } from '../../engine/vector/blob-brush';
 import type { WidthPoint } from '../../engine/vector/stroke-width';
 import { useNavigate } from '@solidjs/router';
-import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
+import { hexToRgb01, type Rgb, rgbBytesToHex, rgbToLinear } from '../../engine/color/color';
+import { addFreeformPoint, fieldPointAt, fieldPointsDoc, hasField, meshLines, moveFieldPoint, removeFreeformPoint, resizeMesh, SPREAD_MAX, SPREAD_MIN, withFieldPoint } from '../../engine/vector/color-field';
 import type { TextSpec } from '../../engine/text/text-renderer';
 import { setConnectorLabel } from '../../state/connector-label-action';
 import type { DocTransform, InitialNode, LayerMeta, SmudgeDab } from '../../engine/paint-engine';
@@ -5647,12 +5648,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const VSEL_DBLCLICK_MS = 400;
     /** A drag while aiming a gradient: one of its ends, or a new aim from
      *  `from` (a press off the handles). */
-    let vselGradDrag: { layerId: string; index: number; which: 'start' | 'end' | 'new'; from: Pt; base: PathSpec; preview: PathSpec | null } | null = null;
+    let vselGradDrag: { layerId: string; index: number; which: 'start' | 'end' | 'new' | 'point'; from: Pt; base: PathSpec; preview: PathSpec | null; point?: number } | null = null;
     /** The object whose gradient is being aimed on the active layer, or null. */
     const activeGradTarget = (): { id: string; index: number; spec: PathSpec } | null => {
       const g = gradientEditTarget();
       const v = activeVector();
-      if (!g || !v || g.layerId !== v.id || g.index >= v.paths.length || !v.paths[g.index].fill?.gradient) return null;
+      if (!g || !v || g.layerId !== v.id || g.index >= v.paths.length) return null;
+      const f = v.paths[g.index].fill;
+      if (!f?.gradient && !hasField(f)) return null;
       return { id: v.id, index: g.index, spec: v.paths[g.index] };
     };
     // ── Shape Builder (Shift+M): drag across the pieces the selected shapes'
@@ -6023,6 +6026,28 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Aiming a gradient: every press is a gradient drag — on an end to move
       // it, anywhere else to draw a new aim (Illustrator's Gradient tool).
       const gt = activeGradTarget();
+      // A freeform gradient or mesh (v0.268.0): a press on a colour point
+      // picks it and drags it; on a freeform shape's empty part it adds a
+      // point in the current colour; anywhere else it drops the pick.
+      const gf = gt && !locked ? gt.spec.fill?.field : undefined;
+      if (gt && gf) {
+        const r = (e.pointerType === 'touch' ? 22 : VSEL_HANDLE_PX) / viewportState.scale;
+        const hit = fieldPointAt(gf, at, r);
+        const base = JSON.parse(JSON.stringify(gt.spec)) as PathSpec;
+        if (hit >= 0) {
+          pickFieldPoint(gt.spec, hit);
+          beginPathEdit(gt.id);
+          vselGradDrag = { layerId: gt.id, index: gt.index, which: 'point', from: at, base, preview: null, point: hit };
+        } else if (gf.kind === 'freeform' && hitTestSpecs([gt.spec], at, 2 / viewportState.scale) === 0) {
+          const added = addFreeformPoint(base, at, hexToRgb01(currentHex()));
+          beginPathEdit(gt.id);
+          previewPathObject(gt.id, gt.index, added.spec);
+          commitPathEdit(gt.id, gt.index);
+          setFieldPointIndex(added.index);
+        } else setFieldPointIndex(-1);
+        markDirty();
+        return;
+      }
       if (gt && !locked) {
         const ends = gradientHandles(gt.spec.fill!.gradient!);
         const r = VSEL_HANDLE_PX / viewportState.scale;
@@ -6366,6 +6391,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           sbDrag.picked.add(f);
           markDirty();
         }
+        return;
+      }
+      if (vselGradDrag?.which === 'point') {
+        const d = vselGradDrag;
+        const at = toDocRaw(e.clientX, e.clientY);
+        if (!d.preview && Math.hypot(at.x - d.from.x, at.y - d.from.y) * viewportState.scale < 3) return;
+        d.preview = moveFieldPoint(d.base, d.point ?? -1, at);
+        previewPathObject(d.layerId, d.index, d.preview);
+        markDirty();
         return;
       }
       if (vselGradDrag) {
@@ -7254,6 +7288,26 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // A new pattern fill takes the first built-in (v0.266.0).
         editVSelection((spec) => withFillKind(spec, kind, from, to, PATTERN_PRESETS[0]));
         if (kind === 'none' || kind === 'solid' || kind === 'pattern') endGradientEdit();
+        // A freeform gradient or mesh shows its points at once (v0.268.0).
+        const v = activeVector();
+        const sel = selectedNow();
+        if ((kind === 'freeform' || kind === 'mesh') && v && sel.length === 1 && v.paths[sel[0]]?.fill?.field) startGradientEdit(v.id, sel[0]);
+        markDirty();
+      },
+      setMeshSize: (rows, cols) => {
+        editVSelection((spec) => {
+          const f = spec.fill?.field;
+          return spec.fill && f?.kind === 'mesh' ? { ...spec, fill: { ...spec.fill, field: resizeMesh(f, rows, cols) } } : spec;
+        });
+        setFieldPointIndex(-1);
+        markDirty();
+      },
+      setFieldSpread: (spread) => {
+        const k = fieldPointIndex();
+        if (k < 0) return void flashNotice('Pick a colour point first', 2000);
+        const sp = Math.min(SPREAD_MAX, Math.max(SPREAD_MIN, spread));
+        editVSelection((spec) => (spec.fill?.field?.kind === 'freeform' ? withFieldPoint(spec, k, { spread: sp }) : spec));
+        markDirty();
       },
       offsetPath: (d) => {
         const v = activeVector();
@@ -8082,7 +8136,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const v = activeVector();
         const sel = selectedNow();
         if (activeGradTarget()) endGradientEdit();
-        else if (v && sel.length === 1 && v.paths[sel[0]].fill?.gradient) startGradientEdit(v.id, sel[0]);
+        else if (v && sel.length === 1 && (v.paths[sel[0]].fill?.gradient || hasField(v.paths[sel[0]].fill))) startGradientEdit(v.id, sel[0]);
         else flashNotice('Select one shape with a gradient fill to aim it', 2400);
         markDirty();
       },
@@ -8654,7 +8708,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (gt) {
         const spec = vselGradDrag?.preview ?? gt.spec;
         drawPathOutline(ctx, spec);
-        drawGradientHandles(ctx, spec);
+        if (spec.fill?.field) drawFieldHandles(ctx, spec);
+        else drawGradientHandles(ctx, spec);
         return;
       }
       const nt = activeNodeTarget();
@@ -9826,6 +9881,94 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       });
       ctx.restore();
     };
+    /** A freeform gradient's or mesh's colour points (v0.268.0), each a dot
+     *  in its colour, the picked one ringed; a mesh also shows its lines. */
+    const drawFieldHandles = (ctx: CanvasRenderingContext2D, spec: PathSpec) => {
+      const f = spec.fill?.field;
+      if (!f) return;
+      const v = viewSize();
+      const doc = docSize();
+      const scr = (p: Pt) => documentToScreen(p, viewportState, v, doc);
+      ctx.save();
+      if (f.kind === 'mesh') {
+        for (const line of meshLines(f)) {
+          ctx.beginPath();
+          line.forEach((p, k) => {
+            const q = scr(p);
+            if (k) ctx.lineTo(q.x, q.y);
+            else ctx.moveTo(q.x, q.y);
+          });
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+          ctx.stroke();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+          ctx.stroke();
+        }
+      }
+      const picked = fieldPointIndex();
+      const touch = !!window.matchMedia?.('(pointer: coarse)').matches;
+      fieldPointsDoc(f).forEach((p, k) => {
+        const q = scr(p);
+        const c = f.points[k].color;
+        const rad = (touch ? 9 : 6) + (k === picked ? 2 : 0);
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, rad, 0, Math.PI * 2);
+        ctx.fillStyle = `rgb(${c.map((x) => Math.round(x * 255)).join(',')})`;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+        ctx.stroke();
+        ctx.lineWidth = k === picked ? 2 : 1.5;
+        ctx.strokeStyle = k === picked ? '#ffd23f' : '#fff';
+        ctx.stroke();
+      });
+      ctx.restore();
+    };
+    /** Pick colour point `k` of `spec`'s field: the Colour panel shows its
+     *  colour, and recolours it from then on (see the effect below). */
+    const pickFieldPoint = (spec: PathSpec, k: number) => {
+      const p = spec.fill?.field?.points[k];
+      if (!p) return setFieldPointIndex(-1);
+      setFieldPointIndex(k);
+      fieldColorFrom = rgbBytesToHex(Math.round(p.color[0] * 255), Math.round(p.color[1] * 255), Math.round(p.color[2] * 255)).toLowerCase();
+      setHex(fieldColorFrom);
+    };
+    /** The colour the picked point had when picked (or last recoloured), so
+     *  the picker setting it does not count as a change. */
+    let fieldColorFrom = '';
+    /** A run of picker changes is one undo step: the edit stays open until
+     *  the colour rests for a moment. */
+    let fieldColorEdit: { layerId: string; index: number; timer: number } | null = null;
+    const endFieldColorEdit = () => {
+      if (!fieldColorEdit) return;
+      clearTimeout(fieldColorEdit.timer);
+      commitPathEdit(fieldColorEdit.layerId, fieldColorEdit.index);
+      fieldColorEdit = null;
+    };
+    createEffect(() => {
+      const hex = currentHex().toLowerCase();
+      const k = fieldPointIndex();
+      untrack(() => {
+        const gt = activeGradTarget();
+        const f = gt?.spec.fill?.field;
+        if (!gt || !f || k < 0 || k >= f.points.length || hex === fieldColorFrom) return;
+        if (findLayerMeta(gt.id)?.locked) return;
+        fieldColorFrom = hex;
+        if (!fieldColorEdit || fieldColorEdit.layerId !== gt.id || fieldColorEdit.index !== gt.index) {
+          endFieldColorEdit();
+          beginPathEdit(gt.id);
+          fieldColorEdit = { layerId: gt.id, index: gt.index, timer: 0 };
+        }
+        clearTimeout(fieldColorEdit.timer);
+        fieldColorEdit.timer = window.setTimeout(endFieldColorEdit, 500);
+        previewPathObject(gt.id, gt.index, withFieldPoint(JSON.parse(JSON.stringify(gt.spec)) as PathSpec, k, { color: hexToRgb01(hex) }));
+        markDirty();
+      });
+    });
+    // Leaving the edit (or picking another point) closes a colour run.
+    createEffect(on([gradientEditTarget, fieldPointIndex], () => endFieldColorEdit(), { defer: true }));
+    onCleanup(endFieldColorEdit);
     /** A gradient's aim: a line from its start (a circle in the first colour)
      *  to its end (a square in the last), on the overlay. */
     const drawGradientHandles = (ctx: CanvasRenderingContext2D, spec: PathSpec) => {
@@ -13189,6 +13332,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && toolState.tool === 'vselect' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        // A freeform gradient's picked colour point (v0.268.0): Delete removes it.
+        const fgt = activeGradTarget();
+        const ff = fgt?.spec.fill?.field;
+        if (fgt && ff && fieldPointIndex() >= 0) {
+          if (ff.kind !== 'freeform') return void flashNotice('A mesh keeps its points: change Rows or Columns instead', 2400);
+          if (ff.points.length <= 1) return void flashNotice('A freeform gradient keeps at least one point', 2400);
+          if (findLayerMeta(fgt.id)?.locked) return void flashNotice('Layer is locked', 2000);
+          endFieldColorEdit();
+          beginPathEdit(fgt.id);
+          previewPathObject(fgt.id, fgt.index, removeFreeformPoint(JSON.parse(JSON.stringify(fgt.spec)) as PathSpec, fieldPointIndex()));
+          commitPathEdit(fgt.id, fgt.index);
+          setFieldPointIndex(-1);
+          markDirty();
+          return;
+        }
         // Puppet Warp (v0.263.0): with a pin picked, Delete removes the pin.
         if (toolState.vselectMode === 'puppet' && (vectorSelectionActions()?.puppetInfo()?.picked ?? -1) >= 0) {
           vectorSelectionActions()?.puppetCommand('remove-pin');

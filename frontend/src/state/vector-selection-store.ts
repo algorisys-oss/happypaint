@@ -179,10 +179,23 @@ export function startGradientEdit(layerId: string, index: number): void {
   setCut(null);
   setBuilder(null);
   setGrad({ layerId, index });
+  setFieldPointL(-1);
 }
 
 export function endGradientEdit(): void {
   if (grad()) setGrad(null);
+  setFieldPointL(-1);
+}
+
+/**
+ * The picked colour point of a freeform gradient or mesh being edited
+ * (v0.268.0), or -1. It belongs to the gradient edit target: the Colour
+ * panel recolours it, and Delete removes a freeform point.
+ */
+const [fieldPointL, setFieldPointL] = createSignal(-1);
+export const fieldPointIndex = fieldPointL;
+export function setFieldPointIndex(i: number): void {
+  setFieldPointL(i);
 }
 
 /**
@@ -227,8 +240,13 @@ export interface VectorSelectionActions {
   /** The selection's fill: none, solid, a linear / radial gradient, or a
    *  pattern (v0.266.0; a new one takes the first built-in). */
   setFillKind(kind: import('../engine/vector/gradient').FillKind): void;
-  /** Gradient aiming on or off for a single selected object. */
+  /** Gradient aiming (or, for a freeform gradient or mesh, colour point
+   *  editing) on or off for a single selected object. */
   toggleGradient(): void;
+  /** A mesh fill's rows and columns (v0.268.0): resampled, look kept. */
+  setMeshSize(rows: number, cols: number): void;
+  /** The picked freeform point's spread (v0.268.0, 0.25 … 4). */
+  setFieldSpread(spread: number): void;
   /** Offset Path: a new shape `d` px outside (or inside, d < 0) each selected one. */
   offsetPath(d: number): void;
   /** Outline Stroke: each selected shape's stroke becomes a filled shape. */
@@ -439,6 +457,8 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   editEffects: 'vector-appearance',
   typeOnPath: 'type-on-path',
   toggleGradient: 'vector-gradients',
+  setMeshSize: 'vector-gradients',
+  setFieldSpread: 'vector-gradients',
 };
 
 /** The actions behind their feature gates: a locked one says why and does nothing. */

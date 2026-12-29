@@ -8,6 +8,7 @@ import type { GradientStop, PathGradient, PathSpec } from '../engine/stroke/bezi
 import { segmentControls } from '../engine/stroke/bezier-path';
 import { linearStops, periodicStops } from '../engine/vector/gradient';
 import { hasPattern, patternTiles } from '../engine/vector/pattern-fill';
+import { fieldImage, hasField } from '../engine/vector/color-field';
 import { geometryBox } from '../engine/vector/selection-transform';
 import { clipLookup, DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isolatesShape, withoutShapeLook } from '../engine/vector/vector-paths';
 import { clipInfo, type VectorNode } from '../engine/vector/vector-tree';
@@ -368,6 +369,22 @@ class PageWriter {
       return;
     }
     const f = spec.fill;
+    // A freeform gradient or mesh (v0.268.0): its image over the shape's box,
+    // clipped to the shape (at most 2048 px on the long side).
+    const fbox = hasField(f) && f.opacity > 0 ? geometryBox([spec]) : null;
+    const fclip = fbox && fbox.width > 0 && fbox.height > 0 ? this.pathOps(spec, true) : '';
+    if (fbox && fclip && hasField(f)) {
+      const k = Math.min(1, 2048 / Math.max(fbox.width, fbox.height));
+      const pw = Math.max(1, Math.round(fbox.width * k));
+      const ph = Math.max(1, Math.round(fbox.height * k));
+      const img = fieldImage(f.field, fbox, pw, ph, [f.color[0], f.color[1], f.color[2], 1]);
+      const rgba = new Uint8ClampedArray(img.length);
+      for (let i = 0; i < img.length; i++) rgba[i] = Math.round(img[i] * 255);
+      out.ops.push('q', fclip, spec.fillRule === 'nonzero' ? 'W n' : 'W* n');
+      if (f.opacity < 1) out.ops.push(`/${this.gsState(out, `/ca ${pdfNum(f.opacity)}`)} gs`);
+      await this.drawRaster(out, { x: fbox.x, y: fbox.y, width: fbox.width, height: fbox.height, pxWidth: pw, pxHeight: ph, rgba });
+      out.ops.push('Q');
+    }
     // A pattern fill (v0.266.0): clipped to the shape, each tile clipped to
     // its cell and its shapes drawn as paths; a translucent fill is one
     // transparency group, so overlapping tiles do not show darker. Too fine
@@ -375,7 +392,9 @@ class PageWriter {
     const box = hasPattern(f) && f.opacity > 0 ? geometryBox([spec]) : null;
     const tiles = box && hasPattern(f) ? patternTiles(f, box) : null;
     const clipPath = tiles ? this.pathOps(spec, true) : '';
-    if (tiles && clipPath) {
+    if (fbox && fclip) {
+      // drawn above
+    } else if (tiles && clipPath) {
       const draw = async (c: Content): Promise<void> => {
         c.ops.push('q', clipPath, spec.fillRule === 'nonzero' ? 'W n' : 'W* n');
         for (const t of tiles) {

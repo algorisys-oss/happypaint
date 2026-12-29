@@ -9,6 +9,7 @@ import { puppetOf } from './puppet';
 import { roughenPad, shadowOf, withoutShadow, type ShadowEffect } from './effects';
 import { linearStops, periodicStops } from './gradient';
 import { hasPattern, MAX_PATTERN_DRAWS, patternArt, tileRange, tileTransform } from './pattern-fill';
+import { fieldImage, hasField } from './color-field';
 import { geometryBox } from './selection-transform';
 import {
   segmentControls,
@@ -219,7 +220,7 @@ export interface VectorContext extends PathSink {
   canvas?: { width: number; height: number };
   getTransform?(): DOMMatrix;
   setTransform?(a: number, b: number, c: number, d: number, e: number, f: number): void;
-  drawImage?(image: CanvasImageSource, dx: number, dy: number): void;
+  drawImage?(image: CanvasImageSource, dx: number, dy: number, dw?: number, dh?: number): void;
   shadowColor?: string;
   shadowBlur?: number;
   shadowOffsetX?: number;
@@ -268,6 +269,72 @@ function fillGradient(ctx: VectorContext, fill: PathFillStyle & { gradient: Path
   ctx.fillStyle = cg;
   if (ctx.globalAlpha !== undefined) ctx.globalAlpha = ctx.globalAlpha * fill.opacity;
   ctx.fill(rule);
+  ctx.restore();
+  return true;
+}
+
+/** Most pixels a field image is drawn with on a 2D canvas (it is scaled up
+ *  past that: a colour field is smooth). */
+const FIELD_MAX_PX = 2_000_000;
+const fieldCache = new WeakMap<object, { key: string; canvas: HTMLCanvasElement | OffscreenCanvas }>();
+
+/** The field over doc rect `r` as an image `w × h`, cached per field. */
+function fieldCanvas(f: PathFillStyle & { field: NonNullable<PathFillStyle['field']> }, r: { x: number; y: number; width: number; height: number }, w: number, h: number): HTMLCanvasElement | OffscreenCanvas | null {
+  const key = `${r.x},${r.y},${r.width},${r.height},${w},${h},${f.color.join()}`;
+  const hit = fieldCache.get(f.field);
+  if (hit && hit.key === key) return hit.canvas;
+  const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : typeof document !== 'undefined' ? Object.assign(document.createElement('canvas'), { width: w, height: h }) : null;
+  const c2 = canvas?.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null | undefined;
+  if (!canvas || !c2) return null;
+  const img = fieldImage(f.field, r, w, h, [f.color[0], f.color[1], f.color[2], 1]);
+  const data = c2.createImageData(w, h);
+  for (let k = 0; k < img.length; k++) data.data[k] = Math.round(Math.max(0, Math.min(1, img[k])) * 255);
+  c2.putImageData(data, 0, 0);
+  fieldCache.set(f.field, { key, canvas });
+  return canvas;
+}
+
+/**
+ * Fill the current path with a freeform gradient or mesh (v0.268.0): its
+ * image over the shape's box (cut to what the canvas shows), at the
+ * canvas's own resolution, clipped to the path. False when the context
+ * cannot (no clip, transform or images); the caller then fills with the
+ * colour.
+ */
+function fillField(ctx: VectorContext, spec: PathSpec, fill: PathFillStyle & { field: NonNullable<PathFillStyle['field']> }, rule: 'nonzero' | 'evenodd'): boolean {
+  if (!ctx.save || !ctx.restore || !ctx.clip || !ctx.drawImage || !ctx.getTransform) return false;
+  const box = geometryBox([spec]);
+  if (!box || box.width <= 0 || box.height <= 0) return false;
+  const m = ctx.getTransform();
+  const det = m.a * m.d - m.b * m.c;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return false;
+  // What of the box the canvas shows: its corners mapped back to the document.
+  let r = { x: box.x, y: box.y, width: box.width, height: box.height };
+  if (ctx.canvas) {
+    const inv = m.inverse();
+    const cs = [[0, 0], [ctx.canvas.width, 0], [0, ctx.canvas.height], [ctx.canvas.width, ctx.canvas.height]].map(([x, y]) => ({ x: inv.a * x + inv.c * y + inv.e, y: inv.b * x + inv.d * y + inv.f }));
+    const x0 = Math.max(box.x, Math.min(...cs.map((p) => p.x)));
+    const y0 = Math.max(box.y, Math.min(...cs.map((p) => p.y)));
+    const x1 = Math.min(box.x + box.width, Math.max(...cs.map((p) => p.x)));
+    const y1 = Math.min(box.y + box.height, Math.max(...cs.map((p) => p.y)));
+    if (x1 <= x0 || y1 <= y0) return true; // off the canvas: nothing to draw
+    // Whole pixels of margin, so the edge of the image is never seen.
+    r = { x: x0 - 1, y: y0 - 1, width: x1 - x0 + 2, height: y1 - y0 + 2 };
+  }
+  const scale = Math.sqrt(Math.abs(det));
+  let w = Math.max(1, Math.ceil(r.width * scale));
+  let h = Math.max(1, Math.ceil(r.height * scale));
+  if (w * h > FIELD_MAX_PX) {
+    const k = Math.sqrt(FIELD_MAX_PX / (w * h));
+    w = Math.max(1, Math.floor(w * k));
+    h = Math.max(1, Math.floor(h * k));
+  }
+  const image = fieldCanvas(fill, r, w, h);
+  if (!image) return false;
+  ctx.save();
+  ctx.clip(rule);
+  if (ctx.globalAlpha !== undefined) ctx.globalAlpha = ctx.globalAlpha * fill.opacity;
+  ctx.drawImage(image, r.x, r.y, r.width, r.height);
   ctx.restore();
   return true;
 }
@@ -604,7 +671,12 @@ function drawPaint(ctx: VectorContext, spec: PathSpec, parts: 'all' | 'stroke'):
       traceSubpaths(ctx, closed);
       const f = spec.fill;
       const rule = spec.fillRule ?? 'evenodd';
-      const drawn = hasPattern(f) && parts === 'all' ? fillPattern(ctx, spec, f, rule) : !!f.gradient && fillGradient(ctx, { ...f, gradient: f.gradient }, rule);
+      const drawn =
+        hasField(f) && parts === 'all'
+          ? fillField(ctx, spec, f, rule)
+          : hasPattern(f) && parts === 'all'
+            ? fillPattern(ctx, spec, f, rule)
+            : !!f.gradient && fillGradient(ctx, { ...f, gradient: f.gradient }, rule);
       if (!drawn) {
         ctx.fillStyle = parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(f.color, f.opacity);
         ctx.fill(rule);

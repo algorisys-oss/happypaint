@@ -11,6 +11,7 @@ import { geometryBox } from '../../engine/vector/selection-transform';
 import { readShapeFields, shapeFieldMap, type ShapeFieldKey } from '../../engine/vector/shape-fields';
 import { fillKindOf, type FillKind } from '../../engine/vector/gradient';
 import { PatternFillControls } from '../vector-style/pattern-fill-controls';
+import { FieldFillControls } from '../vector-style/field-fill-controls';
 import { WIDTH_PROFILES, type WidthProfile } from '../../engine/vector/stroke-width';
 import { SHAPE_BLENDS, type PathSpec, type ShapeBlend } from '../../engine/stroke/bezier-path';
 import { BLEND_MODES } from '../layer-panel/blend-modes';
@@ -58,7 +59,7 @@ const FIELDS: { key: ShapeFieldKey; label: string; tip: string }[] = [
 const pxPer = () => unitSize(guidesState.units, activeDpi());
 const fmt = (px: number) => String(Number((px / pxPer()).toFixed(Math.max(2, unitDecimals(guidesState.units) + 1))));
 
-const FILL_LABEL: Record<FillKind, string> = { none: 'None', solid: 'Solid', linear: 'Linear gradient', radial: 'Radial gradient', pattern: 'Pattern' };
+const FILL_LABEL: Record<FillKind, string> = { none: 'None', solid: 'Solid', linear: 'Linear gradient', radial: 'Radial gradient', pattern: 'Pattern', freeform: 'Freeform gradient', mesh: 'Gradient mesh' };
 
 export const VectorProperties: Component<{ sel: VectorSel }> = (props) => {
   const n = () => props.sel.indices.length;
@@ -237,10 +238,13 @@ export const VectorProperties: Component<{ sel: VectorSel }> = (props) => {
               <Show when={fillKind() === 'mixed'}>
                 <option value="mixed">Mixed</option>
               </Show>
-              <For each={['none', 'solid', 'linear', 'radial', 'pattern'] as FillKind[]}>{(k) => <option value={k}>{FILL_LABEL[k]}</option>}</For>
+              <For each={['none', 'solid', 'linear', 'radial', 'freeform', 'mesh', 'pattern'] as FillKind[]}>{(k) => <option value={k}>{FILL_LABEL[k]}</option>}</For>
             </select>
             <Show when={fillKind() === 'pattern'}>
               <PatternFillControls testPrefix="props-fill" />
+            </Show>
+            <Show when={fillKind() === 'freeform' || fillKind() === 'mesh'}>
+              <FieldFillControls testPrefix="props-fill" />
             </Show>
             <button
               class="button"

@@ -128,6 +128,11 @@ export interface PathFillStyle {
    *  across the shape. `color` still holds a colour (what an app that does
    *  not read patterns shows, and what tints the pattern). */
   pattern?: PathPattern;
+  /** A freeform gradient or a gradient mesh (v0.268.0,
+   *  engine/vector/color-field.ts): colours at points, blended smoothly.
+   *  `color` still holds a colour (what an app that does not read fields
+   *  shows, and what Solid goes back to). */
+  field?: PathColorField;
   /** Linked to this global swatch (v0.245.0, engine/vector/global-swatches.ts).
    *  `color` still holds the colour: rendering never reads the link. */
   swatch?: string;
@@ -152,6 +157,39 @@ export interface PathPattern {
    *  fill colour, white stays white). Absent = its own colours. */
   colorize?: 'tint';
   transform: Affine;
+}
+
+/** A colour at a point of a freeform gradient or a gradient mesh. */
+export interface FieldPoint {
+  /** In field space (see `PathColorField.transform`). */
+  x: number;
+  y: number;
+  /** Straight RGB 0..1. */
+  color: [number, number, number];
+  /** Absent = 1. */
+  opacity?: number;
+  /** Freeform only: how far the colour reaches, relative to the others
+   *  (0.25 … 4). Absent = 1. */
+  spread?: number;
+}
+
+/**
+ * A colour field fill (v0.268.0, `engine/vector/color-field.ts`), placed like
+ * a gradient: its points live in field space and `transform` maps field space
+ * to the document, so any affine map of the shape maps the field exactly.
+ * - `freeform`: colour points anywhere; every pixel blends them by distance
+ *   (Illustrator's freeform gradient, Points mode).
+ * - `mesh`: a grid of `(rows + 1) × (cols + 1)` points, row by row, top to
+ *   bottom; the grid is a smooth surface through them and colours blend
+ *   across each patch (Illustrator's gradient mesh).
+ */
+export interface PathColorField {
+  kind: 'freeform' | 'mesh';
+  transform: Affine;
+  points: FieldPoint[];
+  /** Mesh only: patches down and across (1 … 12). */
+  rows?: number;
+  cols?: number;
 }
 
 /** One colour of a gradient, at `offset` 0..1 along it. */
@@ -665,6 +703,8 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
       : {}),
     // A pattern rides along the same way (v0.266.0).
     ...(f.pattern ? { pattern: { ...f.pattern, transform: composeAffine(m, f.pattern.transform) } } : {}),
+    // And a colour field (v0.268.0): its points stay put in field space.
+    ...(f.field ? { field: { ...f.field, transform: composeAffine(m, f.field.transform), points: f.field.points.map((p) => ({ ...p, color: [...p.color] as [number, number, number] })) } } : {}),
   });
   return {
     subpaths,

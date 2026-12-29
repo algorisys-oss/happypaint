@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.268.0](0.268.0.md) — Freeform gradients and gradient meshes for vector shapes
 - [0.267.2](0.267.2.md) — Manga panels: a stroke draws in the panel under the pen, on the layer last used there
 - [0.267.1](0.267.1.md) — iPad: big 16-bit drawings open without a full-size texture per layer, and the decoded drawing is released once open
 - [0.267.0](0.267.0.md) — Text settings move into Properties (the floating Text window is gone); Esc keeps typed text and a second Esc leaves the tool; a hint chip; drawing sounds follow the pen ~2× closer; iPad no longer resets graphics when switching drawings or pages
