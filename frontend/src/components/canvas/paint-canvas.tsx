@@ -48,6 +48,7 @@ import { clipInfo, expandToUnits, flattenIds, groupAbove, inScope, listGroups, l
 import { blendOf, spineWalk } from '../../engine/vector/blend';
 import { repeatOf, type RepeatOptions } from '../../engine/vector/repeat';
 import { DEFAULT_LIVE_PAINT, faceAt, liveFaces, livePaintAt, livePaintFaceCount, livePaintOf, type LiveFace } from '../../engine/vector/live-paint';
+import { dragView, profileIdsOf, solidFaceCount, solidFaces, solidOf, type SolidOptions } from '../../engine/vector/solid3d';
 import { gridCamera, gridPlaneLines, onPlane, placeOnPlane, planeAtDepth, planeName, planeRect, PLANE_AXES, slideOnPlane, type Camera, type PlaneAxis, type PlaneMark } from '../../engine/vector/perspective-grid';
 import { duplicateTree } from '../../engine/vector/duplicate-tree';
 import type { VectorGroupInfo } from '../../engine/vector/vector-tree';
@@ -241,6 +242,7 @@ import {
   blendOp,
   repeatOp,
   livePaintOp,
+  solidOp,
   releaseClippingMask,
   updatePathObject,
   findLayerMeta,
@@ -2564,6 +2566,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       blendOp: (id, op) => engine.blendOp(id, op),
       repeatOp: (id, op) => engine.repeatOp(id, op),
       livePaintOp: (id, op) => engine.livePaintOp(id, op),
+      solidOp: (id, op) => engine.solidOp(id, op),
       releaseClippingMask: (id, indices, scope) => engine.releaseClippingMask(id, indices, scope),
       renameVectorGroup: (id, groupId, name) => engine.renameVectorGroup(id, groupId, name),
       setVectorGroupFlags: (id, groupId, flags) => engine.setVectorGroupFlags(id, groupId, flags),
@@ -5984,7 +5987,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const livePaintTarget = (v: { paths: PathSpec[]; tree?: VectorNode[] }, p: Pt, scope: string | null): { group?: string; make?: number[]; face: LiveFace } | null => {
       const hit = livePaintAt(v.tree, v.paths, p.x, p.y);
       if (hit) return { group: hit.group, face: hit.face };
-      const made = (q: PathSpec | undefined) => !q || !!q.blendStep || !!q.repeatCopy || !!q.livePaintFace || !!q.hidden || !!q.locked;
+      const made = (q: PathSpec | undefined) => !q || !!q.blendStep || !!q.repeatCopy || !!q.livePaintFace || !!q.solidFace || !!q.hidden || !!q.locked;
       let cand = selectedNow().filter((i) => !made(v.paths[i]));
       if (!cand.length && !scope) {
         const top = new Set((v.tree ?? v.paths.map((q) => ({ kind: 'shape' as const, id: q.id ?? '' }))).flatMap((n) => (n.kind === 'shape' ? [n.id] : [])));
@@ -6025,7 +6028,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ];
     };
     /** A made shape (blend step, repeat copy, Live Paint area): not moved on its own. */
-    const madeShape = (q: PathSpec | undefined) => !q || !!q.blendStep || !!q.repeatCopy || !!q.livePaintFace || !!q.locked || !!q.hidden;
+    const madeShape = (q: PathSpec | undefined) => !q || !!q.blendStep || !!q.repeatCopy || !!q.livePaintFace || !!q.solidFace || !!q.locked || !!q.hidden;
     /** The selected shapes' shared plane, when they all sit on one. */
     const planeOfSpecs = (specs: readonly PathSpec[]): { env: EnvelopeEffect; mark: PlaneMark } | null => {
       let first: { env: EnvelopeEffect; mark: PlaneMark } | null = null;
@@ -6055,6 +6058,41 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       | { kind: 'slide'; layerId: string; base: { index: number; spec: PathSpec }[]; env: EnvelopeEffect; mark: PlaneMark; start: Pt; moved: boolean; attached: boolean }
       | { kind: 'rect'; layerId: string; cam: Camera; axis: PlaneAxis; start: Pt; cur: Pt; moved: boolean }
       | null = null;
+    // ── 3D Extrude / Revolve (v0.271.0, engine/vector/solid3d.ts) ──
+    /** The innermost solid holding `ids` (any of them) on layer `v`. */
+    const solidHolding = (v: { tree?: VectorNode[]; paths: PathSpec[] }, ids: ReadonlySet<string>): { group: VectorGroupInfo; o: SolidOptions; ids: string[] } | null => {
+      let best: { group: VectorGroupInfo; o: SolidOptions; ids: string[]; depth: number } | null = null;
+      for (const g of listGroups(v.tree)) {
+        const o = solidOf(g.group);
+        if (!o || !g.ids.some((id) => ids.has(id))) continue;
+        if (!best || g.depth > best.depth) best = { group: g.group, o, ids: g.ids, depth: g.depth };
+      }
+      return best;
+    };
+    /** The solid the selection is in. */
+    const selectedSolid = () => {
+      const v = activeVector();
+      if (!v?.tree) return null;
+      return solidHolding(v, new Set(selectedNow().map((i) => v.paths[i]?.id).filter((id): id is string => !!id)));
+    };
+    /** The profile shapes of solid `groupId` on layer `v`. */
+    const solidSources = (v: { tree?: VectorNode[]; paths: PathSpec[] }, groupId: string): PathSpec[] => {
+      const find = (ns: readonly VectorNode[]): Extract<VectorNode, { kind: 'group' }> | null => {
+        for (const n of ns) {
+          if (n.kind !== 'group') continue;
+          if (n.group.id === groupId) return n;
+          const d = find(n.children);
+          if (d) return d;
+        }
+        return null;
+      };
+      const g = v.tree ? find(v.tree) : null;
+      if (!g) return [];
+      const byId = new Map(v.paths.filter((p) => p.id).map((p) => [p.id!, p]));
+      return profileIdsOf(g, byId).map((id) => byId.get(id)!);
+    };
+    /** The 3D tool's drag: turning a solid (previewed, one undo step on release). */
+    let vselSolid: { layerId: string; group: string; o: SolidOptions; view: { rx: number; ry: number; rz: number }; start: Pt; moved: boolean; preview: PathSpec[] | null } | null = null;
     /** The index of the source a repeat copy was made from (its id ends
      *  `~r<instance>~<source>`), or `i` itself for any other shape. */
     const repeatSourceOf = (v: { paths: readonly PathSpec[]; tree?: readonly VectorNode[] }, i: number): number => {
@@ -6188,6 +6226,32 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const r = mode === 'smooth' ? (touch ? 22 : 14) : mode === 'erase' ? (touch ? 12 : 6) : touch ? 22 : 12;
         vselBrush = { layerId: v.id, mode, pts: [at], r };
         markDirty();
+        return;
+      }
+      if (mode === '3d') {
+        // 3D (v0.271.0): drag a solid to turn it; tap a flat shape to make it
+        // a solid (Extrude or Revolve, the options bar's pick).
+        if (locked) return void flashNotice('Layer is locked', 2000);
+        const hit = hitTestSpecs(v.paths, at, (e.pointerType === 'touch' ? 10 : 6) / viewportState.scale);
+        const hid = hit >= 0 ? v.paths[hit]?.id : undefined;
+        const solid = hid ? solidHolding(v, new Set([hid])) : selectedSolid();
+        if (solid && (hid || selectedSolid())) {
+          setVectorSelection(v.id, v.paths.flatMap((p, i) => (p.id && solid.ids.includes(p.id) ? [i] : [])));
+          vselSolid = { layerId: v.id, group: solid.group.id, o: solid.o, view: { rx: solid.o.rx, ry: solid.o.ry, rz: solid.o.rz }, start: at, moved: false, preview: null };
+          markDirty();
+          return;
+        }
+        if (hit >= 0 && !madeShape(v.paths[hit])) {
+          const units = expandToUnits(v.tree, v.paths, [hit], isolationScope(v.id)).filter((i) => !madeShape(v.paths[i]));
+          const members = solidOp(v.id, { kind: 'make', indices: units, scope: isolationScope(v.id), options: { kind: toolState.solidKind } });
+          if (members) {
+            setVectorSelection(v.id, members);
+            flashNotice(`${toolState.solidKind === 'revolve' ? 'Revolved' : 'Extruded'} — drag it to turn it; the options bar sets depth, light and more`, 2800);
+          }
+          markDirty();
+          return;
+        }
+        flashNotice('3D: tap a shape to extrude (or revolve) it, then drag the solid to turn it', 2800);
         return;
       }
       if (mode === 'perspective') {
@@ -6718,6 +6782,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      if (vselSolid) {
+        const d = vselSolid;
+        const p = toDocRaw(e.clientX, e.clientY);
+        // Screen px, so the turn feels the same at any zoom.
+        const dx = (p.x - d.start.x) * viewportState.scale;
+        const dy = (p.y - d.start.y) * viewportState.scale;
+        if (!d.moved && Math.hypot(dx, dy) < 2) return;
+        d.moved = true;
+        d.view = dragView({ rx: d.o.rx, ry: d.o.ry, rz: d.o.rz }, dx, dy);
+        const v = activeVector();
+        d.preview = v ? solidFaces(solidSources(v, d.group), { ...d.o, ...d.view }) : null;
+        markDirty();
+        return;
+      }
       if (vselPersp) {
         const d = vselPersp;
         const p = toDocRaw(e.clientX, e.clientY);
@@ -7043,6 +7121,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         vselDistort = null;
         if (vselPersp?.kind === 'slide') cancelPathEdit(vselPersp.layerId);
         vselPersp = null;
+        vselSolid = null;
         if (vselPuppet) cancelPathEdit(vselPuppet.layerId);
         vselPuppet = null;
         vselMove = null;
@@ -7117,6 +7196,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // A new pin is an edit even if it was not dragged.
         if (d.moved || d.added) commitPathEdit(d.layerId, d.base.map((b) => b.index));
         else cancelPathEdit(d.layerId);
+        markDirty();
+        return;
+      }
+      if (vselSolid) {
+        const d = vselSolid;
+        vselSolid = null;
+        if (d.moved) {
+          const members = solidOp(d.layerId, { kind: 'options', group: d.group, patch: d.view });
+          if (members) setVectorSelection(d.layerId, members);
+        }
         markDirty();
         return;
       }
@@ -8692,6 +8781,42 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (!r || !v) return null;
         return { group: r.group.id, name: r.group.name, gap: r.gap, areas: livePaintFaceCount(v.paths, r.group.id) };
       },
+      solidInfo: () => {
+        void documentState.layers; // track edits
+        const r = selectedSolid();
+        const v = activeVector();
+        if (!r || !v) return null;
+        return { group: r.group.id, name: r.group.name, options: r.o, faces: solidFaceCount(v.paths, r.group.id) };
+      },
+      makeSolid: (kind) => {
+        const v = activeVector();
+        const sel = selectedNow().filter((i) => v && !madeShape(v.paths[i]));
+        if (!v || !sel.length) return void flashNotice('Select shapes to make 3D first', 2400);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('The layer is locked', 2000);
+        const members = solidOp(v.id, { kind: 'make', indices: sel, scope: isolationScope(v.id), options: { kind } });
+        if (members) setVectorSelection(v.id, members);
+        else flashNotice('3D needs shapes (not made ones: blend steps, copies or areas)', 3000);
+        markDirty();
+      },
+      setSolidOptions: (patch) => {
+        const v = activeVector();
+        const r = selectedSolid();
+        if (!v || !r) return;
+        const members = solidOp(v.id, { kind: 'options', group: r.group.id, patch });
+        if (members) setVectorSelection(v.id, members);
+        markDirty();
+      },
+      solidCommand: (kind) => {
+        const v = activeVector();
+        const r = selectedSolid();
+        if (!v || !r) return void flashNotice('Select a 3D solid first', 2000);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('The layer is locked', 2000);
+        const members = solidOp(v.id, { kind, group: r.group.id });
+        if (!members) return;
+        setVectorSelection(v.id, members);
+        flashNotice(kind === 'release' ? '3D released — the flat shapes are back' : '3D expanded — the faces are plain shapes now', 2600);
+        markDirty();
+      },
       makeLivePaint: () => {
         const v = activeVector();
         const sel = selectedNow();
@@ -9045,6 +9170,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const v = activeVector();
       if (v && lpHover && toolState.vselectMode === 'livepaint') drawLiveHover(ctx, lpHover);
       if (v && toolState.tool === 'vselect' && toolState.vselectMode === 'perspective') drawPerspectiveGrid(ctx);
+      if (v && vselSolid?.preview) drawSolidPreview(ctx, vselSolid.preview);
       const sel = selectedNow();
       if (!v || !sel.length) return;
       const sb = activeBuilder();
@@ -9175,10 +9301,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+      const profileSet = clipInfo(v.tree)?.profileIds ?? new Set<string>();
       for (const i of sel) {
         // A blend's steps (v0.262.0) and a repeat's copies (v0.264.0) are
         // made, not edited: no box each.
         if (v.paths[i]?.blendStep || v.paths[i]?.repeatCopy) continue;
+        // A solid's faces and its (undrawn) profile (v0.271.0): one solid, no box each.
+        if (v.paths[i]?.solidFace || (v.paths[i]?.id && profileSet.has(v.paths[i].id!))) continue;
         const b = pathSpecsBounds([livePath(v, i)]);
         if (!b) continue;
         const corners = [
@@ -9197,7 +9326,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Cut mode, where a press cuts rather than scales).
       // Rotate / Scale / Reflect / Lasso / Type on a path (v0.259.1) take
       // every press, so the handles would only mislead.
-      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort', 'blend', 'puppet', 'livepaint', 'perspective'].includes(toolState.vselectMode);
+      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort', 'blend', 'puppet', 'livepaint', 'perspective', '3d'].includes(toolState.vselectMode);
       const box = vselMarquee || vselLasso || activeCut() || activeWidth() || handleFree ? null : vselBox();
       if (!box || findLayerMeta(v.id)?.locked) return;
       const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
@@ -10310,6 +10439,32 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.fill();
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+    /** A solid being turned (v0.271.0): its faces as they will be, painted
+     *  over the canvas back to front. */
+    const drawSolidPreview = (ctx: CanvasRenderingContext2D, faces: readonly PathSpec[]) => {
+      const v = viewSize();
+      const doc = docSize();
+      const tol = 2 / Math.max(viewportState.scale, 0.01);
+      ctx.save();
+      for (const f of faces) {
+        ctx.beginPath();
+        for (const sub of f.subpaths) {
+          const pts = flattenSubpath(sub, tol).map((p) => documentToScreen(p, viewportState, v, doc));
+          if (pts.length < 2) continue;
+          pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+          ctx.closePath();
+        }
+        const c = f.fill?.color ?? [0.5, 0.5, 0.5];
+        const css = `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${f.fill?.opacity ?? 1})`;
+        ctx.fillStyle = css;
+        ctx.fill(f.fillRule === 'evenodd' ? 'evenodd' : 'nonzero');
+        ctx.lineWidth = 0.8 * viewportState.scale + 0.3;
+        ctx.strokeStyle = css;
+        ctx.lineJoin = 'round';
         ctx.stroke();
       }
       ctx.restore();
@@ -12272,7 +12427,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePanelDrag(e);
           return;
         }
-        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPersp || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPersp || vselSolid || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           moveVSelect(e);
           return;
         }
@@ -12638,7 +12793,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPanelDrag();
           return;
         }
-        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPersp || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselLasso || vselBrush || vselXform || vselDistort || vselPersp || vselSolid || vselPuppet || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           endVSelect();
           return;
         }
@@ -12799,7 +12954,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (artTool.active()) artTool.cancel();
         // A gesture took over mid-drag on the selection: put the shapes back.
-        if (vselMove || vselXform || vselDistort || vselPersp || vselMarquee || vselLasso || vselBrush || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselXform || vselDistort || vselPersp || vselSolid || vselMarquee || vselLasso || vselBrush || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           sbDrag = null;
           vselCut = null;
           vselAnchorBox = null;
@@ -12814,6 +12969,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           vselDistort = null;
           if (vselPersp?.kind === 'slide') cancelPathEdit(vselPersp.layerId);
           vselPersp = null;
+          vselSolid = null;
           vselNodeDrag = null;
           vselDblPending = null;
           vselMarquee = null;

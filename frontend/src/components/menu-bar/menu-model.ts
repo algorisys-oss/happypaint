@@ -144,6 +144,8 @@ export interface EditorMenuContext {
   saveDocumentAs: () => void;
   /** null when this drawing is not a page of a book. */
   saveBook: (() => void) | null;
+  /** Export a book's pages as pictures; absent when not a book page. */
+  exportBookAs?: ((format: 'pdf' | 'cbz' | 'png') => void) | null;
   /** null when cloud storage isn't configured. */
   openCloud: (() => void) | null;
   openExport: () => void;
@@ -236,6 +238,13 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       item('Save', ctx.saveDocument, { shortcut: key('ctrl+s') }),
       item('Save As…', ctx.saveDocumentAs, { shortcut: key('ctrl+shift+s') }),
       ...(ctx.saveBook ? [item('Save book (every page)', ctx.saveBook)] : []),
+      ...(ctx.exportBookAs
+        ? [
+            item('Export book as PDF', () => ctx.exportBookAs?.('pdf')),
+            item('Export book as comic (CBZ)', () => ctx.exportBookAs?.('cbz')),
+            item('Export book as PNG images', () => ctx.exportBookAs?.('png')),
+          ]
+        : []),
       ...(ctx.openCloud ? [item('Google Drive…', ctx.openCloud)] : []),
       item('Export… (PNG · JPEG · TIFF · PSD · SVG)', ctx.openExport),
       ...(artboardList().length

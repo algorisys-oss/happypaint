@@ -15,6 +15,7 @@ import { previewConnectors, settleConnectors } from './vector/connectors';
 import { blendOf, DEFAULT_BLEND, expandBlend, releaseBlend, settleBlends, type BlendOptions } from './vector/blend';
 import { DEFAULT_REPEAT, expandRepeat, releaseRepeat, repeatOf, settleRepeats, sourceBox, withRepeatFrame, type RepeatOptions } from './vector/repeat';
 import { expandLivePaint, livePaintOf, makeLivePaint, paintLiveFace, releaseLivePaint, settleLivePaint, type LivePaintOptions } from './vector/live-paint';
+import { expandSolid, makeSolid, releaseSolid, settleSolids, solidOf, type SolidOptions } from './vector/solid3d';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskActive, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -4971,6 +4972,7 @@ export class PaintEngine {
       case 'blendOp': this.blendOp(a.id as string, a.op as Parameters<PaintEngine['blendOp']>[1]); break;
       case 'repeatOp': this.repeatOp(a.id as string, a.op as Parameters<PaintEngine['repeatOp']>[1]); break;
       case 'livePaintOp': this.livePaintOp(a.id as string, a.op as Parameters<PaintEngine['livePaintOp']>[1]); break;
+      case 'solidOp': this.solidOp(a.id as string, a.op as Parameters<PaintEngine['solidOp']>[1]); break;
       case 'releaseClippingMask': this.releaseClippingMask(a.id as string, a.indices as number[], a.scope as string | undefined); break;
       case 'addPathObject': this.addPathObject(a.id as string, a.spec as PathSpec); break;
       case 'addPathObjects': this.addPathObjects(a.id as string, a.specs as PathSpec[], a.tree as VectorNode[] | undefined); break;
@@ -6807,6 +6809,67 @@ export class PaintEngine {
   }
 
   /**
+   * 3D solids (v0.271.0, engine/vector/solid3d.ts), one undo step:
+   * - make: the shapes at `indices` (in `scope`) become a solid's profile;
+   * - options: change the solid's options;
+   * - release: the faces go, the profile shows again;
+   * - expand: the faces become plain shapes, the profile goes.
+   * Returns the solid's shapes' indices, or null when nothing changed.
+   */
+  solidOp(
+    id: string,
+    op:
+      | { kind: 'make'; indices: readonly number[]; scope?: string | null; options?: Partial<SolidOptions> }
+      | { kind: 'options'; group: string; patch: Partial<SolidOptions> }
+      | { kind: 'release' | 'expand'; group: string },
+  ): number[] | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return null;
+    this.reconcileVectorTree(layer);
+    const paths = layer.paths!;
+    const tree = treeOf(layer.vectorTree, paths);
+    let groupId = op.kind === 'make' ? '' : op.group;
+    let nextTree: VectorNode[] | null = null;
+    let nextPaths: PathSpec[] | null = null;
+    if (op.kind === 'make') {
+      // Made shapes come from their own sources.
+      const picked = op.indices.map((i) => paths[i]).filter((p): p is PathSpec => !!p?.id && !p.blendStep && !p.repeatCopy && !p.livePaintFace && !p.solidFace);
+      if (!picked.length) return null;
+      const ids = new Set(picked.map((p) => p.id!));
+      const name = `3D ${listGroups(tree).filter((g) => solidOf(g.group)).length + 1}`;
+      nextTree = mapScope(tree, op.scope, (items) => {
+        const g = makeSolid(items, ids, name, op.options);
+        if (g) groupId = g.groupId;
+        return g?.tree ?? null;
+      });
+    } else {
+      const g = listGroups(tree).find((x) => x.group.id === op.group) ?? null;
+      const o = solidOf(g?.group);
+      if (!g || !o) return null;
+      if (op.kind === 'options') {
+        const next = solidOf({ ...g.group, solid3d: { ...o, ...op.patch } })!;
+        if (JSON.stringify(next) === JSON.stringify(o)) return null;
+        nextTree = patchGroup(tree, op.group, { solid3d: next });
+      } else {
+        const x = (op.kind === 'release' ? releaseSolid : expandSolid)(tree, paths, op.group);
+        nextTree = x.tree;
+        nextPaths = x.paths;
+      }
+    }
+    if (!nextTree) return null;
+    this.record('solidOp', { id, op: JSON.parse(JSON.stringify(op)) });
+    const t = nextTree;
+    const ps = nextPaths;
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = t;
+      if (ps) layer.paths = ps;
+    });
+    const members = new Set(listGroups(layer.vectorTree).find((g) => g.group.id === groupId)?.ids ?? []);
+    return (layer.paths ?? []).flatMap((p, i) => (p.id && members.has(p.id) ? [i] : []));
+  }
+
+  /**
    * Live Paint (v0.269.0, engine/vector/live-paint.ts), one undo step each:
    * - paint: colour the area of `group` at `pt` with `fill` (null takes the
    *   colour out); with `make` and no group, the shapes at `make.indices`
@@ -6990,7 +7053,9 @@ export class PaintEngine {
     const rp0 = settleRepeats(b.tree, b.paths);
     // Live Paint (v0.269.0): the coloured areas made again from the lines,
     // last, so repeated or blended lines enclose areas too.
-    const rp = settleLivePaint(rp0.tree, rp0.paths);
+    const rp1 = settleLivePaint(rp0.tree, rp0.paths);
+    // 3D solids (v0.271.0): the faces made again from the profile, last.
+    const rp = settleSolids(rp1.tree, rp1.paths);
     layer.paths = rp.paths;
     layer.vectorTree = rp.tree;
   }
@@ -7697,7 +7762,10 @@ export class PaintEngine {
       const rp0 = settleRepeats(b.tree, b.paths);
       // Live Paint (v0.269.0): the colour follows a moving line live, as long
       // as the number of areas stays (the commit settles the rest).
-      const rp = settleLivePaint(rp0.tree, rp0.paths);
+      const rp1 = settleLivePaint(rp0.tree, rp0.paths);
+      // 3D solids (v0.271.0): a moved profile's faces follow live while
+      // their number stays (turning it can change it: the commit settles).
+      const rp = settleSolids(rp1.tree, rp1.paths);
       if (rp.paths !== next && rp.paths.length === next.length && rp.paths.every((p, i) => p.id === next[i].id)) {
         rp.paths.forEach((p, i) => {
           if (p === next[i]) return;
@@ -7891,7 +7959,9 @@ export class PaintEngine {
     // Repeats (v0.264.0), after the blends.
     const blended1 = settleRepeats(blended0.tree, blended0.paths);
     // Live Paint (v0.269.0), last.
-    const blended = settleLivePaint(blended1.tree, blended1.paths);
+    const blended2 = settleLivePaint(blended1.tree, blended1.paths);
+    // 3D solids (v0.271.0), after everything that makes shapes.
+    const blended = settleSolids(blended2.tree, blended2.paths);
     if (blended.tree !== layer.vectorTree) layer.vectorTree = blended.tree;
     settled = blended.paths;
     if (settled !== layer.paths) {

@@ -715,13 +715,13 @@ export interface ClipLookup {
   clipsOf(spec: PathSpec): readonly PathSpec[] | undefined;
 }
 
-export function clipLookup(info: { clipIds: Set<string>; chainOf: Map<string, string[]>; hiddenIds?: Set<string> } | null, specs: readonly PathSpec[]): ClipLookup | null {
+export function clipLookup(info: { clipIds: Set<string>; chainOf: Map<string, string[]>; hiddenIds?: Set<string>; profileIds?: Set<string> } | null, specs: readonly PathSpec[]): ClipLookup | null {
   // Hidden shapes (v0.239.7) need a lookup even without clips or hidden groups.
   if (!info && !specs.some((s) => s.hidden)) return null;
   const byId = new Map<string, PathSpec>();
   for (const p of specs) if (p.id) byId.set(p.id, p);
   return {
-    skips: (spec) => !!spec.hidden || (!!spec.id && !!info && (info.clipIds.has(spec.id) || !!info.hiddenIds?.has(spec.id))),
+    skips: (spec) => !!spec.hidden || (!!spec.id && !!info && (info.clipIds.has(spec.id) || !!info.hiddenIds?.has(spec.id) || !!info.profileIds?.has(spec.id))),
     clipsOf: (spec) => {
       const chain = spec.id && info ? info.chainOf.get(spec.id) : undefined;
       return chain?.map((id) => byId.get(id)).filter((c): c is PathSpec => !!c);

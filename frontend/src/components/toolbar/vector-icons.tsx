@@ -138,3 +138,14 @@ export function PerspectiveGridIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** 3D (v0.271.0): an extruded block, front face and depth. */
+export function SolidIcon(props: IconProps) {
+  return (
+    <Svg size={props.size}>
+      <path d="M4 8 L14 8 L14 20 L4 20 Z" />
+      <path d="M4 8 L9 3 L20 3 L14 8" />
+      <path d="M20 3 L20 15 L14 20" />
+    </Svg>
+  );
+}

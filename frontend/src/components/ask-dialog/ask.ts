@@ -21,6 +21,8 @@ export interface AskOptions {
   confirmLabel?: string;
   /** Red confirm button, for destructive actions. */
   danger?: boolean;
+  /** Label on the cancel button (default "Cancel"). */
+  cancelLabel?: string;
 }
 
 export interface TextAskOptions extends AskOptions {

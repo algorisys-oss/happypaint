@@ -23,6 +23,26 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.271.1',
+    date: '2026-12-29',
+    title: 'Export a whole book',
+    items: [
+      'Books export every page as one PDF, a comic archive (CBZ) for comic and manga readers, or a ZIP of PNG images — from the book menu or File.',
+      'The book menu can rename the book.',
+      'In the gallery a book shows its first page as a cover, can be renamed or deleted, and its pages no longer crowd the Drawings list (Show book pages lists them).',
+    ],
+  },
+  {
+    version: '0.271.0',
+    date: '2026-12-29',
+    title: '3D Extrude and Revolve',
+    items: [
+      '3D (vector Modify group): tap a flat shape to extrude it into a shaded block, or revolve it round an axis — draw half a vase, get the whole vase.',
+      'Drag the solid to turn it in space. Depth, Sweep, the light, Ambient and a shiny Plastic highlight are in the options bar.',
+      'It stays live: edit or move the flat shape and the solid follows. Expand makes the faces plain shapes; Release brings the flat shape back.',
+    ],
+  },
+  {
     version: '0.270.0',
     date: '2026-12-29',
     title: 'Perspective Grid for vector shapes',

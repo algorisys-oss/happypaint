@@ -122,3 +122,33 @@
   color: var(--fg-muted);
   font-size: 11px;
 }
+
+.page-bar__menu-row input {
+  min-width: 0;
+  flex: 1;
+}
+
+.page-bar__menu-sub {
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.page-bar__menu-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.page-bar__menu-action {
+  min-height: 36px;
+  justify-content: center;
+}
+
+@media (pointer: coarse) {
+  .page-bar__menu-action {
+    min-height: 44px;
+  }
+}

@@ -57,7 +57,7 @@ export type Tool =
   | 'select-wand';
 
 export type { LiquifyMode };
-export type VselectMode = 'select' | 'direct' | 'group' | 'lasso' | 'rotate' | 'scale' | 'reflect' | 'typepath' | 'smooth' | 'erase' | 'join' | 'free' | 'distort' | 'blend' | 'puppet' | 'repeat' | 'livepaint' | 'perspective';
+export type VselectMode = 'select' | 'direct' | 'group' | 'lasso' | 'rotate' | 'scale' | 'reflect' | 'typepath' | 'smooth' | 'erase' | 'join' | 'free' | 'distort' | 'blend' | 'puppet' | 'repeat' | 'livepaint' | 'perspective' | '3d';
 export type { ShapeKind };
 
 export function isSelectTool(tool: Tool): boolean {
@@ -202,6 +202,8 @@ const [state, setState] = createStore<{
   /** Perspective Grid (v0.270.0): the plane shapes go on (its normal: x the
    *  left / side wall, z the right / front wall, y the floor). */
   perspectivePlane: PlaneAxis;
+  /** 3D (v0.271.0): what a tap on a flat shape makes, Extrude or Revolve. */
+  solidKind: 'extrude' | 'revolve';
   /** Shape tool's Pencil: how far (screen px) the fitted path may stray from
    *  the drawn one (0.5..20, v0.244.0). */
   pencilSmooth: number;
@@ -284,6 +286,7 @@ const [state, setState] = createStore<{
   distortRows: 2,
   distortCols: 2,
   perspectivePlane: 'x',
+  solidKind: 'extrude',
   pencilSmooth: DEFAULT_PENCIL_SMOOTH,
   pencilPressure: true,
   connectorRoute: 'elbow',
@@ -555,6 +558,10 @@ export function setDistortLattice(mode: EnvelopeMode, rows?: number, cols?: numb
 /** The Perspective Grid's active plane (v0.270.0). */
 export function setPerspectivePlane(axis: PlaneAxis): void {
   setState('perspectivePlane', axis);
+}
+/** What the 3D tool makes from a flat shape (v0.271.0). */
+export function setSolidKind(kind: 'extrude' | 'revolve'): void {
+  setState('solidKind', kind);
 }
 /** Is Select Shape working as `mode`? */
 export const vselectIs = (mode: VselectMode): boolean => state.tool === 'vselect' && state.vselectMode === mode;

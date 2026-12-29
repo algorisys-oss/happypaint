@@ -440,6 +440,14 @@ export interface VectorSelectionActions {
   setPlaneDepth(depth: number): boolean;
   /** Take the selected shapes off the grid, keeping how they look. */
   releasePerspective(): boolean;
+  /** 3D (v0.271.0): the solid the selection is in, its options and face count. */
+  solidInfo(): { group: string; name: string; options: import('../engine/vector/solid3d').SolidOptions; faces: number } | null;
+  /** Make the selected shapes a solid (Extrude or Revolve). */
+  makeSolid(kind: 'extrude' | 'revolve'): void;
+  /** Change the selected solid's options (one undo step). */
+  setSolidOptions(patch: Partial<import('../engine/vector/solid3d').SolidOptions>): void;
+  /** Release (the faces go, the profile shows) or Expand (plain shapes). */
+  solidCommand(kind: 'release' | 'expand'): void;
   /** Puppet Warp (v0.263.0): the selection's shared warp — how many pins,
    *  which one is picked (or -1) and whether it may stretch — or null. */
   puppetInfo(): { pins: number; picked: number; stretch: boolean } | null;

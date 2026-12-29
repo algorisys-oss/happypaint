@@ -15,7 +15,7 @@ import AppLogo from '../components/app-logo/app-logo';
 import NewDocumentDialog from '../components/new-document-dialog/new-document-dialog';
 import type { NewDocumentSpec } from '../components/new-document-dialog/new-document-dialog';
 import type { StoredDocMeta } from '../storage/document-db';
-import { deleteDocument, getDocument, listDocuments, onDocumentWritten, putDocument, renameDocument } from '../storage/document-db';
+import { deleteDocument, deleteProject, getDocument, listDocuments, onDocumentWritten, putDocument, renameDocument, saveProject, setDocumentProject } from '../storage/document-db';
 import { pruneDocumentTabs, tabs, tabsEnabled } from '../state/tabs-store';
 import { HAPPYPAINT_EXT } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
@@ -165,8 +165,70 @@ const Gallery: Component = () => {
   /** Open a book at its first page — the page's own meta carries the book id,
    *  so the editor picks the project up from there. */
   const openBook = (p: StoredProject) => {
-    const first = p.pageIds[0];
+    const first = p.pageIds.find((id) => docById().has(id));
     if (first) navigate(`/editor/${first}`);
+    else void askConfirm({ title: `"${p.name}" has no pages left`, message: 'Its pages were deleted. Delete the empty book?', confirmLabel: 'Delete book', danger: true }).then((ok) => ok && void deleteProject(p.id).then(() => refetchProjects()));
+  };
+  /** Pages of a book that still exist (older versions left deleted pages listed). */
+  const livePages = (p: StoredProject) => {
+    const m = docById();
+    return p.pageIds.filter((id) => m.has(id));
+  };
+  const docById = () => new Map((docs() ?? []).map((d) => [d.id, d]));
+  /** Pages that belong to a book: shown inside the book, not as drawings,
+   *  unless "Show book pages" is on (a 40-page chapter would fill the grid). */
+  const bookPageIds = () => new Set((projects() ?? []).flatMap((p) => p.pageIds));
+  const [showPages, setShowPages] = createSignal(localStorage.getItem('happypaint-gallery-show-pages') === '1');
+  const toggleShowPages = () => {
+    const v = !showPages();
+    setShowPages(v);
+    localStorage.setItem('happypaint-gallery-show-pages', v ? '1' : '0');
+  };
+  const drawings = () => {
+    const list = docs() ?? [];
+    if (showPages()) return list;
+    const pages = bookPageIds();
+    return list.filter((d) => !pages.has(d.id));
+  };
+  /** A book's cover: its first page that has a thumbnail. */
+  const coverUrl = (p: StoredProject) => {
+    const m = docById();
+    for (const id of p.pageIds) {
+      const d = m.get(id);
+      if (d) return thumbUrl(d);
+    }
+    return null;
+  };
+  const renameBook = async (p: StoredProject) => {
+    const next = await askText({ title: 'Rename book', initial: p.name, confirmLabel: 'Rename' });
+    if (!next || next === p.name) return;
+    await saveProject({ ...p, name: next });
+    refetchProjects();
+  };
+  /** Delete a book. Its pages are kept as drawings unless the second question
+   *  is answered "Delete pages too" — Escape there keeps them. */
+  const removeBook = async (p: StoredProject) => {
+    const n = livePages(p).length;
+    if (n === 0) {
+      if (await askConfirm({ title: `Delete the empty book "${p.name}"?`, confirmLabel: 'Delete book', danger: true })) {
+        await deleteProject(p.id);
+        refetchProjects();
+      }
+      return;
+    }
+    const ok = await askConfirm({ title: `Delete the book "${p.name}"?`, message: `It has ${n} ${n === 1 ? 'page' : 'pages'}. You choose next whether to keep them.`, confirmLabel: 'Delete book', danger: true });
+    if (!ok) return;
+    const withPages = await askConfirm({
+      title: `Delete its ${n} ${n === 1 ? 'page' : 'pages'} too?`,
+      message: "Keep them and they stay in the gallery as ordinary drawings. Deleted pages can't be brought back.",
+      confirmLabel: 'Delete pages too',
+      cancelLabel: 'Keep as drawings',
+      danger: true,
+    });
+    if (!withPages) for (const id of p.pageIds) await setDocumentProject(id, undefined);
+    await deleteProject(p.id, withPages);
+    refetchProjects();
+    refetch();
   };
 
   const create = async (spec: NewDocumentSpec) => {
@@ -230,6 +292,11 @@ const Gallery: Component = () => {
 
   const remove = async (id: string) => {
     await deleteDocument(id);
+    // A deleted page leaves its book too, or the book points at nothing
+    // (user report 2026-12-29: a book whose pages were all deleted opened to
+    // "no drawings" and could not be removed).
+    for (const p of projects() ?? []) if (p.pageIds.includes(id)) await saveProject({ ...p, pageIds: p.pageIds.filter((x) => x !== id) });
+    refetchProjects();
     refetch();
   };
 
@@ -429,23 +496,67 @@ const Gallery: Component = () => {
             drawings, which is what makes every per-document feature work
             per-page (docs/manga-spec.md P5). */}
         <section class="gallery__books">
-          <h2 class="gallery__section-title">Books</h2>
+          <div class="gallery__section-head">
+            <h2 class="gallery__section-title">Books</h2>
+            <label class="gallery__show-pages" data-tip="Also list each book page as a drawing below">
+              <input type="checkbox" data-testid="gallery-show-pages" checked={showPages()} onChange={toggleShowPages} />
+              Show book pages in Drawings
+            </label>
+          </div>
           <div class="gallery__book-row">
             <For each={projects() ?? []}>
               {(p) => (
-                <button class="book-card" onClick={() => openBook(p)}>
-                  <span class="book-card__name">{p.name}</span>
+                <div class="book-card" data-testid="book-card" role="button" tabIndex={0} onClick={() => openBook(p)} onKeyDown={(e) => e.key === 'Enter' && openBook(p)}>
+                  <div class="book-card__cover">
+                    <Show when={coverUrl(p)} fallback={<BookOpen size={28} />}>
+                      {(url) => <img src={url()} alt="" loading="lazy" decoding="async" />}
+                    </Show>
+                  </div>
+                  <span class="book-card__name" title={p.name}>{p.name}</span>
                   <span class="book-card__pages">
-                    {p.pageIds.length} {p.pageIds.length === 1 ? 'page' : 'pages'}
+                    {livePages(p).length} {livePages(p).length === 1 ? 'page' : 'pages'}
                   </span>
-                </button>
+                  <div class="doc-card__actions book-card__actions">
+                    <button
+                      class="doc-card__action"
+                      data-tip="Rename book"
+                      aria-label={`Rename ${p.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void renameBook(p);
+                      }}
+                    >
+                      <Pencil size={15} />
+                    </button>
+                    <button
+                      class="doc-card__action doc-card__action--danger"
+                      data-tip="Delete book"
+                      data-testid="book-delete"
+                      aria-label={`Delete ${p.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void removeBook(p);
+                      }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </div>
               )}
             </For>
           </div>
         </section>
       </Show>
+      <Show when={(projects() ?? []).length > 0}>
+        <h2 class="gallery__section-title">Drawings</h2>
+        <Show when={drawings().length === 0}>
+          <p class="gallery__note" data-testid="gallery-all-pages">
+            Every drawing is a page of a book. Open a book above, or tick Show book pages to list them here.
+          </p>
+        </Show>
+      </Show>
       <section class="gallery__grid">
-        <For each={docs() ?? []}>
+        <For each={drawings()}>
           {(doc) => (
             <div class="doc-card" onClick={() => navigate(`/editor/${doc.id}`)}>
               <div class="doc-card__thumb">

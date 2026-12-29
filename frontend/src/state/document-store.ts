@@ -165,6 +165,7 @@ export interface DocumentHandler {
   blendOp(id: string, op: BlendOpArg): number[] | null;
   repeatOp(id: string, op: RepeatOpArg): number[] | null;
   livePaintOp(id: string, op: LivePaintOpArg): number[] | null;
+  solidOp(id: string, op: SolidOpArg): number[] | null;
   renameVectorGroup(id: string, groupId: string, name: string): boolean;
   setVectorGroupFlags(id: string, groupId: string, flags: { hidden?: boolean; locked?: boolean }): boolean;
   moveVectorNode(id: string, key: string, target: string, where: 'above' | 'below' | 'inside'): boolean;
@@ -531,6 +532,12 @@ export type LivePaintOpArg =
   | { kind: 'options'; group: string; patch: Partial<import('../engine/vector/live-paint').LivePaintOptions> }
   | { kind: 'release' | 'expand'; group: string };
 export const livePaintOp = (id: string, op: LivePaintOpArg): number[] | null => handler?.livePaintOp(id, op) ?? null;
+/** 3D solids (v0.271.0): make one, change its options, release or expand it. */
+export type SolidOpArg =
+  | { kind: 'make'; indices: readonly number[]; scope?: string | null; options?: Partial<import('../engine/vector/solid3d').SolidOptions> }
+  | { kind: 'options'; group: string; patch: Partial<import('../engine/vector/solid3d').SolidOptions> }
+  | { kind: 'release' | 'expand'; group: string };
+export const solidOp = (id: string, op: SolidOpArg): number[] | null => handler?.solidOp(id, op) ?? null;
 /** Rename a group of shapes (Layers panel). */
 export const renameVectorGroup = (id: string, groupId: string, name: string): boolean => handler?.renameVectorGroup(id, groupId, name) ?? false;
 /** Move a shape or group in a vector layer's tree (Layers panel drag). */

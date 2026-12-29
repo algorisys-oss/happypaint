@@ -352,6 +352,12 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
         keywords: ['project book export', 'zip'],
       });
     }
+    if (ctx.exportBookAs) {
+      const ex = ctx.exportBookAs;
+      add('file:export-book-pdf', 'Export book as PDF', 'FILE', () => ex('pdf'), { keywords: ['book pages pdf print manga comic chapter'] });
+      add('file:export-book-cbz', 'Export book as comic (CBZ)', 'FILE', () => ex('cbz'), { keywords: ['book comic archive cbz manga reader'] });
+      add('file:export-book-png', 'Export book as PNG images', 'FILE', () => ex('png'), { keywords: ['book pages png zip images'] });
+    }
     add('file:export', 'Export image… (PNG · JPEG · TIFF · PSD · PPM)', 'FILE', ctx.openExport, {
       keywords: ['save as png', 'save as jpeg', 'cmyk tiff', 'photoshop psd'],
     });

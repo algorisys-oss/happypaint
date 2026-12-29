@@ -298,13 +298,15 @@ import {
   setEyedropperSample,
   setDistortLattice,
   setPerspectivePlane,
+  setSolidKind,
 } from '../../state/tool-store';
 import type { PathSpec } from '../../engine/stroke/bezier-path';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { canDeleteText, deleteSelectedText } from '../../state/text-delete-action';
 import { isExtraShapeKind, type ShapeKind, MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
-import { ArcIcon, BlendIcon, DistortIcon, PerspectiveGridIcon, PuppetIcon, RepeatIcon, SpiralIcon, TextPathIcon } from './vector-icons';
+import { ArcIcon, BlendIcon, DistortIcon, PerspectiveGridIcon, SolidIcon, PuppetIcon, RepeatIcon, SpiralIcon, TextPathIcon } from './vector-icons';
 import { planeName, PLANE_AXES } from '../../engine/vector/perspective-grid';
+import { DEFAULT_SOLID, type SolidOptions } from '../../engine/vector/solid3d';
 import { dockHidden, openCustomiseDock } from '../../state/vector-dock-prefs';
 import {
   combosFor,
@@ -2384,6 +2386,7 @@ const Toolbar: Component<{
             { key: 'livepaint', label: 'Live Paint Bucket', tip: 'Live Paint Bucket — tap an area that lines close in to colour it with the current colour, as if it were a shape; the lines stay editable and the colour follows them. Alt-tap (or Clear) takes the colour out. Works on the selected lines, or on the layer’s ungrouped shapes', icon: () => <PaintBucket size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'livepaint', choose: () => pickVselMode('livepaint') },
             { key: 'free', label: 'Free Transform', tip: 'Free Transform — drag a corner to resize, beyond it (or the top knob) to turn, a side handle across to stretch or along to slant (shear). Shift: keep proportions / scale or shear only · Alt: from the centre', icon: () => <Move3d size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'free', choose: () => pickVselMode('free') },
             { key: 'perspective', label: 'Perspective Grid', tip: 'Perspective Grid — 1, 2 or 3 point walls and floor to draw on. Drag on empty canvas to draw a rectangle on the active plane; drag a shape to put it on the plane and slide it along (it shrinks toward the horizon); drag the dots to move the vanishing points and the origin. Shapes stay editable', icon: () => <PerspectiveGridIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'perspective', choose: () => pickVselMode('perspective') },
+            { key: '3d', label: '3D Extrude & Revolve', tip: '3D — tap a shape to extrude it into a solid (or revolve it round an upright axis: pick Revolve in the options bar first), then drag the solid to turn it. Shaded from its colour by one light. It stays live: edit the flat shape and the solid follows. Options bar: depth, sweep, turn, light, Release, Expand', icon: () => <SolidIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === '3d', choose: () => pickVselMode('3d') },
             { key: 'distort', label: 'Distort', tip: 'Distort — drag a point of the grid over the selected shapes to bend them: Free (four corners), Perspective (four corners; straight lines stay straight) or Mesh (a grid of points). It stays editable: change or reset it later, or Expand it to plain points', icon: () => <DistortIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'distort', choose: () => pickVselMode('distort') },
             { key: 'blend', label: 'Blend', tip: 'Blend — tap one shape, then another: in-between shapes go from one to the other (shape, colour, size). It stays live: edit an end and the steps follow. Or select shapes and press Ctrl/⌘+Alt+B', icon: () => <BlendIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'blend', choose: () => pickVselMode('blend') },
             { key: 'puppet', label: 'Puppet Warp', tip: 'Puppet Warp — select shapes, then tap on them to add pins and drag a pin to bend them like rubber; pins left still hold their part in place. Alt-click a pin to remove it. It stays editable: move the pins later, Reset or Expand', icon: () => <PuppetIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'puppet', choose: () => pickVselMode('puppet') },
@@ -2896,6 +2899,9 @@ const Toolbar: Component<{
                   </Show>
                   <Show when={activeIsVector() && toolState.vselectMode === 'perspective'}>
                     <PerspectiveOptions />
+                  </Show>
+                  <Show when={activeIsVector() && toolState.vselectMode !== 'perspective' && (toolState.vselectMode === '3d' || !!vectorSelectionActions()?.solidInfo())}>
+                    <SolidOptionsBar />
                   </Show>
                   <Show when={activeIsVector() && toolState.vselectMode !== 'distort' && (toolState.vselectMode === 'blend' || !!vectorSelectionActions()?.blendInfo())}>
                     <BlendOptions />
@@ -5016,6 +5022,108 @@ function LivePaintOptions() {
               Release
             </button>
             <button class="button" data-testid="livepaint-expand" data-tip="Expand: the coloured areas become plain shapes (no longer live)" onClick={() => vectorSelectionActions()?.livePaintCommand('expand')}>
+              Expand
+            </button>
+          </>
+        )}
+      </Show>
+    </>
+  );
+}
+
+/**
+ * 3D's options (v0.271.0): Extrude / Revolve, their sizes, the turn, the
+ * light and shading, Reset view, Release and Expand. With no solid
+ * selected, Extrude / Revolve picks what a tap makes (and Make 3D makes the
+ * selection one).
+ */
+function SolidOptionsBar() {
+  const info = () => vectorSelectionActions()?.solidInfo() ?? null;
+  const set = (patch: Partial<SolidOptions>) => vectorSelectionActions()?.setSolidOptions(patch);
+  const kind = () => info()?.options.kind ?? toolState.solidKind;
+  const num = (label: string, tip: string, id: string, value: () => number, apply: (v: number) => void, step = 1) => (
+    <label class="toolbar__control" data-tip={tip}>
+      {label}
+      <input
+        class="toolbar__value toolbar__value--edit"
+        type="number"
+        step={step}
+        value={Math.round(value() * 10) / 10}
+        data-testid={id}
+        onChange={(e) => {
+          const v = Number(e.currentTarget.value);
+          if (Number.isFinite(v)) apply(v);
+        }}
+      />
+    </label>
+  );
+  return (
+    <>
+      <For each={['extrude', 'revolve'] as const}>
+        {(k) => (
+          <button
+            class="button"
+            classList={{ 'is-active': kind() === k }}
+            aria-pressed={kind() === k}
+            data-testid={`solid-${k}`}
+            data-tip={k === 'extrude' ? 'Extrude: push the shape back into a block, as deep as Depth' : 'Revolve: turn the shape round an upright axis at its left (Offset moves the axis further left), like a vase on a wheel'}
+            onClick={() => {
+              setSolidKind(k);
+              if (info()) set({ kind: k });
+            }}
+          >
+            {k === 'extrude' ? 'Extrude' : 'Revolve'}
+          </button>
+        )}
+      </For>
+      <Show
+        when={info()}
+        fallback={
+          <>
+            <span class="toolbar__label" data-testid="solid-hint">
+              Tap a shape to make it 3D · drag a solid to turn it
+            </span>
+            <Show when={vselCount() > 0}>
+              <button class="button" data-testid="solid-make" data-tip="Make the selected shapes 3D" onClick={() => vectorSelectionActions()?.makeSolid(toolState.solidKind)}>
+                Make 3D
+              </button>
+            </Show>
+          </>
+        }
+      >
+        {(r) => (
+          <>
+            <Show when={r().options.kind === 'extrude'} fallback={
+              <>
+                {num('Sweep', 'Sweep: how far it turns round the axis (1–360°)', 'solid-sweep', () => r().options.sweep, (v) => set({ sweep: v }), 15)}
+                {num('Offset', 'Offset: the axis this far left of the shape (px); 0 = at its left edge', 'solid-offset', () => r().options.offset, (v) => set({ offset: v }), 5)}
+              </>
+            }>
+              {num('Depth', 'Depth: how far the shape is pushed back (px)', 'solid-depth', () => r().options.depth, (v) => set({ depth: v }), 5)}
+            </Show>
+            {num('X', 'Turn about the across axis (degrees); dragging the solid up or down changes it', 'solid-rx', () => r().options.rx, (v) => set({ rx: v }), 5)}
+            {num('Y', 'Turn about the upright axis (degrees); dragging the solid sideways changes it', 'solid-ry', () => r().options.ry, (v) => set({ ry: v }), 5)}
+            {num('Z', 'Turn in the page (degrees)', 'solid-rz', () => r().options.rz, (v) => set({ rz: v }), 5)}
+            {num('Light', 'Light direction on the page (degrees; −90 = from above, −135 = from the top left)', 'solid-light-az', () => r().options.lightAz, (v) => set({ lightAz: v }), 15)}
+            {num('Strength', 'Light strength (0–100)', 'solid-light', () => r().options.light * 100, (v) => set({ light: v / 100 }), 5)}
+            {num('Ambient', 'Ambient light: how bright the side away from the light stays (0–100)', 'solid-ambient', () => r().options.ambient * 100, (v) => set({ ambient: v / 100 }), 5)}
+            <button
+              class="button"
+              classList={{ 'is-active': r().options.shading === 'plastic' }}
+              aria-pressed={r().options.shading === 'plastic'}
+              data-testid="solid-plastic"
+              data-tip="Plastic: a shiny highlight where the light hits; off = matte"
+              onClick={() => set({ shading: r().options.shading === 'plastic' ? 'diffuse' : 'plastic' })}
+            >
+              Plastic
+            </button>
+            <button class="button" data-testid="solid-reset-view" data-tip="Reset view: back to the standard three-quarter view" onClick={() => set({ rx: DEFAULT_SOLID.rx, ry: DEFAULT_SOLID.ry, rz: DEFAULT_SOLID.rz })}>
+              Reset view
+            </button>
+            <button class="button" data-testid="solid-release" data-tip="Release: back to the flat shapes" onClick={() => vectorSelectionActions()?.solidCommand('release')}>
+              Release
+            </button>
+            <button class="button" data-testid="solid-expand" data-tip="Expand: the faces become plain shapes (no longer live)" onClick={() => vectorSelectionActions()?.solidCommand('expand')}>
               Expand
             </button>
           </>

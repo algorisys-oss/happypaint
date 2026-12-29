@@ -64,6 +64,7 @@ import { compositeToCanvas, documentState, findLayerMeta, exportHappyPaint, expo
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
+import { BookTooLargeError, exportBookPages, safeName } from '../storage/export-book-pages';
 import { renderStoredPicture } from '../storage/drawing-picture';
 import { fallbackNote, saveFileAs, saveFileRendered, saveRendered, type SaveOutcome } from '../storage/save-file';
 import { beginTabSwitch, openDocumentTab, rememberTabName } from '../state/tabs-store';
@@ -743,6 +744,9 @@ const Editor: Component = () => {
     get saveBook() {
       return projectState.id ? () => void saveBook() : null;
     },
+    get exportBookAs() {
+      return projectState.id ? (f: 'pdf' | 'cbz' | 'png') => void exportBookAs(f) : null;
+    },
     get openCloud() {
       return isCloudStorageAvailable()
         ? () => {
@@ -945,6 +949,55 @@ const Editor: Component = () => {
     } catch (err) {
       exportFailed(err);
     }
+  };
+
+  /**
+   * Export a book's pages as pictures: one PDF, a comic archive (CBZ) or a ZIP
+   * of PNGs. Like Save book, the open page is flushed first and every page is
+   * rendered from storage, one at a time (storage/export-book-pages.ts).
+   */
+  const exportBookAs = async (format: 'pdf' | 'cbz' | 'png') => {
+    const projectId = projectState.id;
+    if (!projectId) return;
+    const kind = {
+      pdf: { d: 'PDF document', m: 'application/pdf', ext: '.pdf', suffix: '.pdf' },
+      cbz: { d: 'Comic book archive', m: 'application/vnd.comicbook+zip', ext: '.cbz', suffix: '.cbz' },
+      png: { d: 'ZIP archive', m: 'application/zip', ext: '.zip', suffix: '-pages.zip' },
+    }[format];
+    let result: { pages: number; skipped: number } | null = null;
+    let problem: string | null = null;
+    try {
+      // The Save dialog opens first, while the click still counts; the pages
+      // are rendered after it (a long book takes a while).
+      await exportRendered(`${safeName(projectState.name || 'Book')}${kind.suffix}`, kind.d, kind.m, kind.ext, async () => {
+        if (!(await flushSaves())) {
+          problem = "Couldn't save the open page, so the book wasn't exported — try again in a moment.";
+          return null;
+        }
+        const out = await exportBookPages(projectId, format, renderStoredPicture, {
+          progress: (i, of) => flashNotice(`Exporting the book — page ${i + 1} of ${of}…`, 600000),
+        });
+        if (!out) {
+          problem = 'No page of the book could be rendered, so nothing was exported.';
+          return null;
+        }
+        result = out;
+        return out.blob;
+      });
+    } catch (err) {
+      if (err instanceof BookTooLargeError) problem = 'The book is over 4 GB as pictures — export it as PDF, or in parts.';
+      else return exportFailed(err);
+    }
+    const r = result as { pages: number; skipped: number } | null;
+    if (problem) flashNotice(problem, 8000);
+    else if (r)
+      flashNotice(
+        r.skipped > 0
+          ? `Exported ${r.pages} pages. ${r.skipped} could not be rendered and were left out.`
+          : `Exported ${r.pages} ${r.pages === 1 ? 'page' : 'pages'}.`,
+        r.skipped > 0 ? 8000 : 3000,
+      );
+    else flashNotice('', 1);
   };
 
   /**
@@ -1486,7 +1539,7 @@ const Editor: Component = () => {
             </Show>
 
             <DocumentTabs />
-            <PageBar />
+            <PageBar onExport={(k) => (k === 'book' ? void saveBook() : void exportBookAs(k))} />
 
             <div class="editor__main">
               <Show when={!uiState.chromeHidden && !isCompact()}>

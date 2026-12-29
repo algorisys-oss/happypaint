@@ -40,8 +40,32 @@ export function rgbaToRgb(rgba: Uint8ClampedArray, width: number, height: number
 
 const num = (v: number): string => (Math.round(v * 1000) / 1000).toString();
 
+/** A page whose image is already compressed: what a long book keeps in memory
+ *  instead of every page's pixels (storage/export-book-pages.ts). */
+export interface EncodedPdfPage {
+  /** zlib-deflated packed RGB. */
+  data: Uint8Array;
+  width: number;
+  height: number;
+  widthPt: number;
+  heightPt: number;
+}
+
+/** Compress one page's pixels now, so they can be dropped. */
+export async function encodePdfPage(p: PdfPage): Promise<EncodedPdfPage> {
+  return { data: await deflate(rgbaToRgb(p.rgba, p.width, p.height)), width: p.width, height: p.height, widthPt: p.widthPt, heightPt: p.heightPt };
+}
+
 /** Build the PDF. `title` goes in the document info. */
 export async function buildPdf(pages: PdfPage[], title = 'happypaint'): Promise<Uint8Array> {
+  if (!pages.length) throw new Error('A PDF needs at least one page');
+  const encoded: EncodedPdfPage[] = [];
+  for (const p of pages) encoded.push(await encodePdfPage(p));
+  return assemblePdf(encoded, title);
+}
+
+/** Build the PDF from already-compressed pages. */
+export function assemblePdf(pages: EncodedPdfPage[], title = 'happypaint'): Uint8Array {
   if (!pages.length) throw new Error('A PDF needs at least one page');
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
@@ -79,7 +103,7 @@ export async function buildPdf(pages: PdfPage[], title = 'happypaint'): Promise<
     push(`<< /Length ${content.length} >>\nstream\n`);
     push(content);
     push('\nendstream\nendobj\n');
-    const data = await deflate(rgbaToRgb(p.rgba, p.width, p.height));
+    const data = p.data;
     begin(n + 2);
     push(`<< /Type /XObject /Subtype /Image /Width ${p.width} /Height ${p.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${data.length} >>\nstream\n`);
     push(data);

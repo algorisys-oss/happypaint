@@ -64,7 +64,7 @@ const AskDialog: Component = () => {
                   ref={(el) => ask.kind === 'confirm' && ask.danger && queueMicrotask(() => el.focus())}
                   onClick={() => answerAsk(null)}
                 >
-                  Cancel
+                  {ask.cancelLabel ?? 'Cancel'}
                 </button>
                 <button
                   type="submit"

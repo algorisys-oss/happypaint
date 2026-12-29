@@ -6659,7 +6659,20 @@ select.toolbar__fill-select {
 }
 
 .gallery__books {
-  margin-bottom: 20px;
+  width: 100%;
+  max-width: 960px;
+  margin-bottom: 4px;
+}
+
+.gallery__books .gallery__section-head,
+.gallery__book-row {
+  justify-content: center;
+}
+
+.gallery__note {
+  margin: -0.75rem 0 0;
+  font-size: 13px;
+  color: var(--fg-muted);
 }
 
 .gallery__book-row {
@@ -6669,11 +6682,13 @@ select.toolbar__fill-select {
 }
 
 .book-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  padding: 10px 14px;
+  width: 150px;
+  padding: 8px;
   border: 1px solid var(--border, rgba(0, 0, 0, 0.15));
   border-radius: 8px;
   background: var(--bg-panel, rgba(0, 0, 0, 0.02));
@@ -6688,6 +6703,55 @@ select.toolbar__fill-select {
 
 .book-card__name {
   font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A book's cover: its first page, with a second sheet peeking behind. */
+.book-card__cover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  margin-bottom: 4px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-elevated, rgba(0, 0, 0, 0.05));
+  box-shadow: 3px 3px 0 -1px var(--bg-panel, #fff), 3px 3px 0 0 var(--border, rgba(0, 0, 0, 0.2));
+  opacity: 0.95;
+}
+
+.book-card__cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #fff;
+}
+
+.book-card__actions {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+.gallery__section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gallery__show-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  opacity: 0.8;
+  cursor: pointer;
 }
 
 .book-card__pages {

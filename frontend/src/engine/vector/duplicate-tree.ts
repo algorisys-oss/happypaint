@@ -114,6 +114,12 @@ function remark(spec: PathSpec, groupMap: ReadonlyMap<string, string>): PathSpec
     void _l;
     out = g ? { ...rest, livePaintFace: { group: g } } : rest;
   }
+  if (out.solidFace) {
+    const g = groupMap.get(out.solidFace.group);
+    const { solidFace: _s, ...rest } = out;
+    void _s;
+    out = g ? { ...rest, solidFace: { group: g } } : rest;
+  }
   return out;
 }
 

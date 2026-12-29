@@ -35,6 +35,10 @@ export interface VectorGroupInfo {
    *  shapes are the lines, its `livePaintFace` shapes the coloured areas
    *  between them. Absent = a plain group. */
   livePaint?: import('./live-paint').LivePaintOptions;
+  /** A 3D solid (v0.271.0, engine/vector/solid3d.ts): its own shapes are the
+   *  profile (not drawn), its `solidFace` shapes the shaded faces. Absent =
+   *  a plain group. */
+  solid3d?: import('./solid3d').SolidOptions;
 }
 
 export type VectorNode =
@@ -312,6 +316,9 @@ export interface ClipInfo {
   chainOf: Map<string, string[]>;
   /** Shapes in a hidden group (v0.239.4): not drawn, not exported. */
   hiddenIds: Set<string>;
+  /** A 3D solid's profile (v0.271.0): not drawn (its faces show it), still
+   *  edited and selected. */
+  profileIds?: Set<string>;
 }
 
 export function clipInfo(tree: readonly VectorNode[] | undefined): ClipInfo | null {
@@ -319,6 +326,7 @@ export function clipInfo(tree: readonly VectorNode[] | undefined): ClipInfo | nu
   const clipIds = new Set<string>();
   const chainOf = new Map<string, string[]>();
   const hiddenIds = new Set<string>();
+  const profileIds = new Set<string>();
   let any = false;
   const walk = (ns: readonly VectorNode[], chain: string[]) => {
     for (const n of ns) {
@@ -331,6 +339,10 @@ export function clipInfo(tree: readonly VectorNode[] | undefined): ClipInfo | nu
         for (const id of flattenIds(n.children)) hiddenIds.add(id);
         continue;
       }
+      if (n.group.solid3d) {
+        any = true;
+        for (const id of flattenIds(n.children)) if (!id.startsWith(`${n.group.id}~f`)) profileIds.add(id);
+      }
       const top = n.children[n.children.length - 1];
       if (n.group.clip && top?.kind === 'shape') {
         any = true;
@@ -341,7 +353,7 @@ export function clipInfo(tree: readonly VectorNode[] | undefined): ClipInfo | nu
     }
   };
   walk(tree, []);
-  return any ? { clipIds, chainOf, hiddenIds } : null;
+  return any ? { clipIds, chainOf, hiddenIds, ...(profileIds.size ? { profileIds } : {}) } : null;
 }
 
 /** Group the selection as a clipping mask: its topmost item must be a shape

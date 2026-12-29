@@ -13,6 +13,7 @@ import {
   reorderPageLive,
   setReadingDirection,
   setStartsOn,
+  renameProject,
   currentPageNumber,
   neighbourPage,
   pageCount,
@@ -36,7 +37,10 @@ import './page-bar.css';
  * change the page order, which is why `readingDirection` is applied here at the
  * control and not to `pageIds`.
  */
-const PageBar: Component = () => {
+/** What the Book menu can export: the layered `.happypaint-book`, or the pages as pictures. */
+export type BookExportKind = 'book' | 'pdf' | 'cbz' | 'png';
+
+const PageBar: Component<{ onExport?: (kind: BookExportKind) => void }> = (props) => {
   const navigate = useNavigate();
   const docId = () => documentState.documentId;
   const number = createMemo(() => (docId() ? currentPageNumber(docId()!) : null));
@@ -263,14 +267,23 @@ const PageBar: Component = () => {
             classList={{ 'is-active': menuOpen() }}
             aria-label="Book settings"
             aria-expanded={menuOpen()}
-            data-tip="Book settings — reading direction and how spreads pair"
+            data-tip="Book — name, reading direction, spreads and export"
             onClick={() => setMenuOpen((o) => !o)}
           >
             <BookOpen size={16} />
           </button>
           <Show when={menuOpen()}>
             <div class="page-bar__menu" role="menu">
-              <div class="page-bar__menu-title">{projectState.name || 'Untitled book'}</div>
+              <label class="page-bar__menu-row">
+                <span>Name</span>
+                <input
+                  type="text"
+                  data-testid="book-name"
+                  value={projectState.name || ''}
+                  placeholder="Untitled book"
+                  onChange={(e) => void renameProject(e.currentTarget.value.trim() || 'Untitled book')}
+                />
+              </label>
               <label class="page-bar__menu-row">
                 <span>Reads</span>
                 <select
@@ -294,6 +307,31 @@ const PageBar: Component = () => {
               <p class="page-bar__menu-note">
                 The gaps in the strip show which pages face each other.
               </p>
+              <Show when={props.onExport}>
+                <div class="page-bar__menu-sub">Export every page</div>
+                <div class="page-bar__menu-actions">
+                  {(
+                    [
+                      ['pdf', 'PDF', 'One PDF, a page per page — for print and sharing'],
+                      ['cbz', 'Comic (CBZ)', 'A comic archive for comic and manga readers (keeps the reading direction)'],
+                      ['png', 'PNG images', 'A ZIP of numbered PNGs, one per page'],
+                      ['book', 'HappyPaint book', 'Every page with its layers, to open in HappyPaint again'],
+                    ] as const
+                  ).map(([k, label, tip]) => (
+                    <button
+                      class="button page-bar__menu-action"
+                      data-testid={`book-export-${k}`}
+                      data-tip={tip}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        props.onExport?.(k);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </Show>
             </div>
           </Show>
         </div>

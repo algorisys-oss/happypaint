@@ -291,6 +291,10 @@ export interface PathSpec {
    *  the area's colour. Absent = an ordinary shape; an older version of the
    *  app shows it as a plain filled shape. */
   livePaintFace?: import('../vector/live-paint').LivePaintFaceMark;
+  /** A face of a 3D solid (v0.271.0, engine/vector/solid3d.ts): made from
+   *  the profile by `settleSolids`, never edited on its own. Absent = an
+   *  ordinary shape; an older version of the app shows it as a plain shape. */
+  solidFace?: import('../vector/solid3d').SolidFaceMark;
   /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
   hidden?: boolean;
   /** Locked from the Layers panel: not selectable on the canvas. */
@@ -737,6 +741,8 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     ...(spec.repeatCopy ? { repeatCopy: { ...spec.repeatCopy } } : {}),
     // A Live Paint area stays an area (v0.269.0).
     ...(spec.livePaintFace ? { livePaintFace: { ...spec.livePaintFace } } : {}),
+    // A solid's face stays a face (v0.271.0).
+    ...(spec.solidFace ? { solidFace: { ...spec.solidFace } } : {}),
     ...(spec.glue ? { glue: spec.glue.map((g) => ({ ...g })) } : {}),
     // A map keeps the fill rule (a mirror flips every contour's direction,
     // which non-zero does not care about).
