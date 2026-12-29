@@ -286,6 +286,11 @@ export interface PathSpec {
    *  sources by `settleRepeats`, never edited on its own. Absent = an
    *  ordinary shape; an older version of the app shows it as a plain shape. */
   repeatCopy?: import('../vector/repeat').RepeatCopyMark;
+  /** A coloured area of a Live Paint group (v0.269.0, engine/vector/
+   *  live-paint.ts): made from the lines by `settleLivePaint`; its paint is
+   *  the area's colour. Absent = an ordinary shape; an older version of the
+   *  app shows it as a plain filled shape. */
+  livePaintFace?: import('../vector/live-paint').LivePaintFaceMark;
   /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
   hidden?: boolean;
   /** Locked from the Layers panel: not selectable on the canvas. */
@@ -730,6 +735,8 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     ...(spec.blendStep ? { blendStep: { ...spec.blendStep } } : {}),
     // A repeat's copy stays a copy (v0.264.0).
     ...(spec.repeatCopy ? { repeatCopy: { ...spec.repeatCopy } } : {}),
+    // A Live Paint area stays an area (v0.269.0).
+    ...(spec.livePaintFace ? { livePaintFace: { ...spec.livePaintFace } } : {}),
     ...(spec.glue ? { glue: spec.glue.map((g) => ({ ...g })) } : {}),
     // A map keeps the fill rule (a mirror flips every contour's direction,
     // which non-zero does not care about).

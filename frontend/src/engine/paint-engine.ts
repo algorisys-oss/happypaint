@@ -14,6 +14,7 @@ import { geometryOf } from './vector/live-corners';
 import { previewConnectors, settleConnectors } from './vector/connectors';
 import { blendOf, DEFAULT_BLEND, expandBlend, releaseBlend, settleBlends, type BlendOptions } from './vector/blend';
 import { DEFAULT_REPEAT, expandRepeat, releaseRepeat, repeatOf, settleRepeats, sourceBox, withRepeatFrame, type RepeatOptions } from './vector/repeat';
+import { expandLivePaint, livePaintOf, makeLivePaint, paintLiveFace, releaseLivePaint, settleLivePaint, type LivePaintOptions } from './vector/live-paint';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskActive, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -4969,6 +4970,7 @@ export class PaintEngine {
       case 'makeClippingMask': this.makeClippingMask(a.id as string, a.indices as number[], a.scope as string | undefined); break;
       case 'blendOp': this.blendOp(a.id as string, a.op as Parameters<PaintEngine['blendOp']>[1]); break;
       case 'repeatOp': this.repeatOp(a.id as string, a.op as Parameters<PaintEngine['repeatOp']>[1]); break;
+      case 'livePaintOp': this.livePaintOp(a.id as string, a.op as Parameters<PaintEngine['livePaintOp']>[1]); break;
       case 'releaseClippingMask': this.releaseClippingMask(a.id as string, a.indices as number[], a.scope as string | undefined); break;
       case 'addPathObject': this.addPathObject(a.id as string, a.spec as PathSpec); break;
       case 'addPathObjects': this.addPathObjects(a.id as string, a.specs as PathSpec[], a.tree as VectorNode[] | undefined); break;
@@ -6804,6 +6806,86 @@ export class PaintEngine {
     return layer.paths!.flatMap((p, i) => (members.has(p.id!) ? [i] : []));
   }
 
+  /**
+   * Live Paint (v0.269.0, engine/vector/live-paint.ts), one undo step each:
+   * - paint: colour the area of `group` at `pt` with `fill` (null takes the
+   *   colour out); with `make` and no group, the shapes at `make.indices`
+   *   first become a Live Paint group (only when there is an area at `pt`);
+   * - make: the shapes at `indices` become a Live Paint group;
+   * - options: change the gap;
+   * - release: the colour goes, the lines stay grouped;
+   * - expand: the areas become plain shapes.
+   * Returns the group's shapes' indices, or null when nothing changed.
+   */
+  livePaintOp(
+    id: string,
+    op:
+      | { kind: 'paint'; group?: string; make?: { indices: readonly number[]; scope?: string | null }; pt: { x: number; y: number }; fill: import('./stroke/bezier-path').PathFillStyle | null; opacity?: number }
+      | { kind: 'make'; indices: readonly number[]; scope?: string | null; options?: Partial<LivePaintOptions> }
+      | { kind: 'options'; group: string; patch: Partial<LivePaintOptions> }
+      | { kind: 'release' | 'expand'; group: string },
+  ): number[] | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return null;
+    this.reconcileVectorTree(layer);
+    const paths = layer.paths!;
+    const tree = treeOf(layer.vectorTree, paths);
+    let groupId = op.kind === 'make' ? '' : (op.group ?? '');
+    let nextTree: VectorNode[] | null = null;
+    let nextPaths: PathSpec[] | null = null;
+    const make = (indices: readonly number[], scope: string | null | undefined, options?: Partial<LivePaintOptions>): VectorNode[] | null => {
+      // Made shapes (blend steps, repeat copies) come from their own sources.
+      const picked = indices.map((i) => paths[i]).filter((p): p is PathSpec => !!p?.id && !p.blendStep && !p.repeatCopy && !p.livePaintFace);
+      if (!picked.length) return null;
+      const ids = new Set(picked.map((p) => p.id!));
+      const name = `Live Paint ${listGroups(tree).filter((g) => livePaintOf(g.group)).length + 1}`;
+      return mapScope(tree, scope, (items) => {
+        const g = makeLivePaint(items, ids, name, options);
+        if (g) groupId = g.groupId;
+        return g?.tree ?? null;
+      });
+    };
+    if (op.kind === 'paint') {
+      let t: VectorNode[] = tree;
+      if (!groupId && op.make) {
+        const m = make(op.make.indices, op.make.scope);
+        if (!m) return null;
+        t = m;
+      }
+      if (!groupId) return null;
+      const r = paintLiveFace(t, paths, groupId, op.pt.x, op.pt.y, op.fill ? { fill: op.fill, opacity: op.opacity } : null);
+      if (!r) return null;
+      nextTree = r.tree;
+      nextPaths = r.paths;
+    } else if (op.kind === 'make') {
+      nextTree = make(op.indices, op.scope, op.options);
+    } else {
+      const g = listGroups(tree).find((x) => x.group.id === op.group) ?? null;
+      const o = livePaintOf(g?.group);
+      if (!g || !o) return null;
+      if (op.kind === 'options') {
+        const next = livePaintOf({ ...g.group, livePaint: { ...o, ...op.patch } })!;
+        if (JSON.stringify(next) === JSON.stringify(o)) return null;
+        nextTree = patchGroup(tree, op.group, { livePaint: next });
+      } else {
+        const x = (op.kind === 'release' ? releaseLivePaint : expandLivePaint)(tree, paths, op.group);
+        nextTree = x.tree;
+        nextPaths = x.paths;
+      }
+    }
+    if (!nextTree) return null;
+    this.record('livePaintOp', { id, op: JSON.parse(JSON.stringify(op)) });
+    const t = nextTree;
+    const ps = nextPaths;
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = t;
+      if (ps) layer.paths = ps;
+    });
+    const members = new Set(listGroups(layer.vectorTree).find((g) => g.group.id === groupId)?.ids ?? []);
+    return layer.paths!.flatMap((p, i) => (members.has(p.id!) ? [i] : []));
+  }
+
   /** Release the clipping masks holding the shapes at `indices`
    *  (Ctrl/⌘+Alt+7): ungrouped, the clip path drawn again. */
   releaseClippingMask(id: string, indices: readonly number[], scope?: string | null): boolean {
@@ -6905,7 +6987,10 @@ export class PaintEngine {
     const b = settleBlends(r.tree, r.paths);
     // Repeats (v0.264.0): their copies made again from the sources, after
     // the blends, so a repeated blend copies its fresh steps.
-    const rp = settleRepeats(b.tree, b.paths);
+    const rp0 = settleRepeats(b.tree, b.paths);
+    // Live Paint (v0.269.0): the coloured areas made again from the lines,
+    // last, so repeated or blended lines enclose areas too.
+    const rp = settleLivePaint(rp0.tree, rp0.paths);
     layer.paths = rp.paths;
     layer.vectorTree = rp.tree;
   }
@@ -7609,8 +7694,11 @@ export class PaintEngine {
       const b = settleBlends(layer.vectorTree, next, { keepCounts: true });
       // Repeats (v0.264.0): the copies follow a moving source live (their
       // number never changes with a move).
-      const rp = settleRepeats(b.tree, b.paths);
-      if (rp.paths !== next && rp.paths.length === next.length) {
+      const rp0 = settleRepeats(b.tree, b.paths);
+      // Live Paint (v0.269.0): the colour follows a moving line live, as long
+      // as the number of areas stays (the commit settles the rest).
+      const rp = settleLivePaint(rp0.tree, rp0.paths);
+      if (rp.paths !== next && rp.paths.length === next.length && rp.paths.every((p, i) => p.id === next[i].id)) {
         rp.paths.forEach((p, i) => {
           if (p === next[i]) return;
           pieces.push(grow(unionRects(vectorSpecBounds(next[i]), vectorSpecBounds(p))));
@@ -7801,7 +7889,9 @@ export class PaintEngine {
     // commit settles it for real (a Spacing by distance can change it).
     const blended0 = settleBlends(layer.vectorTree, settled);
     // Repeats (v0.264.0), after the blends.
-    const blended = settleRepeats(blended0.tree, blended0.paths);
+    const blended1 = settleRepeats(blended0.tree, blended0.paths);
+    // Live Paint (v0.269.0), last.
+    const blended = settleLivePaint(blended1.tree, blended1.paths);
     if (blended.tree !== layer.vectorTree) layer.vectorTree = blended.tree;
     settled = blended.paths;
     if (settled !== layer.paths) {

@@ -199,6 +199,16 @@ export function setFieldPointIndex(i: number): void {
 }
 
 /**
+ * The Live Paint Bucket takes colour out instead of putting it in
+ * (v0.269.0): the options bar's Clear switch, for a finger that has no Alt.
+ */
+const [livePaintClearL, setLivePaintClearL] = createSignal(false);
+export const livePaintClear = livePaintClearL;
+export function setLivePaintClear(on: boolean): void {
+  setLivePaintClearL(on);
+}
+
+/**
  * Shape Builder (Illustrator's Shift+M): on for the layer whose two or more
  * selected shapes are being built from; the selection is what it works on.
  * Point editing and gradient aiming end when it starts.
@@ -413,6 +423,14 @@ export interface VectorSelectionActions {
   setRepeatOptions(patch: Partial<import('../engine/vector/repeat').RepeatOptions>): void;
   /** Release (the copies go) or Expand (they become plain shapes). */
   repeatCommand(kind: 'release' | 'expand'): void;
+  /** Live Paint (v0.269.0): the Live Paint group the selection is in. */
+  livePaintInfo(): { group: string; name: string; gap: number; areas: number } | null;
+  /** Make the selected shapes a Live Paint group. */
+  makeLivePaint(): void;
+  /** Change the selected Live Paint group's gap. */
+  setLivePaintGap(gap: number): void;
+  /** Release (the colour goes) or Expand (the areas become plain shapes). */
+  livePaintCommand(kind: 'release' | 'expand'): void;
   /** Puppet Warp (v0.263.0): the selection's shared warp — how many pins,
    *  which one is picked (or -1) and whether it may stretch — or null. */
   puppetInfo(): { pins: number; picked: number; stretch: boolean } | null;

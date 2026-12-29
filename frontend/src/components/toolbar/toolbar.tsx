@@ -6,7 +6,7 @@ import BringToFront from 'lucide-solid/icons/bring-to-front';
 import SendToBack from 'lucide-solid/icons/send-to-back';
 import MoveUp from 'lucide-solid/icons/move-up';
 import MoveDown from 'lucide-solid/icons/move-down';
-import { endCutMode, endShapeBuilder, endWidthMode, widthModeLayer } from '../../state/vector-selection-store';
+import { endCutMode, endShapeBuilder, endWidthMode, livePaintClear, setLivePaintClear, widthModeLayer } from '../../state/vector-selection-store';
 import MousePointerClick from 'lucide-solid/icons/mouse-pointer-click';
 import FlipHorizontal2 from 'lucide-solid/icons/flip-horizontal-2';
 import { WIDTH_PROFILES, type WidthProfile } from '../../engine/vector/stroke-width';
@@ -2378,6 +2378,7 @@ const Toolbar: Component<{
             { key: 'cut', label: 'Scissors and Knife', tip: 'Scissors and Knife — click a path to cut it there; drag across shapes to slice them', icon: () => <Scissors size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && cutting(), choose: () => { setTool('vselect'); setVselectMode('select'); if (!cutting()) vectorSelectionActions()?.toggleCut(); } },
             { key: 'width', label: 'Width', tip: 'Width (Shift+W) — drag on a stroke to make it wider or thinner there', icon: () => <MoveHorizontal size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && widthing(), choose: () => { setTool('vselect'); setVselectMode('select'); if (!widthing()) vectorSelectionActions()?.toggleWidth(); } },
             { key: 'builder', label: 'Shape Builder', tip: 'Shape Builder (Shift+M) — select shapes, then drag across their pieces to merge them; Alt deletes pieces', icon: () => <ShapesIcon size={ICON_SIZE} />, active: () => toolState.tool === 'vselect' && shapeBuilderLayer() === documentState.activeLayerId, choose: () => { setTool('vselect'); setVselectMode('select'); if (shapeBuilderLayer() !== documentState.activeLayerId) vectorSelectionActions()?.toggleShapeBuilder(); } },
+            { key: 'livepaint', label: 'Live Paint Bucket', tip: 'Live Paint Bucket — tap an area that lines close in to colour it with the current colour, as if it were a shape; the lines stay editable and the colour follows them. Alt-tap (or Clear) takes the colour out. Works on the selected lines, or on the layer’s ungrouped shapes', icon: () => <PaintBucket size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'livepaint', choose: () => pickVselMode('livepaint') },
             { key: 'free', label: 'Free Transform', tip: 'Free Transform — drag a corner to resize, beyond it (or the top knob) to turn, a side handle across to stretch or along to slant (shear). Shift: keep proportions / scale or shear only · Alt: from the centre', icon: () => <Move3d size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'free', choose: () => pickVselMode('free') },
             { key: 'distort', label: 'Distort', tip: 'Distort — drag a point of the grid over the selected shapes to bend them: Free (four corners), Perspective (four corners; straight lines stay straight) or Mesh (a grid of points). It stays editable: change or reset it later, or Expand it to plain points', icon: () => <DistortIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'distort', choose: () => pickVselMode('distort') },
             { key: 'blend', label: 'Blend', tip: 'Blend — tap one shape, then another: in-between shapes go from one to the other (shape, colour, size). It stays live: edit an end and the steps follow. Or select shapes and press Ctrl/⌘+Alt+B', icon: () => <BlendIcon size={ICON_SIZE} />, active: () => vselectPlain() && toolState.vselectMode === 'blend', choose: () => pickVselMode('blend') },
@@ -2885,6 +2886,9 @@ const Toolbar: Component<{
                   </Show>
                   <Show when={activeIsVector() && toolState.vselectMode !== 'distort' && toolState.vselectMode !== 'puppet' && (toolState.vselectMode === 'repeat' || !!vectorSelectionActions()?.repeatInfo())}>
                     <RepeatOptions />
+                  </Show>
+                  <Show when={activeIsVector() && (toolState.vselectMode === 'livepaint' || !!vectorSelectionActions()?.livePaintInfo())}>
+                    <LivePaintOptions />
                   </Show>
                   <Show when={activeIsVector() && toolState.vselectMode !== 'distort' && (toolState.vselectMode === 'blend' || !!vectorSelectionActions()?.blendInfo())}>
                     <BlendOptions />
@@ -4940,6 +4944,77 @@ function RepeatOptions() {
         </>
       )}
     </Show>
+  );
+}
+
+/**
+ * Live Paint's options (v0.269.0): with the bucket, the Clear switch; for a
+ * selected Live Paint group, its Gap, how many areas are coloured, and
+ * Release / Expand. With neither, a hint and Make.
+ */
+function LivePaintOptions() {
+  const info = () => vectorSelectionActions()?.livePaintInfo() ?? null;
+  const bucket = () => toolState.vselectMode === 'livepaint';
+  return (
+    <>
+      <Show when={bucket()}>
+        <button
+          class="button"
+          classList={{ 'is-active': livePaintClear() }}
+          aria-pressed={livePaintClear()}
+          data-testid="livepaint-clear"
+          data-tip="Clear: the bucket takes the colour out of the area you tap (Alt-tap does the same)"
+          onClick={() => setLivePaintClear(!livePaintClear())}
+        >
+          Clear
+        </button>
+      </Show>
+      <Show
+        when={info()}
+        fallback={
+          <>
+            <span class="toolbar__label" data-testid="livepaint-hint">
+              {bucket() ? 'Tap an area between lines to colour it' : 'Live Paint the selection:'}
+            </span>
+            <Show when={vselCount() > 0}>
+              <button class="button" data-testid="livepaint-make" data-tip="Make a Live Paint group of the selected lines: the areas between them can be coloured" onClick={() => vectorSelectionActions()?.makeLivePaint()}>
+                Make
+              </button>
+            </Show>
+          </>
+        }
+      >
+        {(r) => (
+          <>
+            <span class="toolbar__label" data-testid="livepaint-count">
+              {r().areas} area{r().areas === 1 ? '' : 's'} coloured
+            </span>
+            <label class="toolbar__control" data-tip="Gap: line ends closer than this (document px) still close an area (0–20)">
+              Gap
+              <input
+                class="toolbar__value toolbar__value--edit"
+                type="number"
+                min="0"
+                max="20"
+                step="0.5"
+                value={r().gap}
+                data-testid="livepaint-gap"
+                onChange={(e) => {
+                  const v = Number(e.currentTarget.value);
+                  if (Number.isFinite(v)) vectorSelectionActions()?.setLivePaintGap(v);
+                }}
+              />
+            </label>
+            <button class="button" data-testid="livepaint-release" data-tip="Release: take the colour out; the lines stay grouped" onClick={() => vectorSelectionActions()?.livePaintCommand('release')}>
+              Release
+            </button>
+            <button class="button" data-testid="livepaint-expand" data-tip="Expand: the coloured areas become plain shapes (no longer live)" onClick={() => vectorSelectionActions()?.livePaintCommand('expand')}>
+              Expand
+            </button>
+          </>
+        )}
+      </Show>
+    </>
   );
 }
 

@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.269.0',
+    date: '2026-12-29',
+    title: 'Live Paint: colour between the lines',
+    items: [
+      'The Live Paint Bucket (vector Modify group) fills any area your lines close in with the current colour, like a colouring book, while the lines stay editable. Tap again to recolour, Alt-tap or Clear to take the colour out.',
+      'Move or reshape a line and the colour follows: an area you cut in two stays coloured on both sides. Gap closes small openings where hand-drawn lines stop short.',
+      'Each colour is a real shape behind the lines, so it can take a gradient or pattern, exports to SVG and PDF, and Expand makes it a plain shape.',
+    ],
+  },
+  {
     version: '0.268.0',
     date: '2026-12-29',
     title: 'Freeform gradients and gradient meshes',

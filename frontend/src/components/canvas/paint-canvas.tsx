@@ -47,12 +47,13 @@ import { objectsInRect } from '../../engine/vector/object-ops';
 import { clipInfo, expandToUnits, flattenIds, groupAbove, inScope, listGroups, lockedShapeIds, scopeItems, unitGroupOf, unitsOf, type VectorNode } from '../../engine/vector/vector-tree';
 import { blendOf, spineWalk } from '../../engine/vector/blend';
 import { repeatOf, type RepeatOptions } from '../../engine/vector/repeat';
+import { DEFAULT_LIVE_PAINT, faceAt, liveFaces, livePaintAt, livePaintFaceCount, livePaintOf, type LiveFace } from '../../engine/vector/live-paint';
 import { duplicateTree } from '../../engine/vector/duplicate-tree';
 import type { VectorGroupInfo } from '../../engine/vector/vector-tree';
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
 import { buildSnapTargets, NO_HINT, snapMove, snapPoint, snapRotation, straightEdges, type Edge, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
 import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, sideShearMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
-import { widthModeLayer, startWidthMode, endWidthMode, fieldPointIndex, setFieldPointIndex } from '../../state/vector-selection-store';
+import { widthModeLayer, startWidthMode, endWidthMode, fieldPointIndex, setFieldPointIndex, livePaintClear } from '../../state/vector-selection-store';
 import { cutModeLayer, endCutMode, selectedAnchors, setSelectedAnchors, startCutMode, clearVectorSelection, enterIsolation, enterSymbolIsolation, exitIsolation, isolationScope, symbolEditScope, vectorIsolation, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind, invertAffine } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
@@ -236,6 +237,7 @@ import {
   makeClippingMask,
   blendOp,
   repeatOp,
+  livePaintOp,
   releaseClippingMask,
   updatePathObject,
   findLayerMeta,
@@ -2558,6 +2560,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       makeClippingMask: (id, indices, scope) => engine.makeClippingMask(id, indices, scope),
       blendOp: (id, op) => engine.blendOp(id, op),
       repeatOp: (id, op) => engine.repeatOp(id, op),
+      livePaintOp: (id, op) => engine.livePaintOp(id, op),
       releaseClippingMask: (id, indices, scope) => engine.releaseClippingMask(id, indices, scope),
       renameVectorGroup: (id, groupId, name) => engine.renameVectorGroup(id, groupId, name),
       setVectorGroupFlags: (id, groupId, flags) => engine.setVectorGroupFlags(id, groupId, flags),
@@ -5940,6 +5943,48 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const copies = best.ids.filter((id) => byId.get(id)?.repeatCopy?.repeat === best!.group.id).length;
       return { ...best, copies, sources: best.ids.length - copies };
     };
+    /** Live Paint (v0.269.0): the Live Paint group the selection is in. */
+    const selectedLivePaint = () => {
+      const v = activeVector();
+      if (!v?.tree) return null;
+      const sel = new Set(selectedNow().map((i) => v.paths[i]?.id).filter(Boolean));
+      let best: { group: VectorGroupInfo; gap: number; ids: string[]; depth: number } | null = null;
+      const last = lpLast();
+      for (const g of listGroups(v.tree)) {
+        const o = livePaintOf(g.group);
+        if (!o) continue;
+        // With nothing selected, the bucket's options follow the group it
+        // last painted.
+        const hit = sel.size ? g.ids.some((id) => sel.has(id)) : toolState.vselectMode === 'livepaint' && last?.layer === v.id && last.group === g.group.id;
+        if (!hit) continue;
+        if (!best || g.depth > best.depth) best = { group: g.group, gap: o.gap, ids: g.ids, depth: g.depth };
+      }
+      return best;
+    };
+    /**
+     * What the Live Paint Bucket would colour at `p`: an area of a Live Paint
+     * group, or an area the selection's lines (or, with nothing selected,
+     * the layer's ungrouped shapes) enclose, which a tap first makes a Live
+     * Paint group of. Null when no lines enclose `p`.
+     */
+    const livePaintTarget = (v: { paths: PathSpec[]; tree?: VectorNode[] }, p: Pt, scope: string | null): { group?: string; make?: number[]; face: LiveFace } | null => {
+      const hit = livePaintAt(v.tree, v.paths, p.x, p.y);
+      if (hit) return { group: hit.group, face: hit.face };
+      const made = (q: PathSpec | undefined) => !q || !!q.blendStep || !!q.repeatCopy || !!q.livePaintFace || !!q.hidden || !!q.locked;
+      let cand = selectedNow().filter((i) => !made(v.paths[i]));
+      if (!cand.length && !scope) {
+        const top = new Set((v.tree ?? v.paths.map((q) => ({ kind: 'shape' as const, id: q.id ?? '' }))).flatMap((n) => (n.kind === 'shape' ? [n.id] : [])));
+        cand = v.paths.flatMap((q, i) => (q.id && top.has(q.id) && !made(q) ? [i] : []));
+      }
+      if (!cand.length) return null;
+      const faces = liveFaces(cand.map((i) => v.paths[i]), DEFAULT_LIVE_PAINT.gap);
+      const f = faces && faceAt(faces, p.x, p.y);
+      return f ? { make: cand, face: f } : null;
+    };
+    /** The area under the pointer with the Live Paint Bucket, for its highlight. */
+    let lpHover: LiveFace | null = null;
+    /** The Live Paint group the bucket last painted (its options show in the bar). */
+    const [lpLast, setLpLast] = createSignal<{ layer: string; group: string } | null>(null);
     /** The index of the source a repeat copy was made from (its id ends
      *  `~r<instance>~<source>`), or `i` itself for any other shape. */
     const repeatSourceOf = (v: { paths: readonly PathSpec[]; tree?: readonly VectorNode[] }, i: number): number => {
@@ -6072,6 +6117,36 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const touch = e.pointerType === 'touch';
         const r = mode === 'smooth' ? (touch ? 22 : 14) : mode === 'erase' ? (touch ? 12 : 6) : touch ? 22 : 12;
         vselBrush = { layerId: v.id, mode, pts: [at], r };
+        markDirty();
+        return;
+      }
+      if (mode === 'livepaint') {
+        // Live Paint Bucket (v0.269.0): tap an area between lines to colour
+        // it; Alt (or the Clear switch) takes the colour out.
+        if (locked) return void flashNotice('Layer is locked', 2000);
+        const scope = isolationScope(v.id);
+        const t = livePaintTarget(v, at, scope);
+        lpHover = null;
+        if (!t) {
+          flashNotice('Live Paint: tap inside an area that lines close in (the Gap setting closes small openings)', 3000);
+          markDirty();
+          return;
+        }
+        const clear = e.altKey || livePaintClear();
+        const members = livePaintOp(v.id, {
+          kind: 'paint',
+          group: t.group,
+          make: t.make ? { indices: t.make, scope } : undefined,
+          pt: at,
+          fill: clear ? null : { color: hexToRgb01(currentHex()), opacity: 1 },
+        });
+        if (members) {
+          // The group it painted (the new one, when it made one).
+          const made = activeVector();
+          const gid = t.group ?? listGroups(made?.tree).find((g) => livePaintOf(g.group) && t.make!.every((i) => g.ids.includes(v.paths[i]?.id ?? '')))?.group.id;
+          if (gid) setLpLast({ layer: v.id, group: gid });
+          if (t.make) flashNotice(`Made a Live Paint group of ${t.make.length} shape${t.make.length === 1 ? '' : 's'}`, 2200);
+        } else if (clear) flashNotice('That area has no colour to take out', 1800);
         markDirty();
         return;
       }
@@ -8377,6 +8452,44 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         flashNotice(kind === 'release' ? 'Repeat released — the copies are gone, the shapes stay grouped' : 'Repeat expanded — the copies are plain shapes now', 2400);
         markDirty();
       },
+      livePaintInfo: () => {
+        void documentState.layers;
+        const r = selectedLivePaint();
+        const v = activeVector();
+        if (!r || !v) return null;
+        return { group: r.group.id, name: r.group.name, gap: r.gap, areas: livePaintFaceCount(v.paths, r.group.id) };
+      },
+      makeLivePaint: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select the lines to paint first', 2400);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('The layer is locked', 2000);
+        const members = livePaintOp(v.id, { kind: 'make', indices: sel, scope: isolationScope(v.id) });
+        if (members) {
+          setVectorSelection(v.id, members);
+          flashNotice('Live Paint group made — tap an area with the Live Paint Bucket to colour it', 2800);
+        } else flashNotice('Live Paint needs shapes (not made ones: blend steps, copies or areas)', 3000);
+        markDirty();
+      },
+      setLivePaintGap: (gap) => {
+        const v = activeVector();
+        const r = selectedLivePaint();
+        if (!v || !r) return;
+        const members = livePaintOp(v.id, { kind: 'options', group: r.group.id, patch: { gap } });
+        if (members) setVectorSelection(v.id, members);
+        markDirty();
+      },
+      livePaintCommand: (kind) => {
+        const v = activeVector();
+        const r = selectedLivePaint();
+        if (!v || !r) return void flashNotice('Select a Live Paint group first', 2000);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('The layer is locked', 2000);
+        const members = livePaintOp(v.id, { kind, group: r.group.id });
+        if (!members) return;
+        setVectorSelection(v.id, members);
+        flashNotice(kind === 'release' ? 'Live Paint released — the colour is gone, the lines stay grouped' : 'Live Paint expanded — the coloured areas are plain shapes now', 2600);
+        markDirty();
+      },
       makeCompound: () => {
         const v = activeVector();
         const sel = selectedNow();
@@ -8697,6 +8810,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       const v = activeVector();
+      if (v && lpHover && toolState.vselectMode === 'livepaint') drawLiveHover(ctx, lpHover);
       const sel = selectedNow();
       if (!v || !sel.length) return;
       const sb = activeBuilder();
@@ -8849,7 +8963,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Cut mode, where a press cuts rather than scales).
       // Rotate / Scale / Reflect / Lasso / Type on a path (v0.259.1) take
       // every press, so the handles would only mislead.
-      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort', 'blend', 'puppet'].includes(toolState.vselectMode);
+      const handleFree = ['rotate', 'scale', 'reflect', 'lasso', 'typepath', 'smooth', 'erase', 'join', 'distort', 'blend', 'puppet', 'livepaint'].includes(toolState.vselectMode);
       const box = vselMarquee || vselLasso || activeCut() || activeWidth() || handleFree ? null : vselBox();
       if (!box || findLayerMeta(v.id)?.locked) return;
       const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
@@ -9879,6 +9993,36 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.strokeStyle = '#fff';
         ctx.stroke();
       });
+      ctx.restore();
+    };
+    /** The Live Paint Bucket's area under the pointer (v0.269.0): tinted in
+     *  the colour it would take, with a dark-and-white outline. */
+    const drawLiveHover = (ctx: CanvasRenderingContext2D, f: LiveFace) => {
+      const v = viewSize();
+      const doc = docSize();
+      ctx.save();
+      ctx.beginPath();
+      for (const poly of f.region)
+        for (const ring of poly) {
+          ring.forEach(([x, y], k) => {
+            const q = documentToScreen({ x, y }, viewportState, v, doc);
+            if (k) ctx.lineTo(q.x, q.y);
+            else ctx.moveTo(q.x, q.y);
+          });
+          ctx.closePath();
+        }
+      const clear = livePaintClear();
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = clear ? '#ffffff' : currentHex();
+      ctx.fill('evenodd');
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(clear ? [4, 3] : []);
+      ctx.strokeStyle = clear ? '#ff5050' : '#fff';
+      ctx.stroke();
       ctx.restore();
     };
     /** A freeform gradient's or mesh's colour points (v0.268.0), each a dot
@@ -12763,6 +12907,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (toolState.tool === 'select-poly' && polyPoints.length > 0) {
         const last = polyPoints[polyPoints.length - 1];
         polyCursor = e.shiftKey ? constrainTo45(last, p) : p;
+        markDirty();
+      }
+      // Live Paint Bucket (v0.269.0): highlight the area under the pointer.
+      if (toolState.tool === 'vselect' && toolState.vselectMode === 'livepaint') {
+        const v = activeVector();
+        const t = v ? livePaintTarget(v, p, isolationScope(v.id)) : null;
+        const f = t?.face ?? null;
+        if (f !== lpHover) {
+          lpHover = f;
+          markDirty();
+        }
+      } else if (lpHover) {
+        lpHover = null;
         markDirty();
       }
       // Shape Builder: highlight the piece under the pointer.

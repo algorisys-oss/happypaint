@@ -31,6 +31,10 @@ export interface VectorGroupInfo {
   /** A repeat (v0.264.0, engine/vector/repeat.ts): its own shapes are the
    *  sources, the copies laid out from them. Absent = a plain group. */
   repeat?: import('./repeat').RepeatOptions;
+  /** A Live Paint group (v0.269.0, engine/vector/live-paint.ts): its own
+   *  shapes are the lines, its `livePaintFace` shapes the coloured areas
+   *  between them. Absent = a plain group. */
+  livePaint?: import('./live-paint').LivePaintOptions;
 }
 
 export type VectorNode =

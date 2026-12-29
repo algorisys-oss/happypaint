@@ -56,7 +56,7 @@ export type Tool =
   | 'select-wand';
 
 export type { LiquifyMode };
-export type VselectMode = 'select' | 'direct' | 'group' | 'lasso' | 'rotate' | 'scale' | 'reflect' | 'typepath' | 'smooth' | 'erase' | 'join' | 'free' | 'distort' | 'blend' | 'puppet' | 'repeat';
+export type VselectMode = 'select' | 'direct' | 'group' | 'lasso' | 'rotate' | 'scale' | 'reflect' | 'typepath' | 'smooth' | 'erase' | 'join' | 'free' | 'distort' | 'blend' | 'puppet' | 'repeat' | 'livepaint';
 export type { ShapeKind };
 
 export function isSelectTool(tool: Tool): boolean {

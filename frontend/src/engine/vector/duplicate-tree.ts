@@ -108,6 +108,12 @@ function remark(spec: PathSpec, groupMap: ReadonlyMap<string, string>): PathSpec
     void _r;
     out = g ? { ...rest, repeatCopy: { repeat: g } } : rest;
   }
+  if (out.livePaintFace) {
+    const g = groupMap.get(out.livePaintFace.group);
+    const { livePaintFace: _l, ...rest } = out;
+    void _l;
+    out = g ? { ...rest, livePaintFace: { group: g } } : rest;
+  }
   return out;
 }
 
