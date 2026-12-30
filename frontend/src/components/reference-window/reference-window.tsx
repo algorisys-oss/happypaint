@@ -24,6 +24,7 @@ import { applyPanelDrop, FLOAT_RESIZE, floatHome, panelDropPreview, registerFloa
 registerFloatPositioner('reference', (p) => setReferencePos(p));
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatZ } from '../../state/float-stack';
 import './reference-window.css';
 
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
@@ -333,6 +334,7 @@ const ReferenceWindow: Component = () => {
       style={{
         left: `${referenceState.pos.x}px`,
         top: `${referenceState.pos.y}px`,
+        'z-index': floatZ('reference'),
         width: `${referenceState.size.w}px`,
         height: `${referenceState.size.h}px`,
       }}

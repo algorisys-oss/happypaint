@@ -149,6 +149,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Alt + B', 'Brush settings panel show/hide'],
       ['Alt + R', 'Reference window — import an image, pan/zoom, click to eyedrop its colours'],
       ['Drag a panel’s title bar', 'Tears it off; drop it on the left or right edge to dock it there'],
+      ['Tap or click a floating panel', 'Brings it to the front, over the other floating panels and the tool dock (pen, finger or mouse, anywhere on it). The order is remembered'],
+      ['Fold a floating panel (its chevron, or double-click the title)', 'It shrinks to a small chip with its icon and name. Tap the chip to open it again where it was; drag the chip to move it. A folded group shows the open panel’s name and +N for the others'],
       ['Drop it on a docked panel’s header', 'The two share one tab strip (Photoshop) — or press Tabs at the foot of the dock'],
       ['Drag a tab out', 'Tears that panel off again; the strip becomes a plain title bar at one panel'],
       ['Drag a floating panel’s edge or corner', 'Resizes it, and the size is remembered. The Color panel resizes in width and its picker grows to fill it; View ▸ Reset panel layout clears every size'],

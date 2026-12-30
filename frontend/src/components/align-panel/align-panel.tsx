@@ -52,6 +52,7 @@ import {
   type AlignMode,
 } from '../../utils/layer-align';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatZ } from '../../state/float-stack';
 import { RefPointPicker, TRANSFORM_FIELDS, TransformFieldInput, transformFieldsBusy } from '../transform-fields/transform-fields';
 import './align-panel.css';
 
@@ -442,7 +443,7 @@ const AlignPanel: Component = () => (
     class="align-panel"
     data-float-panel="align"
     classList={{ ...floatCollapsedClass('align', true), ...floatDropClass('align') }}
-    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('align') }}
+    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('align'), 'z-index': floatZ('align') }}
     role="dialog"
     aria-label="Transform and align"
   >

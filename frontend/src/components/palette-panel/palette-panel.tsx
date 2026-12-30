@@ -39,6 +39,7 @@ import {
 } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatZ } from '../../state/float-stack';
 import { askConfirm } from '../ask-dialog/ask';
 import { fallbackNote, saveRendered } from '../../storage/save-file';
 import './palette-panel.css';
@@ -416,7 +417,7 @@ const PalettePanel: Component = () => (
     class="palette-panel"
     data-float-panel="palettes"
     classList={{ ...floatCollapsedClass('palettes', true), ...floatDropClass('palettes') }}
-    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('palettes') }}
+    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('palettes'), 'z-index': floatZ('palettes') }}
     role="dialog"
     aria-label="Palettes"
   >

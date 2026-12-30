@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.271.4',
+    date: '2026-12-30',
+    title: 'Panels come to the front',
+    items: [
+      'Tap or click a floating panel and it comes to the front, over the other panels and the tool dock. The order is remembered.',
+      'A folded floating panel is now a small chip with its icon and name. Tap it to open the panel again, or drag it to move it.',
+    ],
+  },
+  {
     version: '0.271.3',
     date: '2026-12-30',
     title: 'White paint that covers',

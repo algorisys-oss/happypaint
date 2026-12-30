@@ -17,6 +17,7 @@ import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
 import { encodeHappyBrush } from '../../storage/happybrush';
 import type { BrushSettings } from '../../engine/brush/brush-presets';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatZ } from '../../state/float-stack';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -692,7 +693,7 @@ const BrushLibrary: Component = () => {
             data-float-panel="library"
             classList={{ ...floatCollapsedClass('library', true), ...floatDropClass('library') }}
             ref={setLibEl}
-            style={{ left: `${panelFloat('library')!.x}px`, top: `${panelFloat('library')!.y}px`, ...panelSizeStyle('library') }}
+            style={{ left: `${panelFloat('library')!.x}px`, top: `${panelFloat('library')!.y}px`, ...panelSizeStyle('library'), 'z-index': floatZ('library') }}
           >
             <div class="brush-lib__scroll">
               <BrushLibraryBody />

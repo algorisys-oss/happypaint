@@ -142,6 +142,7 @@ import { noteRouteProgress, noteRouteStep } from '../utils/route-progress';
 import { mapPool } from '../utils/map-pool';
 import { registerStoredBrushAssets } from '../storage/brush-assets';
 import { layerTexts, loadTextFonts, registerDrawingFonts, renameLayerFonts } from '../state/drawing-fonts';
+import { installFloatStack } from '../state/float-stack';
 
 /** Layers decoded in parallel when a drawing opens (see mapPool). */
 const LAYER_DECODE_CONCURRENCY = 2;
@@ -611,6 +612,7 @@ const Editor: Component = () => {
     toggleHistoryPanel(panelOpenSaved('history'));
   };
   onMount(() => {
+    installFloatStack(); // a touched floating window comes to the front (v0.271.4)
     applyPanelOpenState();
     registerPanelOpenApplier(applyPanelOpenState);
     const stopWorkspace = initWorkspace();

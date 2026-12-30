@@ -116,6 +116,7 @@ import {
 import { setPathMenuAt } from '../../state/path-ops-store';
 import { clipboardNode, copyLayer, pasteClipboard, pasteImageFromSystem, pasteSource } from '../../state/clipboard-store';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatZ } from '../../state/float-stack';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -1726,7 +1727,7 @@ const LayerPanel: Component = () => {
       class="layer-panel"
       data-float-panel="layers"
       classList={{ 'layer-panel--float': !!floating(), ...floatCollapsedClass('layers', !!floating()), ...floatDropClass('layers') }}
-      style={floating() ? { left: `${floating()!.x}px`, top: `${floating()!.y}px`, ...panelSizeStyle('layers') } : undefined}
+      style={floating() ? { left: `${floating()!.x}px`, top: `${floating()!.y}px`, ...panelSizeStyle('layers'), 'z-index': floatZ('layers') } : undefined}
       aria-label="Layers"
     >
       <header

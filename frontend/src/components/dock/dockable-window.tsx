@@ -15,6 +15,7 @@ import {
 } from '../../state/dock-store';
 import { FloatResizeHandles } from './float-resize-handles';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from './float-collapse';
+import { floatZ } from '../../state/float-stack';
 import './dockable-window.css';
 
 /**
@@ -113,7 +114,7 @@ export function createDockableWindow(opts: {
       class="dock-window"
       data-float-panel={opts.id}
       classList={{ ...floatCollapsedClass(opts.id, true), ...floatDropClass(opts.id) }}
-      style={{ left: `${pos().x}px`, top: `${pos().y}px`, ...panelSizeStyle(opts.id) }}
+      style={{ left: `${pos().x}px`, top: `${pos().y}px`, ...panelSizeStyle(opts.id), 'z-index': floatZ(opts.id) }}
       role="dialog"
       aria-label={opts.label}
     >

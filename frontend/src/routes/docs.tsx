@@ -367,8 +367,15 @@ const Docs: Component = () => {
               title collapses it to a slim strip (click the strip to expand),
               and its space flows to the other panels. A{' '}
               <strong>floating</strong> panel folds the same way: its chevron
-              (or a double-click on its title bar) shrinks it to just the title,
-              where you left it, and the same again opens it at its old size. A docked brush library
+              (or a double-click on its title bar) shrinks it to a small{' '}
+              <strong>chip</strong> with its icon and name, where you left it.
+              Tap the chip to open the panel again at its old size, or drag the
+              chip to move it; on a tablet the chip is a full-size touch target.{' '}
+              <strong>The panel you touch comes to the front:</strong> a tap or
+              click anywhere on a floating panel (its title, a button, a slider)
+              puts it above the other floating panels and the tool dock, the way
+              Photoshop and Krita do. Menus, flyouts and dialogs still open above
+              every panel, and the order is remembered next time. A docked brush library
               stays open
               while you paint — pick brushes without reopening it. Layout
               persists across sessions;{' '}
@@ -458,7 +465,8 @@ const Docs: Component = () => {
               left the group dissolves and that panel stays where the group
               was. A panel's own dock button (◫ on Brush and Brushes) also
               takes it out of the group, back to the toolbar. Drag the strip's empty space to move the whole window; its
-              chevron (or a double-click on the strip) folds it to the strip,
+              chevron (or a double-click on the strip) folds it to one chip
+              showing the open panel's name and +N for the others,
               and its ✕ closes every panel in it. A closed tab keeps its place:
               open that panel again and it comes back in the group. Groups are
               remembered between sessions. Only real floating windows join —

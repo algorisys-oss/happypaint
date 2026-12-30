@@ -20,6 +20,8 @@ import { activeGroupTab } from '../../state/float-groups';
 import { CLOSE_PANEL, DockedPanelBody, isPanelOpen, PANEL_LABEL, tabTearOff } from './panel-registry';
 import { FloatResizeHandles } from './float-resize-handles';
 import './float-group-window.css';
+import { floatZ } from '../../state/float-stack';
+import { FloatChip } from './float-collapse';
 
 /**
  * FloatGroupWindow — floating panels docked into each other (artist feedback
@@ -87,6 +89,7 @@ const FloatGroupWindow: Component<{ gid: string }> = (props) => {
           top: `${g()!.y}px`,
           width: g()!.w !== undefined ? `${g()!.w}px` : undefined,
           height: !collapsed() && g()!.h !== undefined ? `${g()!.h}px` : undefined,
+          'z-index': floatZ(`group:${props.gid}`),
         }}
         role="dialog"
         aria-label={`Panel group: ${openIds().map((id) => PANEL_LABEL[id]).join(', ')}`}
@@ -103,6 +106,11 @@ const FloatGroupWindow: Component<{ gid: string }> = (props) => {
             toggleGroupCollapsed(props.gid);
           }}
         >
+          {/* Folded (v0.271.4): only a chip — the active panel's icon and
+              name, and how many more panels the group holds. */}
+          <Show when={collapsed() && active()}>
+            {(id) => <FloatChip id={id()} extra={openIds().length - 1} onToggle={() => toggleGroupCollapsed(props.gid)} />}
+          </Show>
           <For each={openIds()}>
             {(id) => (
               <div

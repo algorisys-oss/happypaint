@@ -1,4 +1,6 @@
-import type { Component } from 'solid-js';
+import { Show, type Component } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
+import { PANEL_ICON, PANEL_LABEL } from './panel-meta';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
 import Pin from 'lucide-solid/icons/pin';
@@ -13,6 +15,7 @@ import { floatDropPreview, isFloatCollapsed, isPanelPinned, toggleFloatCollapsed
  * resize grips, so no panel needs its own collapsed layout.
  */
 export const FloatCollapseButton: Component<{ id: DockPanelId; size?: number; class?: string }> = (props) => (
+  <Show when={!isFloatCollapsed(props.id)} fallback={<FloatChip id={props.id} />}>
   <button
     class={`${props.class ?? 'button button--icon'} panel-title__collapse`}
     data-tip={isFloatCollapsed(props.id) ? 'Expand panel' : 'Collapse to title (double-click the title)'}
@@ -22,7 +25,56 @@ export const FloatCollapseButton: Component<{ id: DockPanelId; size?: number; cl
   >
     {isFloatCollapsed(props.id) ? <ChevronRight size={props.size ?? 14} /> : <ChevronDown size={props.size ?? 14} />}
   </button>
+  </Show>
 );
+
+/** Movement (px) past which a press on a chip is a drag, not a tap. */
+const CHIP_TAP_SLOP = 6;
+
+/**
+ * A folded floating window shows only a chip: its icon and name (v0.271.4,
+ * Shriraj's feedback — the full title strip was as wide as the panel). One CSS
+ * rule (`.panel-float--collapsed .panel-title`) hides every other part of the
+ * title, so no panel needs its own folded layout. Tap the chip to unfold;
+ * drag it to move the panel: it is not a <button>, so the title's drag
+ * (`float-drag.ts`, which ignores buttons) still takes the press, and a press
+ * that moved is not a tap. `onToggle` is for a group (`label`, `extra`).
+ */
+export const FloatChip: Component<{ id: DockPanelId; label?: string; extra?: number; onToggle?: () => void }> = (props) => {
+  let at: { x: number; y: number } | null = null;
+  const toggle = () => (props.onToggle ? props.onToggle() : toggleFloatCollapsed(props.id));
+  const name = () => props.label ?? PANEL_LABEL[props.id];
+  return (
+    <span
+      class="float-chip"
+      role="button"
+      tabindex={0}
+      data-testid={`float-chip-${props.id}`}
+      data-tip="Tap to unfold · drag to move"
+      aria-label={`Unfold ${name()}`}
+      aria-expanded={false}
+      onPointerDown={(e) => (at = { x: e.clientX, y: e.clientY })}
+      onClick={(e) => {
+        // A keyboard click has no pointerdown before it: always a tap.
+        const moved = at !== null && Math.hypot(e.clientX - at.x, e.clientY - at.y) > CHIP_TAP_SLOP;
+        at = null;
+        if (!moved) toggle();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggle();
+        }
+      }}
+    >
+      <Dynamic component={PANEL_ICON[props.id]} size={15} />
+      <span class="float-chip__name">{name()}</span>
+      <Show when={(props.extra ?? 0) > 0}>
+        <span class="float-chip__extra">+{props.extra}</span>
+      </Show>
+    </span>
+  );
+};
 
 /**
  * Pin a panel where it is (v0.241.12, tester request): while pinned it cannot

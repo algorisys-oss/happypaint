@@ -32,18 +32,7 @@ import { colorState, togglePicker } from '../../state/color-store';
  * panel id is a compile error here until it is wired.
  */
 
-export const PANEL_LABEL: Record<DockPanelId, string> = {
-  layers: 'Layers',
-  brush: 'Brush',
-  library: 'Brushes',
-  reference: 'Reference',
-  color: 'Color',
-  palettes: 'Palettes',
-  align: 'Transform & Align',
-  properties: 'Properties',
-  navigator: 'Navigator',
-  history: 'Undo History',
-};
+export { PANEL_LABEL } from './panel-meta';
 
 /** Each panel's own tear-off drag, so a tab drags exactly like its title bar. */
 export const PANEL_DRAG: Record<DockPanelId, { begin: (e: PointerEvent) => void }> = {

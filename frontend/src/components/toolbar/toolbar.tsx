@@ -351,6 +351,7 @@ import {
 import { setPathMenuAt } from '../../state/path-ops-store';
 import { setShapeMenuAt } from '../../state/shape-ops-store';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatZ } from '../../state/float-stack';
 import { applyPanelDrop, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide, floatHome, registerFloatPositioner } from '../../state/dock-store';
 import { rendersOwnWindow } from '../../state/panel-host';
 import { gradientTarget } from '../../state/gradient-target';
@@ -2115,7 +2116,10 @@ const Toolbar: Component<{
         // position the user dragged to is theirs and stays where it is.
         'toolbar--clear-rulers': guidesState.rulers && !tb().pos && !railSide() && !isCompact(),
       }}
-      style={railSide() ? (tb().cols ? { '--tb-cols': String(tb().cols) } : {}) : tbStyle()}
+      // Over the canvas (not an edge rail, not the compact layout), the tool
+      // dock is one of the floating windows a tap brings to the front (v0.271.4).
+      data-float-tools={railSide() || isCompact() ? undefined : ''}
+      style={railSide() ? (tb().cols ? { '--tb-cols': String(tb().cols) } : {}) : isCompact() ? tbStyle() : { ...tbStyle(), 'z-index': floatZ('tools') }}
     >
       <div class="toolbar__dock">
         <div
@@ -4238,7 +4242,7 @@ const Toolbar: Component<{
             classList={{ 'toolbar__color-popover--float': !!colorState.pickerPos, ...floatCollapsedClass('color', colorFloating()), ...floatDropClass('color') }}
             style={
               colorState.pickerPos
-                ? { left: `${colorState.pickerPos.x}px`, top: `${colorState.pickerPos.y}px`, ...panelSizeStyle('color') }
+                ? { left: `${colorState.pickerPos.x}px`, top: `${colorState.pickerPos.y}px`, ...panelSizeStyle('color'), 'z-index': floatZ('color') }
                 : anchoredBelow(colorAnchor)
             }
           >
@@ -4309,7 +4313,7 @@ const Toolbar: Component<{
             classList={{ 'brush-panel--float': brushFloating(), ...floatCollapsedClass('brush', brushFloating()), ...floatDropClass('brush') }}
             style={
               panelFloat('brush') && !isCompact()
-                ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px`, ...panelSizeStyle('brush') }
+                ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px`, ...panelSizeStyle('brush'), 'z-index': floatZ('brush') }
                 : anchoredBelow(brushAnchor)
             }
           >

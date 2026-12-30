@@ -16,6 +16,7 @@ import {
 import { isCompact, isPhone, togglePropertiesPanel } from '../../state/ui-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatZ } from '../../state/float-stack';
 import { AdjustmentEditor } from './adjustment-editor';
 import { LayerLookEditor } from './layer-look-editor';
 import { activeVectorSel, VectorProperties } from './vector-properties';
@@ -168,7 +169,7 @@ const PropertiesPanel: Component = () => (
     class="properties-panel"
     data-float-panel="properties"
     classList={{ 'properties-panel--tablet-default': tabletDefault(), ...floatCollapsedClass('properties', true), ...floatDropClass('properties') }}
-    style={{ ...(tabletDefault() ? {} : { left: `${panelPos().x}px`, top: `${panelPos().y}px` }), ...panelSizeStyle('properties') }}
+    style={{ ...(tabletDefault() ? {} : { left: `${panelPos().x}px`, top: `${panelPos().y}px` }), ...panelSizeStyle('properties'), 'z-index': floatZ('properties') }}
     role="dialog"
     aria-label="Properties"
   >
