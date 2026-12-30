@@ -24,6 +24,7 @@
 
 import type { Rgb } from './color';
 import { SPECTRAL_GLSL, spectralMix } from './pigment-spectral';
+import { pigmentWhiteStrength } from './pigment-model';
 
 export const SPECTRAL_BINS = 9;
 
@@ -436,7 +437,7 @@ ${SPECTRAL_GLSL}
 // about the drawing's model mixes the way every drawing did before.
 uniform float u_pigModel;
 vec3 pigmentMix(vec3 a, vec3 b, float t) {
-  return u_pigModel > 1.5 ? spectralMix(a, b, t) : pigmentMix1(a, b, t);
+  return u_pigModel > 2.5 ? spectralMix(a, b, t, 4.0) : u_pigModel > 1.5 ? spectralMix(a, b, t, 0.0) : pigmentMix1(a, b, t);
 }
 `;
 
@@ -451,10 +452,10 @@ export function usePigmentModel(gl: WebGL2RenderingContext, program: WebGLProgra
     loc = gl.getUniformLocation(program, 'u_pigModel');
     pigModelLoc.set(program, loc);
   }
-  if (loc) gl.uniform1f(loc, model === 2 ? 2 : 1);
+  if (loc) gl.uniform1f(loc, model === 2 || model === 3 ? model : 1);
 }
 
 /** CPU mix with the drawing's model (1 = the original basis, 2 = spectral). */
 export function pigmentMixModel(a: Rgb, b: Rgb, t: number, model: number | undefined): Rgb {
-  return model === 2 ? spectralMix(a, b, t) : pigmentMix(a, b, t);
+  return model === 2 || model === 3 ? spectralMix(a, b, t, pigmentWhiteStrength(model)) : pigmentMix(a, b, t);
 }

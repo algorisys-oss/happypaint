@@ -1,4 +1,4 @@
-import { CURRENT_PIGMENT_MODEL, pigmentModelOf } from '../../engine/color/pigment-model';
+import { CURRENT_PIGMENT_MODEL, pigmentModelOf, storedPigmentModel } from '../../engine/color/pigment-model';
 import { bindPigmentModel } from '../../state/pigment-mixing';
 import { drawingSounds } from '../../audio/drawing-sounds';
 import { hideTextHint, textHintShown, textHintWords } from '../../state/text-hint';
@@ -2171,7 +2171,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               depth: ownMeta.depth,
               colorSpace: ownMeta.colorSpace,
               wetModel: ownMeta.wetModel,
-              pigmentModel: ownMeta.pigmentModel === 2 ? 2 : undefined,
+              pigmentModel: storedPigmentModel(ownMeta.pigmentModel),
               updatedAt: Date.now(),
               thumbnail,
             },
@@ -2770,7 +2770,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             colorSpace: ownMeta.colorSpace,
             paper: ownMeta.paper,
             wetModel: ownMeta.wetModel,
-            pigmentModel: ownMeta.pigmentModel === 2 ? 2 : undefined,
+            pigmentModel: storedPigmentModel(ownMeta.pigmentModel),
             animation: animationMetaForSave(),
             guides: guidesForSave(),
             savedSelections: engine.savedSelectionsForSave(),
@@ -3187,7 +3187,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             colorSpace: ownMeta.colorSpace,
             paper: ownMeta.paper,
             wetModel: ownMeta.wetModel,
-            pigmentModel: ownMeta.pigmentModel === 2 ? 2 : undefined,
+            pigmentModel: storedPigmentModel(ownMeta.pigmentModel),
             updatedAt: Date.now(),
             thumbnail,
             animation: animationMetaForSave(),

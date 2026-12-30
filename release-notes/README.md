@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.271.3](0.271.3.md) — white and pale paint cover dark paint (pigment model 3)
 - [0.271.2](0.271.2.md) — gallery search; layer names no longer repeat; Flat Brush covers paint
 - [0.271.1](0.271.1.md) — export a whole book as PDF, comic (CBZ) or PNG images; book covers, rename and delete in the gallery
 - [0.271.0](0.271.0.md) — 3D Extrude and Revolve: flat shapes become live shaded solids you turn by dragging

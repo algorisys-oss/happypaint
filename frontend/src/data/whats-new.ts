@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.271.3',
+    date: '2026-12-30',
+    title: 'White paint that covers',
+    items: [
+      'New drawings use Spectral, covering: white and pale paint cover dark paint about as well as the Classic model did, while olive, green, orange and the other Spectral mixes stay the same.',
+      'Switch any drawing in Document properties ▸ Pigment mixing. Drawings you already made keep the mixing they had.',
+    ],
+  },
+  {
     version: '0.271.2',
     date: '2026-12-30',
     title: 'Search your drawings',

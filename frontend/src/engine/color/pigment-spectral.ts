@@ -77,12 +77,18 @@ function luminance(R: readonly number[]): number {
 }
 
 /** Subtractive mix of two sRGB colours, model 2. `t` is b's share (GLSL `mix`). */
-export function spectralMix(a: Rgb, b: Rgb, t: number): Rgb {
+/**
+ * `white` (model 3, v0.271.3): extra hiding power for whitish paint — each
+ * paint's weight is × (1 + white · w²), w = min of its linear channels. 0 is
+ * model 2 exactly.
+ */
+export function spectralMix(a: Rgb, b: Rgb, t: number, white = 0): Rgb {
   const tt = t < 0 ? 0 : t > 1 ? 1 : t;
   const la = [s2l(a[0]), s2l(a[1]), s2l(a[2])];
   const lb = [s2l(b[0]), s2l(b[1]), s2l(b[2])];
   const Ra = reflectance(la), Rb = reflectance(lb);
-  const ca = (1 - tt) * luminance(Ra), cb = tt * luminance(Rb);
+  const wa = Math.min(la[0], la[1], la[2]), wb = Math.min(lb[0], lb[1], lb[2]);
+  const ca = (1 - tt) * luminance(Ra) * (1 + white * wa * wa), cb = tt * luminance(Rb) * (1 + white * wb * wb);
   const ct = ca + cb;
   const Rm: number[] = new Array(N);
   for (let i = 0; i < N; i++) {
@@ -129,7 +135,7 @@ float spx_R(int i, float w, vec3 cmy, vec3 rgb) {
     + rgb.x * SPB_R[i] + rgb.y * SPB_G[i] + rgb.z * SPB_B[i];
   return clamp(v, ${g(R_MIN)}, 1.0);
 }
-vec3 spectralMix(vec3 a, vec3 b, float t) {
+vec3 spectralMix(vec3 a, vec3 b, float t, float white) {
   t = clamp(t, 0.0, 1.0);
   vec3 la = spx_s2l(a), lb = spx_s2l(b);
   float wa, wb; vec3 cmyA, rgbA, cmyB, rgbB;
@@ -145,8 +151,8 @@ vec3 spectralMix(vec3 a, vec3 b, float t) {
     xa += cmf * Ra[i];
     xb += cmf * Rb[i];
   }
-  float ca = (1.0 - t) * max(xa.y, ${g(Y_MIN)});
-  float cb = t * max(xb.y, ${g(Y_MIN)});
+  float ca = (1.0 - t) * max(xa.y, ${g(Y_MIN)}) * (1.0 + white * wa * wa);
+  float cb = t * max(xb.y, ${g(Y_MIN)}) * (1.0 + white * wb * wb);
   float ct = ca + cb;
   vec3 xm = vec3(0.0);
   for (int i = 0; i < ${N}; i++) {

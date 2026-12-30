@@ -18,6 +18,7 @@ import { getDocumentSize } from '../../storage/document-db';
 import { pushEscape } from '../../utils/escape-stack';
 import { embedFontsOn, setEmbedFonts } from '../../state/drawing-fonts';
 import { pigmentModelBound, pigmentModelNow, setPigmentModel } from '../../state/pigment-mixing';
+import { pigmentModelOf } from '../../engine/color/pigment-model';
 
 /**
  * DocumentProperties — a read-only summary of the open document: name, pixel
@@ -215,10 +216,11 @@ const DocumentProperties: Component<{
                 <select
                   class="docprops__pigment"
                   aria-label="Pigment mixing model"
-                  data-tip="How wet paint, the mixer brushes and Pigment Glaze mix colours in this drawing. Spectral (new drawings since v0.257.0) gives olive from black and yellow, mid blues from navy and white, and clean oranges. Classic is the earlier model, which drawings made before keep. Changing it affects only paint you mix from now on."
+                  data-tip="How wet paint, the mixer brushes and Pigment Glaze mix colours in this drawing. Spectral gives olive from black and yellow, mid blues from navy and white, and clean oranges. Spectral, covering (new drawings since v0.271.3) is the same, but white and pale paint cover dark paint better. Classic is the earliest model. A drawing keeps the model it was made with. Changing it affects only paint you mix from now on."
                   value={String(pigmentModelNow())}
-                  onChange={(e) => setPigmentModel(e.currentTarget.value === '2' ? 2 : 1)}
+                  onChange={(e) => setPigmentModel(pigmentModelOf(Number(e.currentTarget.value)))}
                 >
+                  <option value="3">Spectral, covering</option>
                   <option value="2">Spectral</option>
                   <option value="1">Classic</option>
                 </select>
