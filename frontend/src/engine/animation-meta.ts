@@ -12,8 +12,11 @@
  *
  * So the field list lives here and the serializers spread it. Adding a field
  * means adding it once, and the test below it pins that both node kinds carry
- * the same set. No imports on purpose — it stays testable without a GL context.
+ * the same set. Its only import is the pure motion maths, so it stays testable
+ * without a GL context.
  */
+
+import { cloneMotion, type AnimMotion } from './anim/motion';
 
 export interface AnimNodeMeta {
   /** How many timeline columns this drawing covers (absent ⇒ 1). */
@@ -24,10 +27,12 @@ export interface AnimNodeMeta {
   animStart?: number;
   /** Shows under/over every frame instead of being one (flipbook documents). */
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (A1, engine/anim/motion.ts). */
+  animMotion?: AnimMotion;
 }
 
 /** Every animation field, in serialization order — the list to extend. */
-export const ANIM_META_FIELDS = ['holdFrames', 'animTrack', 'animStart', 'animRole'] as const;
+export const ANIM_META_FIELDS = ['holdFrames', 'animTrack', 'animStart', 'animRole', 'animMotion'] as const;
 
 /**
  * Pick the animation metadata off a node, for a serializer to spread into its
@@ -44,5 +49,9 @@ export function animMetaOf(node: Partial<AnimNodeMeta>): AnimNodeMeta {
   if (node.animTrack !== undefined) out.animTrack = node.animTrack;
   if (node.animStart !== undefined) out.animStart = node.animStart;
   if (node.animRole !== undefined) out.animRole = node.animRole;
+  // A deep copy, unlike the scalars above: the key arrays would otherwise be
+  // shared between the engine, the store's reconcile and history entries.
+  const motion = cloneMotion(node.animMotion);
+  if (motion) out.animMotion = motion;
   return out;
 }

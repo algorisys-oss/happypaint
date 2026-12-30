@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.272.0',
+    date: '2026-12-30',
+    title: 'Motion keys for animation',
+    items: [
+      'Move, turn, scale or fade a whole track over time without redrawing it: open Motion (◇) in the animation bar, set a value at one frame, change it at another, and the drawing travels between the keys.',
+      'Each key has an ease (linear, ease in and out, ease in, ease out, or hold), and rotation and scale turn about a pivot you set.',
+      'Diamonds on the track rows show where the keys are; every key edit is one Undo step, and Clear motion puts the drawing back exactly where it was drawn.',
+      'Drawing on a frame where the track has moved still lands under your pen. Playback, scrubbing and every export use the same motion.',
+    ],
+  },
+  {
     version: '0.271.4',
     date: '2026-12-30',
     title: 'Panels come to the front',

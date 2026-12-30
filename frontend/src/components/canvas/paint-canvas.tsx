@@ -1691,7 +1691,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       markDirty();
     };
-    registerFrameRenderer((p) => engine.renderAnimationFrame(p.soloIds, p.alwaysIds, p.sheets));
+    registerFrameRenderer((p) => engine.renderAnimationFrame(p.soloIds, p.alwaysIds, p.sheets, p.motion));
     // Guides are undoable through the same stack as everything else (see
     // PaintEngine.pushExternalHistory) — an accidental nudge should answer to
     // Ctrl+Z like any other edit.
@@ -2531,6 +2531,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       setNodeAnimMeta: (id, meta) => {
         engine.setNodeAnimMeta(id, meta);
+        markDirty();
+      },
+      setNodeMotion: (id, motion) => {
+        engine.setNodeMotion(id, motion);
+        markDirty();
+      },
+      commitNodeMotion: (id, before, after, label) => {
+        engine.commitNodeMotion(id, before, after, label);
         markDirty();
       },
       toggleInheritAlpha: (id) => engine.toggleInheritAlpha(id),
@@ -3851,6 +3859,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         soloIds: p.soloIds,
         alwaysIds: p.alwaysIds,
         sheets: p.sheets,
+        motion: p.motion,
         ghosts: onionGhosts(),
         ghostsInFront: animationState.settings.onionFront,
       });

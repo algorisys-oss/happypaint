@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.272.0](0.272.0.md) — motion keys for animation: move, turn, scale and fade a track over time
 - [0.271.4](0.271.4.md) — the panel you touch comes to the front; folded panels are chips
 - [0.271.3](0.271.3.md) — white and pale paint cover dark paint (pigment model 3)
 - [0.271.2](0.271.2.md) — gallery search; layer names no longer repeat; Flat Brush covers paint

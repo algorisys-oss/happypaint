@@ -1,4 +1,5 @@
 import { lookMetaOf } from '../engine/look-meta';
+import type { AnimMotion } from '../engine/anim/motion';
 import type { VectorMaskSpec } from '../engine/vector-mask';
 import type { BlendIf, Knockout } from '../engine/look-meta';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
@@ -241,6 +242,8 @@ interface ManifestNode {
   animTrack?: boolean;
   animStart?: number;
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (animation A1, engine/anim/motion.ts). */
+  animMotion?: AnimMotion;
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
   /** Layer pixels; absent for groups and empty layers. */
@@ -386,6 +389,8 @@ export interface DecodedNode {
   animTrack?: boolean;
   animStart?: number;
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (animation A1, engine/anim/motion.ts). */
+  animMotion?: AnimMotion;
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
   png?: Blob;

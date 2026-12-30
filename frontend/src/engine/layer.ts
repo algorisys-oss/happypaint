@@ -1,3 +1,4 @@
+import type { AnimMotion } from './anim/motion';
 import { gpuProfile } from './renderer/gpu-profile';
 import { attachSurfaces, colorSurface, maskSurface, sparseLayers } from './layer-surface';
 import type { VectorMaskSpec } from './vector-mask';
@@ -113,6 +114,8 @@ export interface Layer {
   animStart?: number;
   /** Animation Assist: drawn under/over EVERY frame instead of being one. */
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (animation A1). */
+  animMotion?: AnimMotion;
   kind: 'layer';
   id: string;
   name: string;
@@ -255,6 +258,8 @@ export interface LayerGroup {
   animStart?: number;
   /** Animation Assist: drawn under/over EVERY frame instead of being one. */
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (animation A1). */
+  animMotion?: AnimMotion;
   kind: 'group';
   id: string;
   name: string;

@@ -671,3 +671,168 @@
   background:
     conic-gradient(#bbb 0 25%, #fff 0 50%, #bbb 0 75%, #fff 0) 0 0 / 10px 10px;
 }
+
+/* ── Motion keyframes (animation A1) ── */
+.anim-bar__key {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  transform: rotate(45deg);
+  background: var(--accent);
+  border: 1px solid var(--bg-elevated);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.anim-bar__motion-wrap {
+  position: relative;
+}
+
+.anim-motion {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(330px, calc(100vw - 16px));
+  max-height: min(70vh, 460px);
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: 12px;
+}
+
+.anim-motion__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.anim-motion__title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anim-motion__count {
+  color: var(--fg-muted);
+  flex: none;
+}
+
+.anim-motion__keys {
+  display: flex;
+  gap: 4px;
+}
+
+.anim-motion__key-btn {
+  flex: 1;
+  justify-content: center;
+}
+
+.anim-motion__key-btn.is-keyed,
+.anim-motion__diamond.is-keyed {
+  color: var(--accent);
+}
+
+.anim-motion__key-btn.is-keyed svg,
+.anim-motion__diamond.is-keyed svg {
+  fill: currentColor;
+}
+
+.anim-motion__row {
+  display: grid;
+  grid-template-columns: 26px 58px 1fr 58px 18px;
+  align-items: center;
+  gap: 4px;
+}
+
+.anim-motion__pivot {
+  grid-template-columns: 84px 1fr 1fr auto;
+}
+
+.anim-motion__diamond {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.anim-motion__diamond:hover {
+  border-color: var(--border);
+}
+
+.anim-motion__label {
+  color: var(--fg-muted);
+}
+
+.anim-motion__slider {
+  width: 100%;
+  min-width: 0;
+}
+
+.anim-motion__num {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  font: inherit;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.anim-motion__unit {
+  color: var(--fg-muted);
+}
+
+.anim-motion__ease {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--fg-muted);
+}
+
+.anim-motion__ease select {
+  font: inherit;
+  max-width: 190px;
+}
+
+/* Touch: every control at least 44 px tall (tablet rule). */
+@media (pointer: coarse) {
+  .anim-motion__diamond,
+  .anim-motion .anim-bar__ops-btn,
+  .anim-motion__num,
+  .anim-motion__ease select {
+    min-height: 44px;
+  }
+  .anim-motion__row {
+    grid-template-columns: 44px 58px 1fr 64px 18px;
+  }
+  .anim-motion__row.anim-motion__pivot {
+    grid-template-columns: 64px 1fr 1fr auto;
+  }
+  .anim-motion__diamond {
+    width: 44px;
+  }
+  .anim-motion__slider {
+    min-height: 44px;
+  }
+}

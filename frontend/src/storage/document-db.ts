@@ -1,4 +1,5 @@
 import { APP_VERSION } from '../utils/app-version';
+import type { AnimMotion } from '../engine/anim/motion';
 import type { VectorMaskSpec } from '../engine/vector-mask';
 import type { BlendIf, Knockout } from '../engine/look-meta';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
@@ -63,6 +64,8 @@ export interface StoredNode {
   animTrack?: boolean;
   animStart?: number;
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (animation A1, engine/anim/motion.ts). */
+  animMotion?: AnimMotion;
   /** Inherit-alpha flag (paint layers) — clip to the composite below. */
   inheritAlpha?: boolean;
   /** @deprecated pre-v0.134.4 full-canvas layer PNG; new saves write `tiles`. */

@@ -1,4 +1,5 @@
 import { blendIfIsOff, FULL_RANGE, type BlendIf } from './look-meta';
+import type { MotionAt } from './anim/motion';
 import { rasterizeVectorMask, transformVectorMask, vectorMaskActive, type VectorMaskSpec } from './vector-mask';
 import type { AdjustCtx, AdjustmentRenderer } from './adjustments/adjustment-renderer';
 import type { PaintDocument } from './document';
@@ -804,7 +805,13 @@ export class Compositor {
     /** Exposure sheet: the one child each TRACK group shows at this column
      *  (docs/animation-tracks-spec.md). Absent group ⇒ composite it whole. */
     sheets: Map<string, string>;
+    /** Keyframed motion (A1, engine/anim/motion.ts): how each top-level node
+     *  is moved at this moment. Absent ⇒ drawn in place. */
+    motion?: Map<string, MotionAt>;
   } | null = null;
+  /** Two document-sized scratches for a moved node: its picture as drawn,
+   *  then that picture moved. Allocated while something moves. */
+  private motionScratch: Array<{ tex: WebGLTexture; fbo: WebGLFramebuffer }> = [];
   /** Current animation pass (set by compositeDoc): which top-level nodes may
    *  draw, and the ghost styles for the onion pass. */
   private animPass: {
@@ -1584,6 +1591,7 @@ export class Compositor {
     };
     for (const t of Object.values(this.scratch)) t.release(); // reallocated on next use, at the new size
     this.freeGroupScratch();
+    this.freeMotionScratch();
     free(this.stageTexture, this.stageFramebuffer);
     this.stageKey = null;
     free(this.reliefTexture, this.reliefFramebuffer);
@@ -1736,6 +1744,9 @@ export class Compositor {
    * exactly as before. Widen this as more passes learn the region.
    */
   regionEligible(doc: PaintDocument, _stroke?: ActiveStrokeState): boolean {
+    // Keyframed motion moves a node's whole picture in document space; the
+    // region stage holds only part of the document, so it stays off then.
+    if (this.animPreview?.motion?.size) return false;
     // Animation preview (pegs in document px via docPxFor), impasto heights
     // and metallic (the relief pass), manga panels (a document-sized mask),
     // smart filters and feathered / vector masks (built at document size)
@@ -2805,6 +2816,15 @@ export class Compositor {
         const gm = ghost.peg ? this.pegMatrix(target.matrix, ghost.peg, doc) : target.matrix;
         this.drawQuad(tex, gm, Math.min(1, ghOpacity));
         gl.uniform4f(this.uGhost, 0, 0, 0, 0);
+        continue;
+      }
+      // Keyframed motion (A1): draw the node and its clip family as usual
+      // into a scratch, then move that picture and blend it in place.
+      const mo = ap ? this.animPreview?.motion?.get(node.id) : undefined;
+      if (mo && target.fbo) {
+        const j = this.unitEnd(nodes, i);
+        this.drawMovedUnit(nodes, i, j, mo, target, doc, stroke);
+        i = j;
         continue;
       }
       if (isGroup(node)) {
@@ -4020,6 +4040,7 @@ export class Compositor {
 
   dispose(): void {
     const gl = this.gl;
+    this.freeMotionScratch();
     if (this.regionScratch) {
       gl.deleteTexture(this.regionScratch.tex);
       this.regionScratch = null;
@@ -4164,6 +4185,109 @@ export class Compositor {
     const m = base;
     const out = new Float32Array(9);
     // out = base ∘ M
+    out[0] = m[0] * a + m[3] * b;
+    out[1] = m[1] * a + m[4] * b;
+    out[2] = m[2] * a + m[5] * b;
+    out[3] = m[0] * cc + m[3] * d;
+    out[4] = m[1] * cc + m[4] * d;
+    out[5] = m[2] * cc + m[5] * d;
+    out[6] = m[0] * tx + m[3] * ty + m[6];
+    out[7] = m[1] * tx + m[4] * ty + m[7];
+    out[8] = m[2] * tx + m[5] * ty + m[8];
+    return out;
+  }
+
+  /** One past the last node of the unit starting at i: a group with the
+   *  layers clipped to it, or a base layer with its clip family. */
+  private unitEnd(nodes: LayerNode[], i: number): number {
+    const node = nodes[i];
+    let j = i + 1;
+    if (isGroup(node) || !node.clipped) {
+      while (j < nodes.length && !isGroup(nodes[j]) && (nodes[j] as Layer).clipped) j++;
+    }
+    return j;
+  }
+
+  private motionSlot(k: number, doc: Size): { tex: WebGLTexture; fbo: WebGLFramebuffer } {
+    while (this.motionScratch.length <= k) {
+      const tex = createTexture(this.gl, doc.width, doc.height);
+      this.motionScratch.push({ tex, fbo: createFramebuffer(this.gl, tex) });
+    }
+    return this.motionScratch[k];
+  }
+
+  /** Free the motion scratches (nothing moves, or the size changed). */
+  freeMotionScratch(): void {
+    for (const s of this.motionScratch) {
+      this.gl.deleteFramebuffer(s.fbo);
+      this.gl.deleteTexture(s.tex);
+    }
+    this.motionScratch = [];
+  }
+
+  /**
+   * Draw nodes[i, j) — one top-level unit — moved by keyframed motion. The
+   * unit composites exactly as it would in place (strokes, masks, styles,
+   * clip family, its own opacity), but into a clear scratch; that picture is
+   * then moved and blended onto the target with the unit's blend mode and
+   * the motion's opacity. Blending into a clear scratch first is what keeps
+   * the blend modes right: their shader reads the backdrop at the quad's own
+   * coordinates, which a moved quad would not match.
+   */
+  private drawMovedUnit(
+    nodes: LayerNode[],
+    i: number,
+    j: number,
+    mo: MotionAt,
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): void {
+    const node = nodes[i];
+    if (!node.visible || node.opacity <= 0 || mo.opacity <= 0) return;
+    if (isGroup(node) && node.children.length === 0) return;
+    if (this.motionScratch.length && this.motionScratchSize !== `${doc.width}x${doc.height}`) this.freeMotionScratch();
+    this.motionScratchSize = `${doc.width}x${doc.height}`;
+    const gl = this.gl;
+    const iso = this.motionSlot(0, doc);
+    const moved = this.motionSlot(1, doc);
+    for (const s of [iso, moved]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, s.fbo);
+      gl.viewport(0, 0, doc.width, doc.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    this.compositeNodes(nodes, { fbo: iso.fbo, matrix: target.matrix }, doc, false, stroke, i, j);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, moved.fbo);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.useProgram(this.program);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawQuad(iso.tex, this.motionMatrix(target.matrix, mo, doc), 1);
+    const mode = node.blendMode === 'pass-through' ? 'normal' : node.blendMode;
+    this.compositeResult(moved.tex, mode, mo.opacity, target, doc);
+  }
+  private motionScratchSize = '';
+
+  /**
+   * base ∘ M, where M moves the unit quad by keyframed motion: rotate and
+   * scale about the pivot, then translate, all in document px (so rotation
+   * stays circular on a non-square canvas). Display only.
+   */
+  private motionMatrix(base: Float32Array, mo: MotionAt, renderDoc: Size): Float32Array {
+    const { width: w, height: h } = this.docPxFor(renderDoc);
+    const c = Math.cos(mo.rot) * mo.scale;
+    const s = Math.sin(mo.rot) * mo.scale;
+    // In doc px: p' = R·S·(p − pivot) + pivot + d. In unit space u = p / size:
+    // u' = D⁻¹ · (that) · D with D = diag(w, h).
+    const a = c;
+    const b = (s * w) / h;
+    const cc = (-s * h) / w;
+    const d = c;
+    const tx = (mo.px + mo.dx - (c * mo.px - s * mo.py)) / w;
+    const ty = (mo.py + mo.dy - (s * mo.px + c * mo.py)) / h;
+    const m = base;
+    const out = new Float32Array(9);
     out[0] = m[0] * a + m[3] * b;
     out[1] = m[1] * a + m[4] * b;
     out[2] = m[2] * a + m[5] * b;

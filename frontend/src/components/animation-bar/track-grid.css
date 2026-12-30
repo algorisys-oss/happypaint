@@ -264,3 +264,19 @@
 .track-grid__cell {
   touch-action: none;
 }
+
+/* Motion keys (animation A1): a small diamond at the foot of a keyed column. */
+.track-grid__key {
+  grid-row: 1;
+  align-self: end;
+  justify-self: center;
+  width: 8px;
+  height: 8px;
+  margin-bottom: 2px;
+  transform: rotate(45deg);
+  background: var(--accent);
+  border: 1px solid var(--bg-elevated);
+  border-radius: 1px;
+  pointer-events: none;
+  z-index: 2;
+}

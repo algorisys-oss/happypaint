@@ -1,4 +1,5 @@
 import { requireFeature } from './features';
+import type { AnimMotion } from '../engine/anim/motion';
 import type { SmartFilter } from '../engine/layer';
 import type { LookPatch } from '../engine/paint-engine';
 import type { GlobalLight, LayerStyles } from '../engine/styles/layer-styles';
@@ -83,6 +84,10 @@ export interface DocumentHandler {
   setDocumentPaper(paper: { grainId: string; scale?: number; strength: number } | undefined): void;
   setDocumentDpi(dpi: number): void;
   setNodeAnimMeta(id: string, meta: NodeAnimMeta): void;
+  /** Keyframed motion (A1): live while a field is dragged, no history. */
+  setNodeMotion(id: string, motion: AnimMotion | null | undefined): void;
+  /** Apply `after` with one undo step back to `before`. */
+  commitNodeMotion(id: string, before: AnimMotion | null | undefined, after: AnimMotion | null | undefined, label?: string): void;
   toggleInheritAlpha(id: string): void;
   addMask(id: string): void;
   deleteMask(id: string): void;
@@ -380,6 +385,9 @@ export const setDocumentPaper = (paper: { grainId: string; scale?: number; stren
 export const setDocumentDpi = (dpi: number) => handler?.setDocumentDpi(dpi);
 export const setNodeAnimMeta = (id: string, meta: NodeAnimMeta) =>
   handler?.setNodeAnimMeta(id, meta);
+export const setNodeMotion: DocumentHandler['setNodeMotion'] = (id, motion) => handler?.setNodeMotion(id, motion);
+export const commitNodeMotion: DocumentHandler['commitNodeMotion'] = (id, before, after, label) =>
+  handler?.commitNodeMotion(id, before, after, label);
 export const toggleInheritAlpha = (id: string) => handler?.toggleInheritAlpha(id);
 export const addMask = (id: string) => handler?.addMask(id);
 export const deleteMask = (id: string) => handler?.deleteMask(id);

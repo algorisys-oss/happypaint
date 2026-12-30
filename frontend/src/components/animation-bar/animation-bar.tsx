@@ -1,4 +1,5 @@
 import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { keyTimes } from '../../engine/anim/motion';
 import Play from 'lucide-solid/icons/play';
 import Pause from 'lucide-solid/icons/pause';
 import SkipBack from 'lucide-solid/icons/skip-back';
@@ -16,6 +17,9 @@ import BetweenHorizontalStart from 'lucide-solid/icons/between-horizontal-start'
 import Copy from 'lucide-solid/icons/copy';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Flag from 'lucide-solid/icons/flag';
+import Diamond from 'lucide-solid/icons/diamond';
+import MotionPanel from './motion-panel';
+import { motionTarget } from '../../state/animation-motion';
 import {
   addFrameAfterCurrent,
   addInbetweens,
@@ -212,6 +216,9 @@ const Ruler: Component = () => {
                 />
               )}
             </Show>
+            <Show when={keyTimes(motionTarget()?.animMotion).includes(slot)}>
+              <span class="anim-bar__key" data-testid={`anim-key-${slot}`} aria-label={`Motion key at frame ${slot + 1}`} />
+            </Show>
           </span>
         )}
       </For>
@@ -253,6 +260,7 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
   const [durationOpen, setDurationOpen] = createSignal(false);
   const [splitOpen, setSplitOpen] = createSignal(false);
   const [markersOpen, setMarkersOpen] = createSignal(false);
+  const [motionOpen, setMotionOpen] = createSignal(false);
   let stripEl: HTMLDivElement | undefined;
 
   // Close the frame menu on outside presses.
@@ -264,9 +272,12 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
     if (!t.closest('.anim-bar__dur-wrap')) setDurationOpen(false);
     if (!t.closest('.anim-bar__split-wrap')) setSplitOpen(false);
     if (!t.closest('.anim-bar__markers-wrap')) setMarkersOpen(false);
+    // Motion stays up while you scrub, step frames or pick a track: those are
+    // how you get to the next pose. Only a press outside the bar closes it.
+    if (!t.closest('.anim-bar')) setMotionOpen(false);
   };
   createEffect(() => {
-    if (menuFor() || onionOpen() || exportOpen() || durationOpen() || splitOpen() || markersOpen()) {
+    if (menuFor() || onionOpen() || exportOpen() || durationOpen() || splitOpen() || markersOpen() || motionOpen()) {
       document.addEventListener('pointerdown', onOutside);
     } else document.removeEventListener('pointerdown', onOutside);
   });
@@ -740,6 +751,22 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
                 </ul>
               </Show>
             </div>
+          </Show>
+        </span>
+        <span class="anim-bar__motion-wrap">
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': motionOpen() || !!motionTarget()?.animMotion }}
+            data-tip="Motion: move, turn, scale or fade the track over time with keys"
+            aria-label="Motion keyframes"
+            aria-expanded={motionOpen()}
+            data-testid="anim-motion-toggle"
+            onClick={() => setMotionOpen(!motionOpen())}
+          >
+            <Diamond size={14} />
+          </button>
+          <Show when={motionOpen()}>
+            <MotionPanel />
           </Show>
         </span>
         <span class="anim-bar__onion-wrap">

@@ -23,6 +23,7 @@ import {
 import { flashNotice } from '../../state/ui-store';
 import { sheetAtColumn, tracksOf, type Track } from '../../state/animation-tracks';
 import { documentState, findLayerMeta, setActiveLayer } from '../../state/document-store';
+import { keyTimes } from '../../engine/anim/motion';
 import './track-grid.css';
 
 /**
@@ -292,6 +293,18 @@ const TrackGrid: Component = () => {
                 )}
               </For>
             </Show>
+            {/* Motion keys (A1): a diamond under each keyed column, drawn over
+                the cells but never in the way of a tap on them. */}
+            <For each={keyTimes(documentState.layers.find((n) => n.id === t.id)?.animMotion).filter((c) => c < columns())}>
+              {(c) => (
+                <span
+                  class="track-grid__key"
+                  style={{ 'grid-column': `${c + 2} / span 1` }}
+                  data-testid={`track-key-${t.id}-${c}`}
+                  aria-label={`Motion key at frame ${c + 1}`}
+                />
+              )}
+            </For>
           </div>
         )}
       </For>

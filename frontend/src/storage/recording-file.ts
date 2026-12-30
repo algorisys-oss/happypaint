@@ -43,6 +43,7 @@ interface ManifestNode {
   animTrack?: FileLayerData['animTrack'];
   animStart?: FileLayerData['animStart'];
   animRole?: FileLayerData['animRole'];
+  animMotion?: FileLayerData['animMotion'];
   /** Organisational metadata (engine/label-meta.ts) — on groups too. */
   colorLabel?: FileLayerData['colorLabel'];
   /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */

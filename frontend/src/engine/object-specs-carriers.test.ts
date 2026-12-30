@@ -100,6 +100,7 @@ describe('object-spec carriers', () => {
       holdFrames: /animMetaOf\(source\)/,
       animStart: /animMetaOf\(source\)/,
       animRole: /animMetaOf\(source\)/,
+      animMotion: /animMetaOf\(source\)/,
       colorLabel: /labelMetaOf\(source\)/,
       // Groups duplicate too since v0.179.0, so the group-only fields are no
       // longer out of scope — they ride the same one-place carriers.
@@ -201,7 +202,7 @@ describe('serializeLayer persists every field that defines a layer', () => {
       if (exempt[f]) return false;
       // Written directly, or carried by the animation-meta spread.
       if (new RegExp(`\\b${f}\\b`).test(body)) return false;
-      if (['holdFrames', 'animStart', 'animRole'].includes(f)) return !/animMetaOf\(layer\)/.test(body);
+      if (['holdFrames', 'animStart', 'animRole', 'animMotion'].includes(f)) return !/animMetaOf\(layer\)/.test(body);
       // Carried by the organisational spread (engine/label-meta.ts).
       return !['colorLabel'].includes(f) || !/labelMetaOf\(layer\)/.test(body);
     });

@@ -1,4 +1,5 @@
 import { primeFloatReads, readFloat, readsHalf, widenHalf } from './renderer/float-read';
+import { cloneMotion, sanitizeMotion, type AnimMotion, type MotionAt } from './anim/motion';
 import { nextNumberedName } from './layer-names';
 import { closeGapsRegion } from './fill/close-gaps';
 import { acquireBuffer, disposeGpuPool, releaseBuffer, resetGpuPool } from './renderer/gpu-pool';
@@ -269,6 +270,8 @@ export interface InitialNode {
   animTrack?: boolean;
   animStart?: number;
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (animation A1, engine/anim/motion.ts). */
+  animMotion?: AnimMotion;
   /** Organisational metadata (engine/label-meta.ts); absent on older saves. */
   colorLabel?: LayerColor;
   /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */
@@ -556,6 +559,8 @@ export interface LayerMeta {
   animTrack?: boolean;
   animStart?: number;
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (animation A1, engine/anim/motion.ts). */
+  animMotion?: AnimMotion;
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
@@ -608,6 +613,8 @@ export interface SerializedNode {
   animTrack?: boolean;
   animStart?: number;
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (animation A1, engine/anim/motion.ts). */
+  animMotion?: AnimMotion;
   /** @deprecated pre-tiling full-canvas PNG; new saves write `tiles` instead. */
   png?: Blob;
   /** Layer pixels as non-empty 256² tiles (v0.134.4+; [] = blank layer). */
@@ -692,6 +699,8 @@ export interface FileLayerData {
   animTrack?: boolean;
   animStart?: number;
   animRole?: 'background' | 'foreground';
+  /** Keyframed movement of the whole node (animation A1, engine/anim/motion.ts). */
+  animMotion?: AnimMotion;
   /** Tiled pixels (serializeLayersTiled, file format v7); bbox/png absent. */
   tiles?: TilePng[];
   /** Tiled mask coverage (v8+, serializeLayersTiled); maskPng absent then. */
@@ -1239,6 +1248,12 @@ export class PaintEngine {
     // Adjustment layers hold no pixels, but their MASK is paintable — block a
     // stroke unless the mask is the active target.
     if (isAdjustmentLayer(layer) && !(layer.maskActive && hasMask(layer))) return;
+    // Keyframed motion (A1): the track may be shown moved at this frame. The
+    // pen is where the artist sees the drawing, so map it back into the
+    // layer's own space; the live stroke then shows under the pen because it
+    // composites inside the moved track.
+    this.strokeUnmove = this.unmoveFor(layer.id);
+    if (this.strokeUnmove) first = this.strokeUnmove(first);
     const buffer = this.liveStrokeBuffer();
     this.clearStrokeBuffer(buffer.framebuffer);
     this.airbrushLast = null;
@@ -1315,9 +1330,34 @@ export class PaintEngine {
     this.refreshLiveTail();
   }
 
+  /** Pen → layer space for the stroke in progress (null: not moved). */
+  private strokeUnmove: (<P extends { x: number; y: number }>(p: P) => P) | null = null;
+
+  /**
+   * The inverse of the keyframed motion showing the top-level node that holds
+   * `layerId` right now, or null when it is drawn in place.
+   */
+  private unmoveFor(layerId: string): (<P extends { x: number; y: number }>(p: P) => P) | null {
+    const motion = this.compositor.animPreview?.motion;
+    if (!motion?.size) return null;
+    const holds = (n: LayerNode): boolean => n.id === layerId || (isGroup(n) && n.children.some(holds));
+    const top = this.doc.layers.find(holds);
+    const mo = top ? motion.get(top.id) : undefined;
+    if (!mo) return null;
+    const c = Math.cos(-mo.rot) / mo.scale;
+    const sn = Math.sin(-mo.rot) / mo.scale;
+    return (p) => {
+      const qx = p.x - mo.px - mo.dx;
+      const qy = p.y - mo.py - mo.dy;
+      return { ...p, x: c * qx - sn * qy + mo.px, y: sn * qx + c * qy + mo.py };
+    };
+  }
+
   continueStroke(points: StampPoint[]): void {
     glStep('stroke-move');
     if (this.contextLost || !this.activeStroke) return;
+    const unmove = this.strokeUnmove;
+    if (unmove) points = points.map(unmove);
     if (this.recorder) this.record('continueStroke', { points });
     this.brushEngine.add(points);
     this.drainStrokeHeight();
@@ -5074,6 +5114,8 @@ export class PaintEngine {
       animTrack: isGroup(n) ? n.animTrack : undefined,
       animStart: n.animStart,
       animRole: n.animRole,
+      // A copy, for the same reason as `panel` below.
+      animMotion: cloneMotion(n.animMotion),
       children: isGroup(n) ? n.children.map(meta) : undefined,
       // A COPY, not the engine's object: the store's `reconcile` writes the
       // next emit's values into whatever objects it holds, and a split's undo
@@ -12020,6 +12062,7 @@ export class PaintEngine {
       layer.holdFrames = s.holdFrames;
       layer.animStart = s.animStart;
       layer.animRole = s.animRole;
+      layer.animMotion = sanitizeMotion(s.animMotion);
       const texts = normalizeTexts(s);
       if (texts) layer.texts = texts;
       // Any paths list, even an empty one: an empty vector layer stays one.
@@ -12135,6 +12178,7 @@ export class PaintEngine {
       group.animTrack = s.animTrack;
       group.animStart = s.animStart;
       group.animRole = s.animRole;
+      group.animMotion = sanitizeMotion(s.animMotion);
       group.panel = s.panel;
       group.colorLabel = s.colorLabel;
       group.collapsed = s.collapsed;
@@ -12889,8 +12933,11 @@ export class PaintEngine {
       ghostsInFront?: boolean;
       /** Exposure sheet: the sheet each track group shows at this column. */
       sheets?: Record<string, string>;
+      /** Keyframed motion of top-level nodes at this moment (A1). */
+      motion?: Record<string, MotionAt>;
     } | null,
   ): void {
+    if (!p?.motion || Object.keys(p.motion).length === 0) this.compositor.freeMotionScratch();
     this.compositor.animPreview = p
       ? {
           solo: new Set(p.soloIds),
@@ -12903,9 +12950,39 @@ export class PaintEngine {
           ),
           ghostsInFront: p.ghostsInFront ?? false,
           sheets: new Map(Object.entries(p.sheets ?? {})),
+          motion: new Map(Object.entries(p.motion ?? {})),
         }
       : null;
     this.options.onNeedsRender?.();
+  }
+
+  /**
+   * Keyframed motion of a node (A1): live, no history — a field being
+   * dragged. `commitNodeMotion` makes the undo step once the edit ends.
+   * Never touches pixels: the compositor moves the picture.
+   */
+  setNodeMotion(id: string, motion: AnimMotion | null | undefined): void {
+    const node = this.findNode(id)?.node;
+    if (!node) return;
+    node.animMotion = cloneMotion(motion);
+    this.emitLayers();
+    this.options.onMetaChanged?.();
+    this.options.onNeedsRender?.();
+  }
+
+  /** Apply `after` and push one undo step back to `before` (skipped when they
+   *  are the same). */
+  commitNodeMotion(id: string, before: AnimMotion | null | undefined, after: AnimMotion | null | undefined, label = 'Keyframe'): void {
+    if (!this.findNode(id)) return;
+    const b = cloneMotion(before);
+    const a = cloneMotion(after);
+    this.setNodeMotion(id, a);
+    if (JSON.stringify(b ?? null) === JSON.stringify(a ?? null)) return;
+    this.history.push({
+      bytes: 256 + JSON.stringify(a ?? null).length + JSON.stringify(b ?? null).length,
+      undo: () => this.setNodeMotion(id, b),
+      redo: () => this.setNodeMotion(id, a),
+    }, label);
   }
 
   /** Set a node's animation metadata (hold slots / background–foreground
@@ -12945,7 +13022,12 @@ export class PaintEngine {
    * composites, then restores the caller's preview. Straight (unpremultiplied)
    * RGBA over transparency; the exporter composites onto its own background.
    */
-  renderAnimationFrame(soloIds: string[], roleIds: string[], sheets?: Record<string, string>): HTMLCanvasElement | null {
+  renderAnimationFrame(
+    soloIds: string[],
+    roleIds: string[],
+    sheets?: Record<string, string>,
+    motion?: Record<string, MotionAt>,
+  ): HTMLCanvasElement | null {
     if (this.contextLost) return null;
     const prev = this.compositor.animPreview;
     this.compositor.animPreview = {
@@ -12954,6 +13036,7 @@ export class PaintEngine {
       ghosts: new Map(),
       ghostsInFront: false,
       sheets: new Map(Object.entries(sheets ?? {})),
+      motion: new Map(Object.entries(motion ?? {})),
     };
     const canvas = this.compositeToCanvas();
     this.compositor.animPreview = prev;

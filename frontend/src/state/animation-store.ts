@@ -1,4 +1,5 @@
 import { createStore } from 'solid-js/store';
+import { isRest, motionAt, type MotionAt } from '../engine/anim/motion';
 import {
   addLayer,
   deleteLayer,
@@ -189,15 +190,32 @@ export function previewForColumn(column: number = state.slot): {
   soloIds: string[];
   alwaysIds: string[];
   sheets: Record<string, string>;
+  motion: Record<string, MotionAt>;
 } {
+  const motion = motionForColumn(column);
   if (!inTracksMode()) {
     const f = frameAtSlot(column);
-    return { soloIds: f ? [f.id] : [], alwaysIds: roleIds(), sheets: {} };
+    return { soloIds: f ? [f.id] : [], alwaysIds: roleIds(), sheets: {}, motion };
   }
   const at = sheetsAtColumn(tracksOf(documentState.layers), column);
   const sheets: Record<string, string> = {};
   for (const { trackId, sheetId } of at) if (trackId !== sheetId) sheets[trackId] = sheetId;
-  return { soloIds: at.map((s) => s.trackId), alwaysIds: [], sheets };
+  return { soloIds: at.map((s) => s.trackId), alwaysIds: [], sheets, motion };
+}
+
+/**
+ * Keyframed motion (A1) of every top-level node at a column: a track, a
+ * flipbook frame or a background/foreground role. Nodes with no keys, or
+ * at rest there, are left out so they draw in place at no cost.
+ */
+export function motionForColumn(column: number = state.slot): Record<string, MotionAt> {
+  const out: Record<string, MotionAt> = {};
+  const doc = { width: documentState.docWidth || 1, height: documentState.docHeight || 1 };
+  for (const n of documentState.layers) {
+    const at = motionAt(n.animMotion, column, doc);
+    if (at && !isRest(at)) out[n.id] = at;
+  }
+  return out;
 }
 
 /** Ids of role nodes (drawn in every frame). */
@@ -986,6 +1004,8 @@ export interface ColumnPreview {
   soloIds: string[];
   alwaysIds: string[];
   sheets: Record<string, string>;
+  /** Keyframed motion at this column (absent ⇒ nothing moves). */
+  motion?: Record<string, MotionAt>;
 }
 
 let frameRenderer: ((p: ColumnPreview) => HTMLCanvasElement | null) | null = null;

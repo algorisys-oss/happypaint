@@ -50,6 +50,7 @@ describe('animMetaOf', () => {
       animTrack: true,
       animStart: 1,
       animRole: 'foreground',
+      animMotion: { x: [{ t: 0, v: 1 }] },
     };
     expect(Object.keys(animMetaOf(all as AnimNodeMeta)).sort()).toEqual([...ANIM_META_FIELDS].sort());
   });
