@@ -193,7 +193,7 @@ import {
 import { BRUSH_TIPS, isColorTip } from '../../engine/brush/brush-tips';
 import { BRUSH_GRAINS } from '../../engine/brush/brush-grain';
 import { addGrainFromFile, customGrains, removeCustomGrain } from '../../state/custom-grains';
-import BrushLibrary, { brushLibraryOpen, closeBrushLibrary, openBrushLibrary } from '../brush-panel/brush-library';
+import BrushLibrary, { brushLibraryOpen, revealBrushLibrary, toggleBrushLibrary } from '../brush-panel/brush-library';
 import { keyFor } from '../menu-bar/menu-model';
 import { BRUSH_BLEND_MODES } from '../layer-panel/layer-panel';
 import type { BlendMode } from '../../engine/layer';
@@ -335,9 +335,7 @@ import {
   setToolbarPos,
   setToolbarCols,
   setToolbarWidth,
-  toggleBrushPanel,
   toggleChrome,
-  toggleLayersPanel,
   togglePropertiesPanel,
   toggleToolbarOrientation,
   uiState,
@@ -355,7 +353,8 @@ import { floatZ } from '../../state/float-stack';
 import { applyPanelDrop, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide, floatHome, registerFloatPositioner } from '../../state/dock-store';
 import { rendersOwnWindow } from '../../state/panel-host';
 import { gradientTarget } from '../../state/gradient-target';
-import { revealColorPanel } from '../../state/reveal-color-panel';
+import { revealColorPanel, revealPropertiesPanel } from '../../state/reveal-color-panel';
+import { togglePanel } from '../../state/panel-toggle';
 import { GRADIENT_SHAPE_LABELS, GRADIENT_SHAPES, type GradientShape } from '../../utils/gradient';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -1835,7 +1834,7 @@ export const BrushPanelBody: Component = () => (
     </header>
     <BrushPreviewView />
     </div>
-    <button class="brush-panel__library" onClick={() => openBrushLibrary()}>
+    <button class="brush-panel__library" onClick={() => revealBrushLibrary()}>
       Brushes &amp; presets…
     </button>
     <BrushControls />
@@ -2233,10 +2232,10 @@ const Toolbar: Component<{
           onClick={() => {
             // Entering Text shows Properties, where its settings are; tapping
             // Text again while active toggles that panel (v0.267.0).
-            if (toolState.tool === 'text') togglePropertiesPanel();
+            if (toolState.tool === 'text') togglePanel('properties');
             else {
               setTool('text');
-              togglePropertiesPanel(true);
+              revealPropertiesPanel();
             }
           }}
         >
@@ -4210,7 +4209,7 @@ const Toolbar: Component<{
             style={{ background: currentHex() }}
             data-tip={`Foreground — the colour you paint with, ${currentHex()} (touch-and-hold or Alt+click canvas = eyedropper)`}
             aria-label="Foreground color"
-            onClick={() => togglePicker()}
+            onClick={() => togglePanel('color')}
           />
           <button
             class="toolbar__color-button toolbar__color-button--bg"
@@ -4278,7 +4277,7 @@ const Toolbar: Component<{
         data-tip="Brushes — presets and your saved brushes"
         aria-label="Brush library"
         aria-pressed={brushLibraryOpen()}
-        onClick={() => (brushLibraryOpen() ? closeBrushLibrary() : openBrushLibrary())}
+        onClick={() => toggleBrushLibrary()}
       >
         <Paintbrush size={ICON_SIZE} />
         <span class="editor__tools-label">Brushes</span>
@@ -4291,7 +4290,7 @@ const Toolbar: Component<{
           data-tip="Brush dynamics (wash, tilt, pressure)"
           aria-label="Brush settings"
           aria-expanded={brushPanelOpen()}
-          onClick={() => toggleBrushPanel()}
+          onClick={() => togglePanel('brush')}
         >
           <SlidersHorizontal size={ICON_SIZE} />
           <span class="editor__tools-label">Brush settings</span>
@@ -4367,7 +4366,7 @@ const Toolbar: Component<{
                       properties below scroll. */}
                   <div class="brush-editor__panel-head">
                     <BrushPreviewView />
-                    <button class="brush-panel__library" onClick={() => openBrushLibrary()}>
+                    <button class="brush-panel__library" onClick={() => revealBrushLibrary()}>
                       Brushes & presets…
                     </button>
                   </div>
@@ -4794,7 +4793,7 @@ const Toolbar: Component<{
         data-tip={keyFor('toggle-layers-panel') ? `Layers panel (${keyFor('toggle-layers-panel')})` : 'Layers panel'}
         aria-label="Toggle layers panel"
         aria-pressed={uiState.layersPanelOpen}
-        onClick={() => toggleLayersPanel()}
+        onClick={() => togglePanel('layers')}
       >
         <Layers size={ICON_SIZE} />
         <span class="editor__tools-label">Layers</span>

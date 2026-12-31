@@ -21,7 +21,8 @@ import { CLOSE_PANEL, DockedPanelBody, isPanelOpen, PANEL_LABEL, tabTearOff } fr
 import { FloatResizeHandles } from './float-resize-handles';
 import './float-group-window.css';
 import { floatZ } from '../../state/float-stack';
-import { FloatChip } from './float-collapse';
+import { FloatChip, FloatGroupChip } from './float-collapse';
+import { PanelTab } from './panel-tab';
 
 /**
  * FloatGroupWindow — floating panels docked into each other (artist feedback
@@ -106,35 +107,32 @@ const FloatGroupWindow: Component<{ gid: string }> = (props) => {
             toggleGroupCollapsed(props.gid);
           }}
         >
-          {/* Folded (v0.271.4): only a chip — the active panel's icon and
-              name, and how many more panels the group holds. */}
+          {/* Folded: a chip with one icon per open panel (v0.273.1); a
+              group with a single open panel looks like that panel's chip. */}
           <Show when={collapsed() && active()}>
-            {(id) => <FloatChip id={id()} extra={openIds().length - 1} onToggle={() => toggleGroupCollapsed(props.gid)} />}
+            {(id) => (
+              <Show when={openIds().length > 1} fallback={<FloatChip id={id()} onToggle={() => toggleGroupCollapsed(props.gid)} />}>
+                <FloatGroupChip
+                  ids={openIds()}
+                  active={active()}
+                  onPick={(pick) => {
+                    setGroupActive(props.gid, pick);
+                    toggleGroupCollapsed(props.gid, false);
+                  }}
+                />
+              </Show>
+            )}
           </Show>
           <For each={openIds()}>
             {(id) => (
-              <div
-                class="dock__tab"
-                classList={{ 'is-active': active() === id }}
-                role="tab"
-                tabindex={0}
-                aria-selected={active() === id}
-                title={`${PANEL_LABEL[id]} — drag out to float it alone`}
+              <PanelTab
+                id={id}
+                active={active() === id}
+                hint="drag out to float it alone"
                 onPointerDown={(e) => tabTearOff(e, id, active() === id, () => setGroupActive(props.gid, id))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setGroupActive(props.gid, id);
-                  }
-                }}
-              >
-                <span class="dock__tab-label">{PANEL_LABEL[id]}</span>
-                <Show when={active() === id}>
-                  <button class="dock__tab-close" aria-label={`Close ${PANEL_LABEL[id]}`} onClick={() => CLOSE_PANEL[id]()}>
-                    <X size={12} />
-                  </button>
-                </Show>
-              </div>
+                onSelect={() => setGroupActive(props.gid, id)}
+                onClose={() => CLOSE_PANEL[id]()}
+              />
             )}
           </For>
           <span class="float-group__grab" aria-hidden="true" title="Drag to move; drop at a side to dock the whole group" />

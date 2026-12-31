@@ -211,6 +211,8 @@ import { DIAL_SNAP_DEG } from '../../utils/angle-dial';
 import { getTip } from '../../engine/brush/brush-tips';
 import { tipOutlinePath } from '../../engine/brush/tip-outline';
 import { backgroundHex, currentHex, pushRecent, resetColors, setHex, swapColors } from '../../state/color-store';
+import { togglePanel } from '../../state/panel-toggle';
+import { revealPropertiesPanel } from '../../state/reveal-color-panel';
 import {
   applyCanvasResize,
   cancelCanvasResize,
@@ -337,7 +339,7 @@ import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, se
 import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon, drawTextSpecs, pathTextGlyphs, textSpecContains } from '../../engine/text/text-renderer';
 import { docTextPath, nearestLength, pathCaret, pathOffsetAt, pointAtLength, textPathEndPoint, textPathStartPoint, toTextPath } from '../../engine/text/text-on-path';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
-import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleOutlineView, toggleHelp, togglePropertiesPanel, toggleLayersPanel, toggleReference, toggleSettings, toggleSmartGuides, uiState } from '../../state/ui-store';
+import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleOutlineView, toggleHelp, toggleSettings, toggleSmartGuides, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
 import {
   clearPointerReadout,
@@ -8378,7 +8380,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (!id) return;
         setTool('text');
         setActiveText({ layerId: id, objIndex: 0 });
-        togglePropertiesPanel(true); // its Path row: start, Flip, Release
+        revealPropertiesPanel(); // its Path row: start, Flip, Release
         // Straight into typing, the placeholder selected so the first key replaces it.
         setTextEdit({ x: spec.x, y: spec.y, layerId: id, objIndex: 0, baseSpec: spec });
         queueMicrotask(() => {
@@ -13568,7 +13570,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-text':
           setTool('text');
-          togglePropertiesPanel(true);
+          revealPropertiesPanel();
           break;
         case 'tool-pen':
           setTool('pen');
@@ -13757,13 +13759,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           toggleFlip('y');
           break;
         case 'toggle-layers-panel':
-          toggleLayersPanel();
+          togglePanel('layers');
           break;
         case 'toggle-brush-panel':
-          toggleBrushPanel();
+          togglePanel('brush');
           break;
         case 'toggle-reference':
-          toggleReference();
+          togglePanel('reference');
           break;
         case 'toggle-help':
           toggleHelp();

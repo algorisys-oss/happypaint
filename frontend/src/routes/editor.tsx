@@ -111,7 +111,7 @@ import { resolveBrush } from '../components/brush-panel/brush-groups-section';
 import { brushThumbnail } from '../components/brush-panel/brush-thumbnail';
 import AngleDial from '../components/brush-panel/angle-dial';
 import type { BrushSettings } from '../engine/brush/brush-presets';
-import { openBrushLibrary } from '../components/brush-panel/brush-library';
+import { openBrushLibrary, revealBrushLibrary } from '../components/brush-panel/brush-library';
 import { runAction } from '../state/action-runner';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
@@ -1393,7 +1393,7 @@ const Editor: Component = () => {
                         classList={{ 'button--icon': !activeBrushThumb() }}
                         data-tip={`Brushes — ${activeBrushName()}`}
                         aria-label={`Open brush library (current: ${activeBrushName()})`}
-                        onClick={() => openBrushLibrary()}
+                        onClick={() => revealBrushLibrary()}
                       >
                         <Show when={activeBrushThumb()} fallback={<SwatchBook size={18} />}>
                           {(src) => <img class="editor__brush-thumb" src={src()} alt="" draggable={false} />}

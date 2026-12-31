@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.273.1',
+    date: '2026-12-31',
+    title: 'Panels are easier to find',
+    items: [
+      'A panel’s button now brings it into view when it is folded, behind another tab or under another panel. It closes the panel only when you can see all of it.',
+      'A folded group shows an icon for each open panel instead of “+1”. Tap one to open that panel.',
+      'Tabs show icons, with the name on the open one, so more fit.',
+    ],
+  },
+  {
     version: '0.273.0',
     date: '2026-12-31',
     title: 'Curve editor for motion',

@@ -411,6 +411,16 @@ const Docs: Component = () => {
               <strong>chip</strong> with its icon and name, where you left it.
               Tap the chip to open the panel again at its old size, or drag the
               chip to move it; on a tablet the chip is a full-size touch target.{' '}
+              A folded group of panels shows one icon for each open panel, with
+              the one you were using marked: tap an icon to open the group on
+              that panel, or drag any of them to move it. A panel you closed has
+              no icon.{' '}
+              <strong>A panel's button always finds it:</strong> press{' '}
+              <em>Layers</em>, <em>Brushes</em> or <em>Brush settings</em> at the
+              top, the foreground swatch for Color, its line in{' '}
+              <em>View → Panels</em>, or its shortcut. If the panel is closed,
+              folded, behind another tab or under another floating panel, it
+              comes into view. Press again, with all of it in view, to close it.{' '}
               <strong>The panel you touch comes to the front:</strong> a tap or
               click anywhere on a floating panel (its title, a button, a slider)
               puts it above the other floating panels and the tool dock, the way
@@ -476,7 +486,9 @@ const Docs: Component = () => {
               sits at the foot of that dock. Either way they stop stacking and
               share a single{' '}
               <strong>tab strip</strong>, Photoshop style: one panel
-              showing, the rest one click away. That gives the whole height of
+              showing, the rest one click away. The open panel's tab has its
+              icon and name; the others show only their icon, so more fit
+              (point at one to read its name). That gives the whole height of
               the side to whichever panel you are actually using — worth it for
               a long layer stack on a laptop. The icon at the end of the strip
               puts them back into stacked sections. Each side remembers its own

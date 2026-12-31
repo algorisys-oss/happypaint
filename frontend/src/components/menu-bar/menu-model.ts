@@ -11,20 +11,13 @@ import { SIDE_SLIDER_MODES } from '../../utils/side-sliders-placement';
 import {
   cycleProofGamutWarn,
   flashNotice,
-  toggleAlignPanel,
-  toggleBrushPanel,
   toggleChrome,
   toggleDocProps,
   toggleGrayscale,
   toggleOutlineView,
   toggleHelp,
-  toggleLayersPanel,
   toggleProofBlackInk,
   toggleProofPaperWhite,
-  togglePropertiesPanel,
-  toggleNavigatorPanel,
-  toggleHistoryPanel,
-  toggleReference,
   toggleScrollbars,
   toggleSmartGuides,
   toggleSettings,
@@ -34,6 +27,7 @@ import {
   toggleToolbarOrientation,
   uiState,
 } from '../../state/ui-store';
+import { togglePanel } from '../../state/panel-toggle';
 import { clearPressProfile, loadPressProfileFile, pressProfile } from '../../state/press-profile-store';
 import { toolState } from '../../state/tool-store';
 import { vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
@@ -342,19 +336,19 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       item('Scrollbars', () => toggleScrollbars(), { checked: uiState.scrollbars }),
       SEP,
       header('Panels'),
-      item('Layers', () => toggleLayersPanel(), { shortcut: keyFor('toggle-layers-panel'), checked: uiState.layersPanelOpen }),
-      item('Properties', () => togglePropertiesPanel(), { checked: uiState.propertiesOpen }),
-      item('Navigator', () => toggleNavigatorPanel(), { checked: uiState.navigatorOpen }),
-      item('Undo history', () => toggleHistoryPanel(), { checked: uiState.historyOpen }),
-      item('Brush settings', () => toggleBrushPanel(), {
+      item('Layers', () => togglePanel('layers'), { shortcut: keyFor('toggle-layers-panel'), checked: uiState.layersPanelOpen }),
+      item('Properties', () => togglePanel('properties'), { checked: uiState.propertiesOpen }),
+      item('Navigator', () => togglePanel('navigator'), { checked: uiState.navigatorOpen }),
+      item('Undo history', () => togglePanel('history'), { checked: uiState.historyOpen }),
+      item('Brush settings', () => togglePanel('brush'), {
         shortcut: keyFor('toggle-brush-panel'),
         checked: uiState.brushPanelOpen,
       }),
-      item('Reference image', () => toggleReference(), {
+      item('Reference image', () => togglePanel('reference'), {
         shortcut: keyFor('toggle-reference'),
         checked: uiState.referenceOpen,
       }),
-      item('Transform & align', () => toggleAlignPanel(), { checked: uiState.alignOpen }),
+      item('Transform & align', () => togglePanel('align'), { checked: uiState.alignOpen }),
       item('Animation', () => setAnimationEnabled(), { shortcut: keyFor('anim-toggle'), checked: animationState.enabled }),
       SEP,
       header('Capture'),

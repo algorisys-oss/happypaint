@@ -11,21 +11,13 @@ import { chooseWorkspace, listWorkspaceDefs, resetWorkspaceLayout, workspace, wo
 import {
   cycleProofGamutWarn,
   flashNotice,
-  toggleAlignPanel,
-  toggleBrushPanel,
   toggleChrome,
   toggleDocProps,
   toggleGrayscale,
   toggleOutlineView,
   toggleHelp,
-  toggleLayersPanel,
-  togglePalettes,
   toggleProofBlackInk,
   toggleProofPaperWhite,
-  togglePropertiesPanel,
-  toggleNavigatorPanel,
-  toggleHistoryPanel,
-  toggleReference,
   toggleScrollbars,
   toggleSmartGuides,
   toggleSettings,
@@ -33,6 +25,8 @@ import {
   toggleTheme,
   toggleToolbarOrientation,
 } from '../../state/ui-store';
+import { togglePanel } from '../../state/panel-toggle';
+import { revealPropertiesPanel } from '../../state/reveal-color-panel';
 import { setFillMethod, setShapeKind, setTool } from '../../state/tool-store';
 import { pickTool } from '../../state/tool-dock';
 import { setSwatchesPanelOpen } from '../../state/swatch-store';
@@ -218,7 +212,7 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   });
   add('tool:text', 'Text Tool', 'TOOLS', () => {
     setTool('text');
-    togglePropertiesPanel(true);
+    revealPropertiesPanel();
   }, {
     shortcut: keyFor('tool-text'),
     keywords: ['type', 'font', 'typography', 'letters', 'writing'],
@@ -700,38 +694,38 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   });
 
   // ─── 9. PANELS ───
-  add('panel:layers', 'Layers panel', 'PANELS', () => toggleLayersPanel(), {
+  add('panel:layers', 'Layers panel', 'PANELS', () => togglePanel('layers'), {
     shortcut: keyFor('toggle-layers-panel'),
     keywords: ['layer stack', 'show layers'],
   });
-  add('panel:brush', 'Brush settings panel', 'PANELS', () => toggleBrushPanel(), {
+  add('panel:brush', 'Brush settings panel', 'PANELS', () => togglePanel('brush'), {
     shortcut: keyFor('toggle-brush-panel'),
     keywords: ['brush options', 'nib', 'dynamics', 'stabilizer', 'jitter'],
   });
-  add('panel:properties', 'Properties panel', 'PANELS', () => togglePropertiesPanel(), {
+  add('panel:properties', 'Properties panel', 'PANELS', () => togglePanel('properties'), {
     keywords: ['adjustment layer properties', 'inspector'],
   });
-  add('panel:navigator', 'Navigator panel', 'PANELS', () => toggleNavigatorPanel(), {
+  add('panel:navigator', 'Navigator panel', 'PANELS', () => togglePanel('navigator'), {
     keywords: ['overview', 'minimap', 'mini map', 'thumbnail', 'pan view', 'krita'],
   });
-  add('panel:history', 'Undo history panel', 'PANELS', () => toggleHistoryPanel(), {
+  add('panel:history', 'Undo history panel', 'PANELS', () => togglePanel('history'), {
     keywords: ['history', 'undo list', 'steps', 'go back', 'krita', 'photoshop'],
   });
-  add('panel:reference', 'Reference image window', 'PANELS', () => toggleReference(), {
+  add('panel:reference', 'Reference image window', 'PANELS', () => togglePanel('reference'), {
     shortcut: keyFor('toggle-reference'),
     keywords: ['floating reference', 'moodboard photo'],
   });
-  add('panel:align', 'Transform & align panel', 'PANELS', () => toggleAlignPanel(), {
+  add('panel:align', 'Transform & align panel', 'PANELS', () => togglePanel('align'), {
     keywords: ['align layers', 'center layer', 'distribute spacing', 'exact position size', 'width height pixels', 'rotation angle', 'align distribute'],
   });
   // The Text window became a section of Properties (v0.267.0): this opens both.
   add('panel:text', 'Text options (in Properties)', 'PANELS', () => {
     setTool('text');
-    togglePropertiesPanel(true);
+    revealPropertiesPanel();
   }, {
     keywords: ['font', 'typography', 'character panel', 'text panel'],
   });
-  add('panel:palettes', 'Palette manager', 'PANELS', () => togglePalettes(), {
+  add('panel:palettes', 'Palette manager', 'PANELS', () => togglePanel('palettes'), {
     keywords: ['color swatches', 'saved colors'],
   });
 

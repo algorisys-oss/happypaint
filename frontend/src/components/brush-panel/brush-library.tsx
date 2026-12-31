@@ -24,6 +24,8 @@ import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
 import { flashNotice, isCompact } from '../../state/ui-store';
+import { switchPanel } from '../../state/panel-toggle';
+import { revealPanel } from '../../state/reveal-color-panel';
 import { toolState } from '../../state/tool-store';
 import { BrushDragGhost, BrushGroupMenu, BrushGroupsSection, BrushTile, resolveBrush, SectionHead, sectionOpen, type GroupableBrush } from './brush-groups-section';
 import { recentBrushIds } from '../../state/brush-library-prefs';
@@ -140,6 +142,11 @@ export const brushLibraryOpen = open;
 export const closeBrushLibrary = (): void => {
   setOpen(false);
 };
+/** Show the library wherever it sits (its tab, unfolded, in front). */
+export const revealBrushLibrary = (): void => revealPanel('library', openBrushLibrary);
+/** The Brushes button: into view, or closed when it is all in view. */
+export const toggleBrushLibrary = (): void =>
+  switchPanel('library', { isOpen: open, set: (o) => (o ? openBrushLibrary() : closeBrushLibrary()) });
 let libEl: HTMLDivElement | undefined;
 // Exported for DockZone: the docked library must register its element too, or
 // tearing it off a dock measures the modal/float element that is no longer on

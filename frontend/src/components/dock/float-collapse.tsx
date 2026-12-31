@@ -1,4 +1,4 @@
-import { Show, type Component } from 'solid-js';
+import { For, Show, type Component } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { PANEL_ICON, PANEL_LABEL } from './panel-meta';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
@@ -38,12 +38,12 @@ const CHIP_TAP_SLOP = 6;
  * title, so no panel needs its own folded layout. Tap the chip to unfold;
  * drag it to move the panel: it is not a <button>, so the title's drag
  * (`float-drag.ts`, which ignores buttons) still takes the press, and a press
- * that moved is not a tap. `onToggle` is for a group (`label`, `extra`).
+ * that moved is not a tap. `onToggle` is for a group with one open panel.
  */
-export const FloatChip: Component<{ id: DockPanelId; label?: string; extra?: number; onToggle?: () => void }> = (props) => {
+export const FloatChip: Component<{ id: DockPanelId; onToggle?: () => void }> = (props) => {
   let at: { x: number; y: number } | null = null;
   const toggle = () => (props.onToggle ? props.onToggle() : toggleFloatCollapsed(props.id));
-  const name = () => props.label ?? PANEL_LABEL[props.id];
+  const name = () => PANEL_LABEL[props.id];
   return (
     <span
       class="float-chip"
@@ -69,9 +69,51 @@ export const FloatChip: Component<{ id: DockPanelId; label?: string; extra?: num
     >
       <Dynamic component={PANEL_ICON[props.id]} size={15} />
       <span class="float-chip__name">{name()}</span>
-      <Show when={(props.extra ?? 0) > 0}>
-        <span class="float-chip__extra">+{props.extra}</span>
-      </Show>
+    </span>
+  );
+};
+
+/**
+ * A folded GROUP's chip (v0.273.1, Sumedh's feedback: the old "Layers +2" said
+ * neither which panels it held nor whether they were closed): one icon per
+ * open panel, the showing one marked. Tap an icon to unfold the group on that
+ * panel; drag anywhere on it to move the group.
+ */
+export const FloatGroupChip: Component<{
+  ids: readonly DockPanelId[];
+  active: DockPanelId | null;
+  onPick: (id: DockPanelId) => void;
+}> = (props) => {
+  let at: { x: number; y: number } | null = null;
+  return (
+    <span class="float-chip float-chip--group" role="group" aria-label="Folded panels" onPointerDown={(e) => (at = { x: e.clientX, y: e.clientY })}>
+      <For each={props.ids}>
+        {(id) => (
+          <span
+            class="float-chip__icon"
+            classList={{ 'is-active': props.active === id }}
+            role="button"
+            tabindex={0}
+            data-testid={`float-chip-${id}`}
+            data-tip={`${PANEL_LABEL[id]} — tap to open · drag to move`}
+            aria-label={`Unfold ${PANEL_LABEL[id]}`}
+            aria-expanded={false}
+            onClick={(e) => {
+              const moved = at !== null && Math.hypot(e.clientX - at.x, e.clientY - at.y) > CHIP_TAP_SLOP;
+              at = null;
+              if (!moved) props.onPick(id);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                props.onPick(id);
+              }
+            }}
+          >
+            <Dynamic component={PANEL_ICON[id]} size={16} />
+          </span>
+        )}
+      </For>
     </span>
   );
 };

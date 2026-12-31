@@ -17,7 +17,7 @@ import {
 import type { HarmonyType, PickerMode } from '../../state/color-store';
 import { hsvToHex, hsvToRgb01 } from '../../engine/color/color';
 import { PaletteSwatchGrid } from '../palette-panel/palette-panel';
-import { togglePalettes } from '../../state/ui-store';
+import { togglePanel } from '../../state/panel-toggle';
 import { toolState } from '../../state/tool-store';
 import GradientSection from './gradient-section';
 import MixSection from './mix-section';
@@ -171,7 +171,7 @@ const PaletteSection: Component = () => (
         class="button button--icon"
         data-tip="Manage palettes (new, import, export, from image)"
         aria-label="Manage palettes"
-        onClick={() => togglePalettes()}
+        onClick={() => togglePanel('palettes')}
       >
         <SlidersHorizontal size={12} />
       </button>

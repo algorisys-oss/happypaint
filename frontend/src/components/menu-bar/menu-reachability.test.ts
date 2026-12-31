@@ -28,9 +28,9 @@ const MUST_REACH: Record<string, string> = {
   Record: 'toggleRecording()',
   'Screen capture': 'toggleScreenCapture()',
   Replays: 'ctx.openReplays',
-  Reference: 'toggleReference()',
+  Reference: "togglePanel('reference')",
   Animation: 'setAnimationEnabled()',
-  'Transform & align': 'toggleAlignPanel()',
+  'Transform & align': "togglePanel('align')",
   'Reset panel layout': 'resetWorkspaceLayout()',
   Shortcuts: 'toggleHelp()',
   Theme: 'toggleTheme()',
@@ -44,9 +44,9 @@ const MUST_REACH: Record<string, string> = {
   Measure: 'toggleMeasuring()',
   'Edit guides': 'toggleGuidesEditing()',
   Symmetry: "toggleSymmetryAxis('vertical')",
-  Layers: 'toggleLayersPanel()',
-  Properties: 'togglePropertiesPanel()',
-  'Brush settings': 'toggleBrushPanel()',
+  Layers: "togglePanel('layers')",
+  Properties: "togglePanel('properties')",
+  'Brush settings': "togglePanel('brush')",
   'Zen mode': 'toggleChrome()',
   'Horizontal toolbar': 'toggleToolbarOrientation()',
   // Shortcut-only before the menu bar.
@@ -110,9 +110,9 @@ describe('header rows', () => {
   test('Brushes and Layers have buttons at the right end again (v0.201.4)', () => {
     const end = TOOLBAR.slice(TOOLBAR.indexOf('<Portal mount={endEl()}>'), TOOLBAR.indexOf('class="toolbar__resize"'));
     expect(end).toContain('aria-label="Brush library"');
-    expect(end).toContain('onClick={() => toggleLayersPanel()}');
+    expect(end).toContain("onClick={() => togglePanel('layers')}");
     expect(end.indexOf('aria-label="Brush library"')).toBeLessThan(end.indexOf('class="toolbar__brush"'));
-    expect(end.indexOf('class="toolbar__guides"')).toBeLessThan(end.indexOf('toggleLayersPanel()'));
+    expect(end.indexOf('class="toolbar__guides"')).toBeLessThan(end.indexOf("togglePanel('layers')"));
   });
 
   test("their popovers escape the row's sideways-scroll clipping", () => {

@@ -3,9 +3,9 @@ import { For, Show } from 'solid-js';
 import Columns3 from 'lucide-solid/icons/columns-3';
 import PictureInPicture2 from 'lucide-solid/icons/picture-in-picture-2';
 import Rows3 from 'lucide-solid/icons/rows-3';
-import X from 'lucide-solid/icons/x';
 import type { DockPanelId, DockSide } from '../../state/dock-store';
 import { CLOSE_PANEL, DockedPanelBody, isPanelOpen as isOpen, PANEL_LABEL, tabTearOff } from './panel-registry';
+import { PanelTab } from './panel-tab';
 import { createGroupDrag, groupWindowEl } from './float-group-window';
 import {
   activeDockTab,
@@ -214,32 +214,14 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
           >
             <For each={openIds()}>
               {(id) => (
-                <div
-                  class="dock__tab"
-                  classList={{ 'is-active': active() === id }}
-                  role="tab"
-                  tabindex={0}
-                  aria-selected={active() === id}
-                  title={`${PANEL_LABEL[id]} — drag to tear off`}
+                <PanelTab
+                  id={id}
+                  active={active() === id}
+                  hint="drag to tear off"
                   onPointerDown={onTabDown(id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setActiveDockTab(props.side, id);
-                    }
-                  }}
-                >
-                  <span class="dock__tab-label">{PANEL_LABEL[id]}</span>
-                  <Show when={active() === id}>
-                    <button
-                      class="dock__tab-close"
-                      aria-label={`Close ${PANEL_LABEL[id]}`}
-                      onClick={() => CLOSE_PANEL[id]()}
-                    >
-                      <X size={12} />
-                    </button>
-                  </Show>
-                </div>
+                  onSelect={() => setActiveDockTab(props.side, id)}
+                  onClose={() => CLOSE_PANEL[id]()}
+                />
               )}
             </For>
             <button

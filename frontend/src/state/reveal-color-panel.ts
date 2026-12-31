@@ -11,12 +11,19 @@ import {
   toggleFloatCollapsed,
   type DockPanelId,
 } from './dock-store';
+import { raiseFloat } from './float-stack';
 import { togglePropertiesPanel } from './ui-store';
+
+/** The float-stack key of the window `id` floats in (its group's, if grouped). */
+export function floatKeyOf(id: DockPanelId): string {
+  const at = placement(id);
+  return at.kind === 'group' ? `group:${at.group}` : id;
+}
 
 /**
  * Bring a panel into view wherever it lives: open it, unfold it if it is
- * folded to its title (floating) or collapsed (docked), and pick its tab in a
- * tabbed dock or a floating panel group. For the "take me to the settings" buttons, where opening a
+ * folded to its title (floating) or collapsed (docked), pick its tab in a
+ * tabbed dock or a floating panel group, and raise a floating window. For the "take me to the settings" buttons, where opening a
  * panel that then sits folded or behind another tab would look like nothing
  * happened.
  */
@@ -33,6 +40,7 @@ export function revealPanel(id: DockPanelId, open: () => void): void {
   } else if (isFloatCollapsed(id)) {
     toggleFloatCollapsed(id);
   }
+  if (at.kind !== 'dock') raiseFloat(floatKeyOf(id));
 }
 
 /** The Colour panel — where gradient stops live (the Gradient tool's Options
