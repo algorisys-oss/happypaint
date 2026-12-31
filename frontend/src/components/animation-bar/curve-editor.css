@@ -1,0 +1,208 @@
+.anim-motion.is-curves {
+  width: min(560px, calc(100vw - 16px));
+}
+.curve-ed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.curve-ed__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.curve-ed__gap {
+  flex: 1;
+}
+.curve-ed__graph {
+  position: sticky;
+  top: -8px; /* the panel's padding */
+  z-index: 1;
+  display: block;
+  flex: none;
+  width: 100%;
+  height: 200px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: crosshair;
+  touch-action: none; /* a finger here edits; the panel scrolls beside it */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.curve-ed__grid line {
+  stroke: var(--border);
+  stroke-width: 1;
+  opacity: 0.6;
+}
+.curve-ed__grid line.is-zero {
+  opacity: 1;
+  stroke: var(--fg-muted);
+}
+.curve-ed__grid text,
+.curve-ed__empty {
+  fill: var(--fg-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.curve-ed__empty {
+  font-size: 12px;
+}
+.curve-ed__playhead {
+  stroke: var(--accent);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.curve-ed__line {
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.curve-ed__handle line {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.curve-ed__handle circle {
+  fill: var(--bg);
+  stroke: var(--accent);
+  stroke-width: 2;
+  cursor: grab;
+}
+.curve-ed__key {
+  fill: var(--fg);
+  stroke: var(--bg);
+  stroke-width: 1.5;
+  cursor: move;
+}
+.curve-ed__key.is-active {
+  fill: var(--accent);
+}
+.curve-ed__field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-muted);
+}
+.curve-ed__field .anim-motion__num {
+  width: 66px;
+}
+.curve-ed__ease {
+  flex: 1;
+  min-width: 150px;
+}
+.curve-ed__tile path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.curve-ed__name {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.curve-ed__all {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-muted);
+}
+/* One row that scrolls sideways, so the graph stays in view while choosing. */
+.curve-ed__library {
+  display: flex;
+  gap: 4px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.curve-ed__tile-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+  width: 88px;
+}
+.curve-ed__tile {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 58px;
+  padding: 4px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.curve-ed__tile span {
+  overflow-wrap: anywhere;
+}
+.curve-ed__tile svg {
+  width: 48px;
+  height: 30px;
+  color: var(--fg-muted);
+}
+.curve-ed__tile:hover,
+.curve-ed__tile.is-active {
+  border-color: var(--accent);
+}
+.curve-ed__tile.is-active svg {
+  color: var(--accent);
+}
+.curve-ed__tile:disabled {
+  opacity: 0.5;
+}
+.curve-ed__tile-x {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--fg-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .curve-ed__graph {
+    height: 230px;
+  }
+  .curve-ed__all,
+  .curve-ed__name {
+    min-height: 44px;
+  }
+  .curve-ed .anim-bar__ops-btn {
+    min-width: 44px;
+    justify-content: center;
+  }
+  .curve-ed__all input {
+    width: 22px;
+    height: 22px;
+  }
+  .curve-ed__tile-wrap:has(.curve-ed__tile-x) {
+    width: 128px;
+  }
+  .curve-ed__tile-wrap:has(.curve-ed__tile-x) .curve-ed__tile {
+    padding-right: 40px; /* the delete button beside, not over */
+  }
+  .curve-ed__tile-x {
+    width: 40px;
+    height: 100%;
+  }
+}

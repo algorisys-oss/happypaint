@@ -11,6 +11,7 @@ import ChevronLeft from 'lucide-solid/icons/chevron-left';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
 import Move from 'lucide-solid/icons/move';
 import ListChecks from 'lucide-solid/icons/list-checks';
+import Spline from 'lucide-solid/icons/spline';
 import type { Ease } from '../../engine/anim/keyframes';
 import { cloneMotion, easeAt, keyTimes, MOTION_PROPS, type AnimMotion, type MotionProp } from '../../engine/anim/motion';
 import { animationState, setMotionDrag, totalSlots } from '../../state/animation-store';
@@ -46,7 +47,10 @@ import {
   valueAtPlayhead,
 } from '../../state/animation-motion';
 
+import { easeLabel } from '../../engine/anim/curve';
+import { curvesOpen, setCurvesOpen } from '../../state/motion-curves';
 import { copyKeys, deleteKeys, pasteKeys } from './key-actions';
+import CurveEditor from './curve-editor';
 
 const LABEL: Record<MotionProp, string> = {
   x: 'X',
@@ -98,6 +102,16 @@ const MotionPanel: Component = () => {
   const round = (p: MotionProp, v: number) => (p === 'x' || p === 'y' ? Math.round(v) : Math.round(v * 10) / 10);
   const keys = createMemo(() => keyTimes(targetMotion()));
   const ease = () => easeAt(targetMotion(), animationState.slot);
+  /** Curves shows when nothing else has taken the panel over. */
+  const curves = () => curvesOpen() && !selectingKeys() && !animationState.motionDrag && !!motionTarget();
+  /** The name of an ease picked in Curves, which this short list lacks. */
+  const otherEase = () => {
+    const e = ease();
+    if (!e || e === 'mixed' || EASES.some((o) => o.value === e)) return null;
+    const m = targetMotion();
+    const k = MOTION_PROPS.flatMap((p) => m?.[p] ?? []).find((x) => x.t === animationState.slot);
+    return { value: e, label: k ? easeLabel(k) : 'Custom curve' };
+  };
   const sel = createMemo(() => selectedKeyTimes());
   // The buttons act on every track's selection; the chips are this track's.
   const at = createMemo(() => selectedFrames());
@@ -133,8 +147,9 @@ const MotionPanel: Component = () => {
   return (
     <div
       class="anim-motion"
+      classList={{ 'is-curves': curves() }}
       ref={panelEl}
-      style={room() === null ? undefined : { 'max-height': `min(55vh, 460px, ${room()}px)` }}
+      style={room() === null ? undefined : { 'max-height': `min(${curves() ? '75vh, 620px' : '55vh, 460px'}, ${room()}px)` }}
       role="group"
       aria-label="Motion"
       data-testid="anim-motion"
@@ -151,6 +166,7 @@ const MotionPanel: Component = () => {
               </span>
               <span class="anim-motion__count">{keys().length} key{keys().length === 1 ? '' : 's'}</span>
             </div>
+            <Show when={!curves()}>
             <div class="anim-motion__keys">
               <button
                 class="anim-bar__ops-btn"
@@ -181,7 +197,8 @@ const MotionPanel: Component = () => {
                 <ChevronRight size={14} />
               </button>
             </div>
-            <Show when={hasKeyAtPlayhead() && !selectingKeys()}>
+            </Show>
+            <Show when={hasKeyAtPlayhead() && !selectingKeys() && !curves()}>
               <div class="anim-motion__nudge" role="group" aria-label="Retime this key">
                 <span class="anim-motion__label">Move this key</span>
                 <button
@@ -204,7 +221,7 @@ const MotionPanel: Component = () => {
                 </button>
               </div>
             </Show>
-            <Show when={!selectingKeys()}>
+            <Show when={!selectingKeys() && !curves()}>
             <button
               class="anim-bar__ops-btn anim-motion__drag-btn"
               classList={{ 'is-active': animationState.motionDrag }}
@@ -223,7 +240,22 @@ const MotionPanel: Component = () => {
                 X {Math.round(valueAtPlayhead('x'))} · Y {Math.round(valueAtPlayhead('y'))} px — drag the canvas, scrub the timeline
               </p>
             </Show>
-            <Show when={!animationState.motionDrag}>
+            <Show when={!animationState.motionDrag && !selectingKeys()}>
+              <button
+                class="anim-bar__ops-btn anim-motion__drag-btn"
+                classList={{ 'is-active': curves() }}
+                aria-pressed={curves()}
+                data-testid="anim-motion-curves"
+                data-tip="Shape how each value speeds up and slows down between keys"
+                onClick={() => setCurvesOpen(!curvesOpen())}
+              >
+                <Spline size={14} /> {curves() ? 'Editing curves — tap to go back' : 'Edit curves'}
+              </button>
+            </Show>
+            <Show when={curves()}>
+              <CurveEditor labels={LABEL} units={UNIT} />
+            </Show>
+            <Show when={!animationState.motionDrag && !curves()}>
               <button
                 class="anim-bar__ops-btn anim-motion__drag-btn"
                 classList={{ 'is-active': selectingKeys() }}
@@ -339,7 +371,7 @@ const MotionPanel: Component = () => {
                 </button>
               </div>
             </Show>
-            <Show when={!animationState.motionDrag && !selectingKeys()}>
+            <Show when={!animationState.motionDrag && !selectingKeys() && !curves()}>
             <For each={MOTION_PROPS}>
               {(p) => (
                 <div class="anim-motion__row">
@@ -386,11 +418,15 @@ const MotionPanel: Component = () => {
                 data-testid="anim-motion-ease"
                 disabled={!ease()}
                 value={ease() && ease() !== 'mixed' ? (ease() as string) : ''}
-                onChange={(e) => setEaseAtPlayhead(e.currentTarget.value as Ease)}
+                onChange={(e) => {
+                  const v = e.currentTarget.value as Ease;
+                  if (EASES.some((o) => o.value === v)) setEaseAtPlayhead(v);
+                }}
               >
                 <Show when={!ease() || ease() === 'mixed'}>
                   <option value="">{ease() === 'mixed' ? 'Mixed' : 'No key here'}</option>
                 </Show>
+                <Show when={otherEase()}>{(o) => <option value={o().value}>{o().label}</option>}</Show>
                 <For each={EASES}>{(o) => <option value={o.value}>{o.label}</option>}</For>
               </select>
             </label>

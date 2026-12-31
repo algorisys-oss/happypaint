@@ -13,7 +13,7 @@
  * GL context, and plain JSON for every serializer.
  */
 
-import { evaluateTrack, removeKey, setKey, type Ease, type Key } from './keyframes';
+import { EASE_NAMES, evaluateTrack, removeKey, setKey, type Ease, type Key } from './keyframes';
 
 export type MotionProp = 'x' | 'y' | 'rot' | 'scale' | 'opacity';
 
@@ -129,7 +129,6 @@ export function cloneMotion(m: AnimMotion | undefined | null): AnimMotion | unde
 export function sanitizeMotion(raw: unknown): AnimMotion | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
-  const eases: readonly Ease[] = ['hold', 'linear', 'ease', 'easeIn', 'easeOut', 'bezier'];
   const out: AnimMotion = {};
   for (const p of MOTION_PROPS) {
     const list = r[p];
@@ -140,7 +139,7 @@ export function sanitizeMotion(raw: unknown): AnimMotion | undefined {
       const { t, v, ease, bez } = k as Record<string, unknown>;
       if (typeof t !== 'number' || typeof v !== 'number' || !Number.isFinite(t) || !Number.isFinite(v)) continue;
       const key: Key = { t, v };
-      if (typeof ease === 'string' && (eases as readonly string[]).includes(ease)) key.ease = ease as Ease;
+      if (typeof ease === 'string' && (EASE_NAMES as readonly string[]).includes(ease)) key.ease = ease as Ease;
       if (Array.isArray(bez) && bez.length === 4 && bez.every((n) => typeof n === 'number' && Number.isFinite(n))) {
         key.bez = [bez[0], bez[1], bez[2], bez[3]];
       }
@@ -197,6 +196,14 @@ export function withoutPoseKey(m: AnimMotion | undefined | null, t: number): Ani
   return hasMotion(out) || out.pivot ? out : undefined;
 }
 
+/** A key with another ease; handles stay only on a bezier. */
+export function keyWithEase(k: Key, ease: Ease, bez?: Key['bez']): Key {
+  const out: Key = { ...k, ease };
+  if (ease === 'bezier' && (bez ?? k.bez)) out.bez = [...(bez ?? k.bez)!] as Key['bez'];
+  else delete out.bez;
+  return out;
+}
+
 /** Set the ease of every key at t (the span that starts there). */
 export function withEaseAt(m: AnimMotion | undefined | null, t: number, ease: Ease): AnimMotion | undefined {
   const out = cloneMotion(m);
@@ -204,7 +211,7 @@ export function withEaseAt(m: AnimMotion | undefined | null, t: number, ease: Ea
   for (const p of MOTION_PROPS) {
     const ks = out[p];
     if (!ks) continue;
-    out[p] = ks.map((k) => (k.t === t ? { ...k, ease } : k));
+    out[p] = ks.map((k) => (k.t === t ? keyWithEase(k, ease) : k));
   }
   return out;
 }
@@ -212,12 +219,15 @@ export function withEaseAt(m: AnimMotion | undefined | null, t: number, ease: Ea
 /** The ease shared by the keys at t, 'mixed' when they differ, or null. */
 export function easeAt(m: AnimMotion | undefined | null, t: number): Ease | 'mixed' | null {
   let found: Ease | null = null;
+  let bez = '';
   for (const p of MOTION_PROPS) {
     const k = keyAt(m, p, t);
     if (!k) continue;
     const e = k.ease ?? 'linear';
-    if (found && found !== e) return 'mixed';
+    const b = e === 'bezier' ? String(k.bez) : '';
+    if (found && (found !== e || b !== bez)) return 'mixed';
     found = e;
+    bez = b;
   }
   return found;
 }

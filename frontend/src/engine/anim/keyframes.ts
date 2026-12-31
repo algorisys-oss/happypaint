@@ -15,7 +15,15 @@
  * next key. Pure maths, no imports: testable without a GL context.
  */
 
-export type Ease = 'hold' | 'linear' | 'ease' | 'easeIn' | 'easeOut' | 'bezier';
+export type Ease =
+  | 'hold' | 'linear' | 'ease' | 'easeIn' | 'easeOut' | 'bezier'
+  /** Several swings in one span, which no single curve can draw (v0.273.0). */
+  | 'bounceIn' | 'bounceOut' | 'elasticIn' | 'elasticOut';
+
+/** Every ease a key may carry (files are checked against it). */
+export const EASE_NAMES: readonly Ease[] = [
+  'hold', 'linear', 'ease', 'easeIn', 'easeOut', 'bezier', 'bounceIn', 'bounceOut', 'elasticIn', 'elasticOut',
+];
 
 export interface Key {
   /** Time in timeline slots. */
@@ -33,23 +41,36 @@ export interface TrackOptions {
 }
 
 /** The named eases as CSS cubic-bezier control points. */
-const PRESETS: Record<'ease' | 'easeIn' | 'easeOut', [number, number, number, number]> = {
+export const NAMED_BEZIERS: Record<'ease' | 'easeIn' | 'easeOut', [number, number, number, number]> = {
   ease: [0.42, 0, 0.58, 1],
   easeIn: [0.42, 0, 1, 1],
   easeOut: [0, 0, 0.58, 1],
 };
 
 /**
- * y of a CSS cubic-bezier(x1, y1, x2, y2) at progress x. Solves x(s) = x
- * with Newton steps, falling back to bisection where the slope is flat.
- * x1 and x2 are clamped to 0..1 (as CSS does) so x(s) stays monotonic; y may
- * leave 0..1, which is how overshoot is drawn.
+ * y of a CSS cubic-bezier(x1, y1, x2, y2) at progress x. y may leave 0..1,
+ * which is how overshoot is drawn.
  */
 export function cubicBezierEase(x1: number, y1: number, x2: number, y2: number, x: number): number {
   if (x <= 0) return 0;
   if (x >= 1) return 1;
-  const ax1 = Math.min(1, Math.max(0, x1));
-  const ax2 = Math.min(1, Math.max(0, x2));
+  const s = bezierParam(x1, x2, x);
+  return 3 * y1 * s * (1 - s) ** 2 + 3 * y2 * s * s * (1 - s) + s ** 3;
+}
+
+/**
+ * The curve parameter s where a CSS cubic-bezier reaches progress x. Solves
+ * x(s) = x with Newton steps, falling back to bisection where the slope is
+ * flat. Handles that would make time run backwards are clamped to 0..1.
+ */
+export function bezierParam(x1: number, x2: number, x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  // Half of a steep curve can need a handle a little outside its own span, and
+  // still run forwards all the way (its slope's Bernstein terms say so).
+  const forwards = x1 >= 0 && x2 <= 1 && x2 - x1 >= -Math.sqrt(x1 * (1 - x2)) - 1e-9;
+  const ax1 = forwards ? x1 : Math.min(1, Math.max(0, x1));
+  const ax2 = forwards ? x2 : Math.min(1, Math.max(0, x2));
   const bx = (s: number) => 3 * ax1 * s * (1 - s) ** 2 + 3 * ax2 * s * s * (1 - s) + s ** 3;
   const dbx = (s: number) => 3 * ax1 * (1 - s) ** 2 + 6 * (ax2 - ax1) * s * (1 - s) + 3 * (1 - ax2) * s * s;
   let s = x;
@@ -70,7 +91,7 @@ export function cubicBezierEase(x1: number, y1: number, x2: number, y2: number, 
       s = (lo + hi) / 2;
     }
   }
-  return 3 * y1 * s * (1 - s) ** 2 + 3 * y2 * s * s * (1 - s) + s ** 3;
+  return s;
 }
 
 /** Eased progress 0..1 (or beyond, for overshoot) at linear progress u. */
@@ -81,14 +102,41 @@ export function easeValue(ease: Ease | undefined, u: number, bez?: Key['bez']): 
     case 'ease':
     case 'easeIn':
     case 'easeOut': {
-      const p = PRESETS[ease];
+      const p = NAMED_BEZIERS[ease];
       return cubicBezierEase(p[0], p[1], p[2], p[3], u);
     }
     case 'bezier':
       return bez ? cubicBezierEase(bez[0], bez[1], bez[2], bez[3], u) : u;
+    case 'bounceOut':
+      return bounceOut(u);
+    case 'bounceIn':
+      return 1 - bounceOut(1 - u);
+    case 'elasticOut':
+      return elasticOut(u);
+    case 'elasticIn':
+      return 1 - elasticOut(1 - u);
     default:
       return u;
   }
+}
+
+/** Penner's bounce: a ball landing on the value, four contacts. */
+function bounceOut(u: number): number {
+  const n = 7.5625;
+  const d = 2.75;
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  if (u < 1 / d) return n * u * u;
+  if (u < 2 / d) return n * (u - 1.5 / d) ** 2 + 0.75;
+  if (u < 2.5 / d) return n * (u - 2.25 / d) ** 2 + 0.9375;
+  return n * (u - 2.625 / d) ** 2 + 0.984375;
+}
+
+/** Penner's elastic: a spring that overshoots and settles on the value. */
+function elasticOut(u: number): number {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  return 2 ** (-10 * u) * Math.sin(((u * 10 - 0.75) * 2 * Math.PI) / 3) + 1;
 }
 
 const finite = (n: number, fallback: number) => (Number.isFinite(n) ? n : fallback);

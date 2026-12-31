@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.273.0',
+    date: '2026-12-31',
+    title: 'Curve editor for motion',
+    items: [
+      'Motion ▸ Edit curves shows each value as a graph over time. Drag keys and handles, by finger, pen or mouse, to shape how a move speeds up and slows down.',
+      '24 ready-made eases, including Back, Bounce and Elastic, and you can save your own.',
+      'Smooth makes motion flow through a key, and Add key leaves the motion as it was.',
+    ],
+  },
+  {
     version: '0.272.5',
     date: '2026-12-31',
     title: 'Brighter glows in 16-bit',

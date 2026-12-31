@@ -561,6 +561,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Motion ▸ a value', 'Drag the slider or type a number: that property gets a key at the playhead'],
       ['Motion ▸ Move on canvas', 'Drag the canvas (finger, pen or mouse) to move the track: keys X and Y at the playhead, one Undo step per drag · the panel shrinks to a strip · tap again or close the panel to paint'],
       ['Drag a motion key ◇', 'Moves the key to another frame · tap goes to it · Motion ▸ Move this key nudges it one frame'],
+      ['Motion ▸ Edit curves', 'Drag diamonds to change a key’s frame and value, and round handles to shape speed · tap the graph to move the playhead, pinch or scroll to zoom · the strip below has ready-made eases (Back, Bounce, Elastic…) and your own · Shift keeps one direction, Esc drops the drag'],
       ['Motion ▸ Select keys', 'Drag along a track row to box-select, or tap a key or its frame number · then drag them together, stretch, copy, paste or delete · Shift / Ctrl / Cmd-click a diamond selects without the mode'],
       ['Keys on several tracks', 'Drag over more than one row, tap keys on any row, or tap All tracks · they move and stretch in step, one Undo step'],
       ['Paste keys', 'Tap Paste at frame N · one track lands on the track you are on, several on their own tracks · keys past the last frame make the timeline longer'],
