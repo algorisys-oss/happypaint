@@ -27,6 +27,7 @@ export interface StrokeDither {
   seed: number;
   rect: Rect;
 }
+import type { AddModel } from './color/add-model';
 import { BLEND_GLSL, BLEND_MODE_INDEX, DISSOLVE_INDEX } from './renderer/blend-glsl';
 import { effectReach, hasActiveStyles, type LayerStyles } from './styles/layer-styles';
 
@@ -441,7 +442,7 @@ uniform sampler2D u_src;
 uniform sampler2D u_backdrop;
 uniform float u_opacity;
 uniform int u_mode;
-uniform float u_linear;       // 1 = scene-linear doc: wrap blend math in sRGB
+uniform float u_linear;       // 1 = scene-linear doc: wrap blend math in sRGB; 2 = and Add model 2
 uniform float u_alphaLock;    // 1 = recolour inside the backdrop's own alpha
 // Stroke flatten onto an 8-bit layer (v0.255.3): 1 = add ±½ level of noise
 // where the stroke covers, seeded per stroke, so the float stroke's fine
@@ -537,12 +538,16 @@ void main() {
   // Normal — see docs/bugs/bug-fixes.md (v0.176.5).
   if (u_alphaLock > 0.5) {
     outColor = ditherOut(vec4((as * B + (1.0 - as) * Cb) * ab, ab), as);
+    if (u_linear > 1.5 && u_mode == 18) outColor.rgb = min(outColor.rgb, max(vec3(ab), bp.rgb));
     if (u_linear > 0.5) outColor = premSrgb2Lin(outColor);
     return;
   }
   float ao = as + ab * (1.0 - as);
   vec3 outPremult = as * (1.0 - ab) * Cs + as * ab * B + (1.0 - as) * ab * Cb;
   outColor = ditherOut(vec4(outPremult, ao), as);
+  // Add model 2: stop at white, as an 8-bit buffer does — but never darken a
+  // backdrop that is already brighter than white.
+  if (u_linear > 1.5 && u_mode == 18) outColor.rgb = min(outColor.rgb, max(vec3(1.0), bp.rgb));
   if (u_linear > 0.5) outColor = premSrgb2Lin(outColor);
 }`;
 
@@ -714,6 +719,8 @@ export function quadHomography(c: { x: number; y: number }[]): Float32Array {
 export class Compositor {
   /** The drawing's pigment model (1 or 2) for the Pigment Glaze blend. */
   pigmentModel = 1;
+  /** The drawing's Add model (color/add-model.ts); only matters in a float doc. */
+  addModel: AddModel = 1;
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
   private readonly distortProgram: WebGLProgram;
@@ -3185,7 +3192,7 @@ export class Compositor {
     gl.disable(gl.BLEND);
     gl.uniformMatrix3fv(this.uBlendMatrix, false, target.matrix);
     gl.uniform1f(this.uBlendOpacity, opacity);
-    gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
+    gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? this.addModel : 0);
     gl.uniform1f(this.uBlendAlphaLock, 0);
     gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode === 'pass-through' ? 'normal' : mode] ?? 0);
     this.setBlendIf(bif);
@@ -3260,7 +3267,7 @@ export class Compositor {
       gl.disable(gl.BLEND);
       gl.uniformMatrix3fv(this.uBlendMatrix, false, this.docMatrix);
       gl.uniform1f(this.uBlendOpacity, stroke.opacity);
-      gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
+      gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? this.addModel : 0);
       gl.uniform1f(this.uBlendAlphaLock, 0);
       gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[stroke.blendMode] ?? 0);
       this.setBlendIf(undefined);
@@ -3763,7 +3770,7 @@ export class Compositor {
     gl.disable(gl.BLEND);
     gl.uniformMatrix3fv(this.uBlendMatrix, false, this.docMatrix);
     gl.uniform1f(this.uBlendOpacity, opacity);
-    gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
+    gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? this.addModel : 0);
     gl.uniform1f(this.uBlendAlphaLock, alphaLock ? 1 : 0);
     gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode === 'pass-through' ? 'normal' : mode] ?? 0);
     this.setBlendIf(blendIfIsOff(blendIf) ? undefined : blendIf);
@@ -4123,12 +4130,12 @@ export class Compositor {
   /**
    * Whether `mode` can take the fixed-function GL-blend fast path. In a
    * scene-linear (float) doc, multiply/screen must blend in sRGB (the shader
-   * path, sRGB-wrapped) to keep their look, so only normal/add stay fixed —
-   * those are correct composited in linear. 8-bit docs keep all four.
+   * path, sRGB-wrapped) to keep their look, and so does add from model 2 on
+   * (color/add-model.ts). Normal is correct composited in linear. 8-bit docs keep all four.
    */
   private fixedMode(mode: BlendMode): boolean {
     if (mode === 'pass-through') return true; // on a layer it is Normal
-    if (isFloatColor(this.gl)) return mode === 'normal' || mode === 'add';
+    if (isFloatColor(this.gl)) return mode === 'normal' || (mode === 'add' && this.addModel === 1);
     return FIXED_MODES.has(mode);
   }
 

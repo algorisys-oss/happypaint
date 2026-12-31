@@ -1173,6 +1173,19 @@ describe('a file that names no depth (R10 corpus)', () => {
   });
 });
 
+describe('Add blending model (addModel, v0.272.5)', () => {
+  test('a new drawing keeps model 2 through a save', async () => {
+    const blob = await encodeHappyPaint({ ...meta(), addModel: 2 }, [leaf('a')], null, '0.0.0-test');
+    expect((await decodeHappyPaint(blob)).meta.addModel).toBe(2);
+  });
+  test('an older drawing stores nothing, so it keeps its look', async () => {
+    for (const addModel of [undefined, 1]) {
+      const blob = await encodeHappyPaint({ ...meta(), addModel }, [leaf('a')], null, '0.0.0-test');
+      expect((await decodeHappyPaint(blob)).meta.addModel).toBeUndefined();
+    }
+  });
+});
+
 describe('pigment mixing model (pigmentModel, v0.257.0)', () => {
   test('a spectral drawing keeps model 2 through a save', async () => {
     const blob = await encodeHappyPaint({ ...meta(), pigmentModel: 2 }, [leaf('a')], null, '0.0.0-test');

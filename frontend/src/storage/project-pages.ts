@@ -31,6 +31,7 @@ export async function createProjectPage(
       paper: spec.paper,
       wetModel: spec.wetModel,
       pigmentModel: spec.pigmentModel,
+      addModel: spec.addModel,
       background: spec.background,
       projectId: project.id,
       updatedAt: Date.now(),

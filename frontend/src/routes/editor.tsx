@@ -181,6 +181,8 @@ interface LoadedDoc {
   wetModel?: number;
   /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
   pigmentModel?: number;
+  /** How Add sums in a float drawing (v0.272.5): 2 = as in 8-bit; absent = linear light. */
+  addModel?: number;
   /** Whether it carries its fonts (R5; stored false = off). */
   embedFonts?: boolean;
   /** New-doc background (hex or 'transparent'); used only on first open. */
@@ -423,6 +425,7 @@ async function applyLoadedDoc(
     paper: stored.meta.paper,
     wetModel: stored.meta.wetModel,
     pigmentModel: stored.meta.pigmentModel,
+    addModel: stored.meta.addModel,
     background: stored.meta.background,
     animation: stored.meta.animation,
     guides: stored.meta.guides,
@@ -1574,6 +1577,7 @@ const Editor: Component = () => {
                   paper={effectivePaper()}
                   wetModel={doc().wetModel}
                   pigmentModel={doc().pigmentModel}
+                  addModel={doc().addModel}
                   background={doc().background}
                   documentId={doc().id}
                   initialLayers={doc().layers}

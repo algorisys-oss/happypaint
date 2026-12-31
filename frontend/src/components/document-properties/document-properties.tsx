@@ -19,6 +19,8 @@ import { pushEscape } from '../../utils/escape-stack';
 import { embedFontsOn, setEmbedFonts } from '../../state/drawing-fonts';
 import { pigmentModelBound, pigmentModelNow, setPigmentModel } from '../../state/pigment-mixing';
 import { pigmentModelOf } from '../../engine/color/pigment-model';
+import { addModelBound, addModelNow, setAddModel } from '../../state/add-blending';
+import { addModelOf } from '../../engine/color/add-model';
 
 /**
  * DocumentProperties — a read-only summary of the open document: name, pixel
@@ -223,6 +225,23 @@ const DocumentProperties: Component<{
                   <option value="3">Spectral, covering</option>
                   <option value="2">Spectral</option>
                   <option value="1">Classic</option>
+                </select>
+              </dd>
+            </div>
+          </Show>
+          <Show when={addModelBound() && (active() ?? props.depth) !== '8-bit'}>
+            <div class="docprops__row">
+              <dt class="docprops__label">Add blending</dt>
+              <dd class="docprops__value">
+                <select
+                  class="docprops__pigment"
+                  aria-label="Add blending"
+                  data-tip="How the Add blend mode brightens in this 16 or 32-bit drawing. Same as 8-bit gives full, bright glows (new drawings since v0.272.5). Softer adds in linear light, so glows are dimmer; drawings made earlier keep it. Changing it redraws every layer and group set to Add; flattened paint stays as it is."
+                  value={String(addModelNow())}
+                  onChange={(e) => setAddModel(addModelOf(Number(e.currentTarget.value)))}
+                >
+                  <option value="2">Same as 8-bit</option>
+                  <option value="1">Softer (linear light)</option>
                 </select>
               </dd>
             </div>

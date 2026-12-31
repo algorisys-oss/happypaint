@@ -1,7 +1,9 @@
 import { CURRENT_PIGMENT_MODEL, pigmentModelOf, storedPigmentModel } from '../../engine/color/pigment-model';
+import { CURRENT_ADD_MODEL, addModelOf, storedAddModel } from '../../engine/color/add-model';
 import { cloneMotion, type AnimMotion } from '../../engine/anim/motion';
 import { motionTarget, restoreMotion, setPositionAtPlayhead, targetMotion, valueAtPlayhead } from '../../state/animation-motion';
 import { bindPigmentModel } from '../../state/pigment-mixing';
+import { bindAddModel } from '../../state/add-blending';
 import { drawingSounds } from '../../audio/drawing-sounds';
 import { hideTextHint, textHintShown, textHintWords } from '../../state/text-hint';
 import { strokeSound } from '../../state/drawing-sounds-store';
@@ -444,6 +446,8 @@ interface PaintCanvasProps {
   wetModel?: number;
   /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
   pigmentModel?: number;
+  /** How Add sums in a float drawing (v0.272.5): 2 = as in 8-bit; absent = linear light. */
+  addModel?: number;
   /** New-doc background: hex or 'transparent'; only used when initialLayers
    *  is empty (the engine then creates the default layer set). */
   background?: string;
@@ -1334,6 +1338,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       paper: props.paper,
       wetModel: props.wetModel,
       pigmentModel: props.pigmentModel,
+      addModel: props.addModel,
       initialLayers: props.initialLayers,
       // A text layer whose font is missing keeps its stored pixels (R5).
       fontMissing,
@@ -2182,6 +2187,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               colorSpace: ownMeta.colorSpace,
               wetModel: ownMeta.wetModel,
               pigmentModel: storedPigmentModel(ownMeta.pigmentModel),
+              addModel: storedAddModel(ownMeta.addModel),
               updatedAt: Date.now(),
               thumbnail,
             },
@@ -2415,6 +2421,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       paper: props.paper,
       wetModel: props.wetModel,
       pigmentModel: pigmentModelOf(props.pigmentModel) as number,
+      addModel: addModelOf(props.addModel) as number,
       embedFonts: props.embedFonts !== false,
     };
     // Document properties ▸ Fonts: carry the fonts or not (R5). Saved with the
@@ -2444,6 +2451,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
     onCleanup(() => bindPigmentModel(CURRENT_PIGMENT_MODEL, null));
+    // Document properties ▸ Add blending (v0.272.5): the whole drawing redraws.
+    bindAddModel(addModelOf(ownMeta.addModel), (model) => {
+      ownMeta.addModel = model;
+      engine.setAddModel(model);
+      markDirty();
+    });
+    onCleanup(() => bindAddModel(CURRENT_ADD_MODEL, null));
     // A font that arrives (added, or a slow web font) clears its warnings.
     const onFontsLoaded = () => engine.fontsChanged();
     document.fonts.addEventListener('loadingdone', onFontsLoaded);
@@ -2793,6 +2807,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             paper: ownMeta.paper,
             wetModel: ownMeta.wetModel,
             pigmentModel: storedPigmentModel(ownMeta.pigmentModel),
+            addModel: storedAddModel(ownMeta.addModel),
             animation: animationMetaForSave(),
             guides: guidesForSave(),
             savedSelections: engine.savedSelectionsForSave(),
@@ -3210,6 +3225,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             paper: ownMeta.paper,
             wetModel: ownMeta.wetModel,
             pigmentModel: storedPigmentModel(ownMeta.pigmentModel),
+            addModel: storedAddModel(ownMeta.addModel),
             updatedAt: Date.now(),
             thumbnail,
             animation: animationMetaForSave(),

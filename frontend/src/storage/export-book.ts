@@ -53,6 +53,7 @@ export async function exportBook(
         paper: meta.paper,
         wetModel: meta.wetModel,
         pigmentModel: meta.pigmentModel,
+        addModel: meta.addModel,
         animation: meta.animation,
         guides: meta.guides,
         savedSelections: meta.savedSelections,

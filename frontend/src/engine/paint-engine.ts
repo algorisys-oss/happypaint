@@ -36,6 +36,7 @@ import { customTipData, isBuiltinTip } from './brush/brush-tips';
 import { tipAngleRadOf, tipRoundnessOf } from './brush/tip-form';
 import { pigmentOpacity } from './brush/paint-medium';
 import { pigmentModelOf, type PigmentModel } from './color/pigment-model';
+import { addModelOf, type AddModel } from './color/add-model';
 import { SmudgeRenderer } from './brush/smudge-renderer';
 import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
 import { WetRenderer, WetClock, SIM_DT_MS, type WashBand, type WetDab, type WetTip } from './wet/wet-renderer';
@@ -403,6 +404,8 @@ export interface PaintEngineOptions {
   wetModel?: number;
   /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
   pigmentModel?: number;
+  /** How Add sums in a float drawing (v0.272.5): 2 = as in 8-bit; absent = linear light. */
+  addModel?: number;
   /** Called when the engine needs the UI to schedule a redraw. */
   onNeedsRender?: () => void;
   /** Called whenever undo/redo availability (or what history holds) changes. */
@@ -1053,6 +1056,7 @@ export class PaintEngine {
   /** The drawing's pigment-mixing model (v0.257.0; color/pigment-model.ts):
    *  what wet paint, mixer brushes and the Pigment Glaze blend mix with. */
   private pigmentModel: PigmentModel = 1;
+  private addModel: AddModel = 1;
 
   /** Active recording (null = not recording). Set via startRecording(). */
   private recorder: Recorder | null = null;
@@ -1189,6 +1193,7 @@ export class PaintEngine {
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
     this.pigmentModel = pigmentModelOf(options.pigmentModel);
+    this.addModel = addModelOf(options.addModel);
     this.applyPigmentModel();
     primeFloatReads(gl); // once per context, never per read (v0.253.3)
     this.heightRenderer = new HeightRenderer(gl);
@@ -4754,7 +4759,22 @@ export class PaintEngine {
     this.record('pigmentModel', { model });
   }
 
+  /**
+   * Switch how Add sums in a float drawing (Document properties ▸ Add
+   * blending; color/add-model.ts). Live layers, groups and brush strokes that
+   * use Add look different at once; pixels already flattened keep theirs.
+   */
+  setAddModel(model: AddModel): void {
+    if (model === this.addModel) return;
+    this.addModel = model;
+    this.applyPigmentModel();
+    this.record('addModel', { model });
+    this.contentChanged();
+  }
+
+  /** Hand the drawing's colour models to the renderers that mix with them. */
   private applyPigmentModel(): void {
+    this.compositor.addModel = this.addModel;
     this.compositor.pigmentModel = this.pigmentModel;
     this.smudgeRenderer.pigmentModel = this.pigmentModel;
     this.wetRenderer.setPigmentModel(this.pigmentModel);
@@ -4848,6 +4868,7 @@ export class PaintEngine {
       case 'clearLayer': this.clearLayer(a.id as string); break;
       case 'wetModel': break; // v0.199.0 recordings: one physics now, nothing to switch
       case 'pigmentModel': this.setPigmentModel(pigmentModelOf(a.model)); break;
+      case 'addModel': this.setAddModel(addModelOf(a.model)); break;
       case 'fillLayerSolid': this.fillLayerSolid(a.id as string, a.color as Rgb); break;
       case 'setActiveLayer': this.setActiveLayer(a.id as string); break;
       case 'setLayerLook': this.setLayerLook(a.id as string, a.look as LookPatch); break;

@@ -1,6 +1,7 @@
 import { A, useNavigate } from '@solidjs/router';
 import { CURRENT_WET_MODEL } from '../engine/wet/wet-model';
 import { CURRENT_PIGMENT_MODEL } from '../engine/color/pigment-model';
+import { CURRENT_ADD_MODEL } from '../engine/color/add-model';
 import type { Component } from 'solid-js';
 import { createEffect, createResource, createSignal, For, lazy, Match, onCleanup, Show, Switch } from 'solid-js';
 import Plus from 'lucide-solid/icons/plus';
@@ -268,6 +269,7 @@ const Gallery: Component = () => {
         paper: spec.paper,
         wetModel: spec.wetModel,
         pigmentModel: spec.pigmentModel,
+        addModel: spec.addModel,
         background: spec.background,
       });
       resetTextStyle();
@@ -291,6 +293,7 @@ const Gallery: Component = () => {
         paper: spec.paper,
         wetModel: spec.wetModel,
         pigmentModel: spec.pigmentModel,
+        addModel: spec.addModel,
         background: spec.background,
         updatedAt: Date.now(),
         thumbnail: null,
@@ -369,6 +372,7 @@ const Gallery: Component = () => {
         depth: psd.bitDepth > 8 ? '16-bit-float' : '8-bit',
         wetModel: CURRENT_WET_MODEL,
         pigmentModel: CURRENT_PIGMENT_MODEL,
+        addModel: CURRENT_ADD_MODEL,
         updatedAt: Date.now(),
         thumbnail: null,
         psd: psd.psd,

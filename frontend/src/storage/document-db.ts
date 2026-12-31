@@ -237,6 +237,8 @@ export interface StoredDocMeta {
   wetModel?: number;
   /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
   pigmentModel?: number;
+  /** How Add sums in a float drawing (v0.272.5): 2 = as in 8-bit; absent = linear light. */
+  addModel?: number;
   /** New-document background: hex colour or 'transparent'; undefined = white.
    *  Only consulted while `data.layers` is empty (first open creates them). */
   background?: string;
@@ -783,6 +785,8 @@ export interface StoredProject {
     wetModel?: number;
     /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
     pigmentModel?: number;
+    /** How Add sums in a float drawing (v0.272.5): 2 = as in 8-bit; absent = linear light. */
+    addModel?: number;
     background?: string;
   };
   /** Reading direction — mirrors spreads without changing which pages pair. */

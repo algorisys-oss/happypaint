@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.272.5',
+    date: '2026-12-31',
+    title: 'Brighter glows in 16-bit',
+    items: [
+      'Add layers, groups and glow brushes are now as bright in new 16-bit and 32-bit drawings as in 8-bit ones.',
+      'Drawings you already have keep their look. To switch one, open Document properties ▸ Add blending.',
+    ],
+  },
+  {
     version: '0.272.4',
     date: '2026-12-31',
     title: 'Search the manual',

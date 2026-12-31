@@ -25,6 +25,7 @@ import { PAPER_PRESETS, type PaperPreset } from '../../utils/paper-presets';
 import PaperPicker from '../paper-picker/paper-picker';
 import { CURRENT_WET_MODEL } from '../../engine/wet/wet-model';
 import { CURRENT_PIGMENT_MODEL } from '../../engine/color/pigment-model';
+import { CURRENT_ADD_MODEL } from '../../engine/color/add-model';
 import type { SizePreset } from './saved-presets';
 import { addRecentSize, addSavedPreset, removeSavedPreset, renameSavedPreset, savedPresetId } from './saved-presets';
 
@@ -41,6 +42,8 @@ export interface NewDocumentSpec {
   wetModel?: number;
   /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
   pigmentModel?: number;
+  /** How Add sums in a float drawing (v0.272.5): 2 = as in 8-bit; absent = linear light. */
+  addModel?: number;
   /** Background layer fill: a hex colour, or 'transparent' for none.
    *  Undefined = white (the classic default). */
   background?: string;
@@ -352,6 +355,7 @@ const NewDocumentDialog: Component<{
       wetModel: CURRENT_WET_MODEL,
       // …and spectral pigment mixing (v0.257.0).
       pigmentModel: CURRENT_PIGMENT_MODEL,
+      addModel: CURRENT_ADD_MODEL,
       background: bgTransparent() ? 'transparent' : bgColor(),
     });
     // If it failed, let them try again rather than stranding the dialog.

@@ -21,6 +21,7 @@ import { FLOAT_TILE_MIME } from './tile-float';
 import { checkCanvas, checkManifestSpan, checkNodes, checkRef, FileFormatError, inflateLimited, MAX_MANIFEST_BYTES, nodeRefs, parseManifest } from './container-guard';
 import { crc32 } from './crc32';
 import { storedPigmentModel } from '../engine/color/pigment-model';
+import { storedAddModel } from '../engine/color/add-model';
 
 /**
  * happypaint-file — the native `.happypaint` document format.
@@ -172,6 +173,8 @@ export interface HappyPaintMeta {
   wetModel?: number;
   /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
   pigmentModel?: number;
+  /** How Add sums in a float drawing (v0.272.5): 2 = as in 8-bit; absent = linear light. */
+  addModel?: number;
   /** Animation Assist settings (docs/animation-spec.md); absent = never used.
    *  Additive JSON — older readers ignore it (no format version bump). */
   animation?: StoredAnimation;
@@ -330,6 +333,8 @@ interface Manifest {
     wetModel?: number;
     /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
     pigmentModel?: number;
+    /** How Add sums in a float drawing (v0.272.5): 2 = as in 8-bit; absent = linear light. */
+    addModel?: number;
     animation?: StoredAnimation;
     /** Drawing guides (docs/rulers-guides-spec.md); additive JSON, no version
      *  bump — an older reader simply ignores the key. */
@@ -555,7 +560,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, pigmentModel: storedPigmentModel(meta.pigmentModel), animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols, swatches: meta.swatches, artBrushes: meta.artBrushes, fillPatterns: meta.fillPatterns,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, pigmentModel: storedPigmentModel(meta.pigmentModel), addModel: storedAddModel(meta.addModel), animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols, swatches: meta.swatches, artBrushes: meta.artBrushes, fillPatterns: meta.fillPatterns,
       ...(meta.brushAssets?.length
         ? { assets: meta.brushAssets.map((a) => ({ kind: a.kind, id: a.id, ...(a.name ? { name: a.name } : {}), ...(a.sha256 ? { sha256: a.sha256 } : {}), chunk: push(a.data) })) }
         : {}),
@@ -817,7 +822,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth ?? depthBeforeSelector(manifest.app), paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, pigmentModel: storedPigmentModel(d.pigmentModel), animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined, swatches: Array.isArray(d.swatches) ? d.swatches : undefined, artBrushes: Array.isArray(d.artBrushes) ? d.artBrushes : undefined, fillPatterns: Array.isArray(d.fillPatterns) ? d.fillPatterns : undefined,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth ?? depthBeforeSelector(manifest.app), paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, pigmentModel: storedPigmentModel(d.pigmentModel), addModel: storedAddModel(d.addModel), animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined, swatches: Array.isArray(d.swatches) ? d.swatches : undefined, artBrushes: Array.isArray(d.artBrushes) ? d.artBrushes : undefined, fillPatterns: Array.isArray(d.fillPatterns) ? d.fillPatterns : undefined,
       ...(Array.isArray(d.assets) ? { brushAssets: readAssets(d.assets) } : {}),
       ...(Array.isArray(d.fontLinks) ? { fontLinks: readFontLinks(d.fontLinks) } : {}),
       ...(d.embedFonts === false ? { embedFonts: false as const } : {}),
