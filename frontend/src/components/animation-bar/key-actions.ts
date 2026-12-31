@@ -12,6 +12,7 @@ import {
   clearKeySelection,
   copySelectedKeys,
   deleteSelectedKeys,
+  keyRows,
   pasteKeysAtPlayhead,
   selectAllKeys,
   selectedKeyCount,
@@ -51,10 +52,11 @@ export function deleteKeys(): void {
 }
 
 export function pasteKeys(): void {
+  const rows = keyRows().some((k) => k.part) ? 'rows' : 'tracks';
   const r = pasteKeysAtPlayhead();
-  const parts = [`${plural(r.pasted, 'key')} pasted${r.tracks > 1 ? ` on ${r.tracks} tracks` : ''}`];
+  const parts = [`${plural(r.pasted, 'key')} pasted${r.tracks > 1 ? ` on ${r.tracks} ${rows}` : ''}`];
   if (r.grewTo) parts.push(`the timeline is now ${r.grewTo} frames`);
-  if (r.tracksLeft) parts.push(`${plural(r.tracksLeft, 'copied track')} had no track to go on`);
+  if (r.tracksLeft) parts.push(`${plural(r.tracksLeft, `copied ${rows.slice(0, -1)}`)} had no ${rows.slice(0, -1)} to go on`);
   if (r.keysLeft) parts.push(`${plural(r.keysLeft, 'key')} past the longest hold left out`);
   flashNotice(parts.join(' · '), parts.length > 1 ? 4000 : undefined);
 }

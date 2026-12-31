@@ -1,3 +1,4 @@
+import { pathToNode } from '../engine/anim/motion-tree';
 import type { LayerMeta } from '../engine/paint-engine';
 
 /**
@@ -112,7 +113,7 @@ export function trackOfLayer(layers: LayerMeta[], layerId: string): Track | null
   for (let i = 0; i < layers.length; i++) {
     const n = layers[i];
     if (n.id === layerId) return tracks[i];
-    if (n.children?.some((c) => c.id === layerId)) return tracks[i];
+    if (n.children && pathToNode(n.children, layerId).length) return tracks[i];
   }
   return null;
 }

@@ -1140,7 +1140,8 @@ const Docs: Component = () => {
           <ul>
             <li>
               <strong>Which brushes:</strong> every brush in the Ink category
-              (Ink, Studio Pen, Fineliner, Dynamic Liner, Gel Pen, Sumi-e
+              (Ink, Studio Pen, Fineliner, Dynamic Liner, Gel Pen, Lettering
+              Pen, Sumi-e
               Brush, Dry Ink, Crowquill, Comic Inker, Chisel Inker) and the
               manga dip pens (G-pen, Maru Pen, Kabura Pen, School Pen). Other
               brushes never run out, even with the mode on.
@@ -1222,7 +1223,8 @@ const Docs: Component = () => {
               has loaded, the first stroke uses a made-up scratch. Charcoal and the chalks and pastels (Chalk,
               Charcoal, Soft Pastel, Pastel C, Compressed Charcoal, Charcoal
               Rock Soft, Oil Pastel) give a coarser, deeper drag. The ink pens
-              and nibs (Ink, Studio Pen, Fineliner, Dynamic Liner, Gel Pen, Dry
+              and nibs (Ink, Studio Pen, Fineliner, Dynamic Liner, Gel Pen, Lettering
+              Pen, Dry
               Ink, Crowquill, Comic Inker, Chisel Inker and the manga G-pen,
               Maru, Kabura, School pen and Millipen) give short, thin, high
               ticks. Marker, Chisel Marker and Twist Calligraphy squeak like
@@ -1323,6 +1325,42 @@ const Docs: Component = () => {
             <strong>search box</strong> at the top — type “grain”, “tilt”,
             “velocity”… to filter the panel down to the matching sections.
           </p>
+
+          <h3>Lettering speech bubbles by hand</h3>
+          <p>
+            To write the words yourself, draw the bubble with the Ellipse shape
+            (or any pen), then write on a layer above it with the{' '}
+            <strong>Lettering Pen</strong> in the Ink category. It gives an even
+            line with clean ends, however short the stroke. (For typed words,
+            use the Text tool and its Balloon row.)
+          </p>
+          <ul>
+            <li>
+              <strong>Size:</strong> the pen starts at 6 px, which suits
+              capitals about 45 px tall (a common size on a 300 DPI page).
+              Raise it for shouting, lower it for whispers.
+            </li>
+            <li>
+              <strong>Level lines:</strong> pull two straight guides from the
+              rulers, one for the tops of the letters and one for their feet.
+            </li>
+            <li>
+              <strong>Also good:</strong> Gel Pen, Ink and Dynamic Liner, whose
+              line follows your pressure more, and Fineliner once you raise its
+              size to about 6 px.
+            </li>
+            <li>
+              <strong>Turn Taper off first:</strong> Comic Inker, Chisel Inker,
+              Crowquill, G-pen, Maru Pen, Kabura Pen and School Pen draw every
+              stroke to a point, so short strokes nearly vanish. Set both Taper
+              sliders to 0 to letter with them.
+            </li>
+            <li>
+              <strong>Turn the Stabilizer off first:</strong> Millipen and
+              Studio Pen straighten small curves such as O, U and S. Studio Pen
+              has Taper as well.
+            </li>
+          </ul>
 
           <h3>Choosing a brush for the job</h3>
           <PropTable
@@ -2582,6 +2620,11 @@ const Docs: Component = () => {
               { k: 'Play range (mark in/out)', v: 'Shift + I sets the in point and Shift + O the out point (both are in the ⚑ panel too). Playback then loops inside that range only, and the ruler hatches the slots outside it. Press play from outside the range and it starts at the in point rather than playing nothing. "Full range" clears it. Markers and the range are saved with the document.' },
               { k: 'Out of pegs', v: 'Animators slide the paper under their hand to keep a head turn on model — draw against a neighbour that sits where you need it rather than where it was drawn. Turn on Out of pegs at the bottom of the onion panel, pick which ghost to move, then drag the canvas: that ghost slides, and your drawing does not move at all. Rotate and Scale turn or resize it. It is purely a display offset — no pixels, no layers and no history are touched — so Reset this / Reset all put everything back exactly. The offsets are saved with the document. Nothing in Procreate does this.' },
               { k: 'Motion keys', v: 'The ◇ button opens Motion: move, turn, scale or fade the whole track you are on over time, without redrawing it (in a flipbook, the frame or background you are on). Each value shows what it is at the playhead. Drag a slider or type a number and that property gets a key at this frame; Add key pins every property here at once, and tapping it again removes them. Go to another frame, change a value, and the drawing travels between the two keys. ‹ and › jump between keys, and the small ◇ beside each value adds or removes the key for just that property. A diamond under a column of the track grid marks a frame with a key.' },
+              { k: 'Move a part: arms, wheels, eyes', v: 'Motion can also move one layer or group inside a track. Pick a layer of that part in the Layers panel, and the buttons at the top of the Motion panel show the way down to it, for example Whole track, Figure, Arm, Hand: tap the one that should move. The panel, Move on canvas, routes, curves and Select keys then all work on that part. A part moves inside what holds it, so moves add up: turn the hand, the arm carries it, and the walking figure carries both. If you pick a layer outside the part, that layer becomes the part. It works the same in a flipbook, on the parts of a frame. Everything a part should carry goes in one group with it. Keys belong to the timeline, so a part moves only while its drawing shows.' },
+              { k: 'Set the pivot on the canvas', v: 'An arm has to turn at the shoulder. In the Motion panel, scroll down to Set pivot on canvas, then tap or drag where the part should turn: the shoulder, the hip, the hub of a wheel. The orange cross shows the point; tap the button again (or Esc) when it is right. It is one Undo step and nothing paints. Set it before you add rotation, or on a frame where the part is not turned, because moving the pivot of a turned part also shifts the part. Until you set it, a part turns about the middle of what is drawn on it, and a whole track about the middle of the canvas.' },
+              { k: 'Example: an arm that swings', v: 'Draw the body on one layer and the arm on another, and put both in a group, so they are one drawing. Pick the arm layer, open Motion and tap the arm’s button. Tap Set pivot on canvas and tap the shoulder. On frame 1 set Rotation to −30, on frame 12 to 30, and on frame 24 to −30 again, with Ease in and out on each. Then tap Whole track and draw a route: the figure travels while its arm swings.' },
+              { k: 'Clipped layers that move', v: 'A layer clipped to another moves with it, and can also have keys of its own: it then slides inside the shape and is still cut by its edge. That is how to move a pupil in an eye, or a shine across a window. Give the clipped layer the keys, not the shape. An adjustment layer has no picture of its own, so it cannot be moved.' },
+              { k: 'Rows for parts', v: 'In the timeline, each part with keys has its own row under its track, marked ↳. Its diamonds work like a track’s: drag to retime, tap to go there, box-select over several rows. Tap the row’s name to move that part.' },
               { k: 'Move on canvas', v: 'In the Motion panel, Move on canvas turns the canvas into a handle for the track: drag with a finger, the pen or the mouse and the whole track follows, and its X and Y are keyed at the playhead when you lift. A drag is one Undo step, and a tap that does not move keys nothing. While the mode is on nothing paints, and the panel shrinks to a strip with the X / Y readout so the canvas and the timeline stay in view: drag, scrub to the next pose, drag again. Tap the button again, or close the panel, to paint.' },
               { k: 'Draw a route', v: 'In the Motion panel, Draw a route lets you draw the line a track travels along. Draw one stroke on the canvas, from where it starts to where it ends, with a finger, the pen or the mouse. The line is smoothed into a few points, the centre of your drawing is placed on it, and the trip is timed over all the frames the track shows, at an even speed: press Play to see it. End the stroke near where it began to make a loop. If the timeline is a single frame, the drawing is held for 24 frames so there is time to travel. A tap draws nothing, and one Undo takes the route away again. While you draw or edit a route nothing paints, the panel shrinks to a low strip, and two fingers still zoom and slide the canvas.' },
               { k: 'Edit the route', v: 'Once a track has a route, the button says Edit route. Drag a square to move a point; tap one to pick it and its round handles appear, which bend the line. Drag the line itself to move the whole route, or tap it to add a point there, which does not change its shape. Smooth / Corner switches the picked point, and Delete point removes it (a route keeps at least two). Reverse goes the other way, Loop joins the end to the start, Redraw lets you draw the line again and keeps the timing, and Remove takes the route away. Each edit is one Undo step. With a keyboard, Delete removes the picked point, and Esc lets go of it, then leaves the route.' },
@@ -2592,7 +2635,7 @@ const Docs: Component = () => {
               { k: 'Select keys', v: 'Turn on Select keys in the Motion panel to work on several keys at once. Drag along a track row to box-select the keys it spans (hold Shift to add to the selection), tap a key’s column to add it or take it out, or tap the frame numbers in the panel; All and None do what they say. In a flipbook, use the frame numbers. With a mouse you can also Shift / Ctrl / Cmd-click diamonds without the mode. To pick keys on several tracks, drag over their rows, tap keys on each, or tap All tracks (This track selects only the row you are on); the panel says how many are selected on how many tracks. In a flipbook the selection is on the frame you are on. While the mode is on, the track rows select keys instead of drawings; tap the button again, or close the panel, to go back.' },
               { k: 'Move, stretch, copy keys', v: 'With keys selected, drag any selected diamond, or tap − 1 frame / + 1 frame, to move them all, on every track they are on; the group stops at the first and last frame with its spacing kept. Stretch to sets how many frames there are from the first selected key to the last: the first key stays and the others keep their proportions, so a smaller number makes the move faster and a larger one slower. Keys never end up closer than one frame, and the run stops at the last frame. Copy, then go to a frame and Paste puts the first key there, with values and eases. Keys from one track land on the track you are on, so you can give one track’s move to another. Keys from several tracks keep their timing to each other and go back on their own tracks; if you are on a track that was not copied, they fill the rows from there down. When keys fall past the last frame the timeline gets longer to fit them: whatever shows on the last frame is held on, and Undo takes the extra frames away again. Delete removes the selected keys. Each action is one Undo step.' },
               { k: 'Shortcuts for keys', v: 'With keys selected, or Select keys on: Ctrl/Cmd + A selects every key on every track, Ctrl/Cmd + C copies, Ctrl/Cmd + X cuts, Delete removes, and Esc clears the selection (again: leaves Select keys). Ctrl/Cmd + V pastes at the playhead when keys are what you copied last. These work while the timeline or the Motion panel is the last thing you touched; press the canvas and the same shortcuts copy, clear and select the drawing, as always. Everything here has a button in the panel, so a tablet needs no keyboard.' },
-              { k: 'Easing and pivot', v: 'Leaving this key sets how the motion leaves the key at the playhead: Linear (steady), Ease in and out (slow at both ends), Ease in (starts slow), Ease out (ends slow) or Hold (stays still, then jumps at the next key). Rotation and scale turn about the Pivot, a point in document pixels; Centre puts it in the middle of the canvas, and Drawing puts it at the centre of everything drawn on the track (all its drawings, so it does not jump from one drawing to the next). Rotation is not wrapped: a key at 720° after one at 0° spins twice.' },
+              { k: 'Easing and pivot', v: 'Leaving this key sets how the motion leaves the key at the playhead: Linear (steady), Ease in and out (slow at both ends), Ease in (starts slow), Ease out (ends slow) or Hold (stays still, then jumps at the next key). Rotation and scale turn about the Pivot, a point in document pixels, which you can also place with Set pivot on canvas; Centre puts it in the middle of the canvas, and Drawing puts it at the centre of everything drawn on the track (all its drawings, so it does not jump from one drawing to the next). Rotation is not wrapped: a key at 720° after one at 0° spins twice.' },
               { k: 'Edit curves', v: 'In the Motion panel, Edit curves shows one property as a graph: frames across, its value up. Pick X, Y, Rotation, Scale, Opacity or Along (on a route) at the top (those with keys). Drag a diamond to change that key’s frame and value; it stops one frame before its neighbours, and the property’s keys move without the other properties’. The two round handles shape the stretch from the playhead’s key to the next one: flat is slow, steep is fast, and past the end value is an overshoot. Hold Shift to keep a drag to one direction, and press Esc to drop it. Each drag is one Undo step. Tap empty space to move the playhead. Pinch, scroll or use the magnifiers to zoom in time, drag empty space to look along the timeline, and Fit shows it all.' },
               { k: 'Ready-made eases', v: 'Under the graph, a strip of curves sets how the motion goes from the playhead’s key to the next; swipe it sideways for more. In starts slow, Out ends slow. Sine is the gentlest, then Cubic, Quint and Expo. Back winds up or overshoots, Bounce lands like a ball, and Elastic springs before it settles (Bounce and Elastic have no handles). Tick “Same curve for every property keyed at this frame” to give X and Y the same timing, so a diagonal move stays straight. Save ease… keeps a curve you shaped under a name, first in the strip, for every drawing on this device; its ✕ deletes it.' },
               { k: 'Smooth, and keys on the curve', v: 'Smooth rounds off the corner at a key so the motion flows through it, and flattens it at a peak or a dip. Add key puts a key on the curve at the playhead without changing the motion, ready to be pulled (on a Bounce or Elastic stretch, the part after the new key becomes straight). The Frame and value boxes take exact numbers.' },

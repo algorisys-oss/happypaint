@@ -876,6 +876,27 @@
   gap: 4px;
 }
 
+/* What moves: the whole track, or a part of it, outermost first. */
+.anim-motion__levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: none;
+}
+
+.anim-motion__levels .anim-bar__ops-btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anim-motion__levels .is-active {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
 /* Route strip: low and wide, so the line under it can be drawn and seen. */
 .anim-motion.is-route {
   width: min(560px, calc(100vw - 16px));

@@ -12,8 +12,8 @@ import {
 } from '../engine/stroke/bezier-path';
 import { fitFreehand } from '../engine/vector/pencil';
 import { drawingCentre, motionTarget, targetMotion } from './animation-motion';
-import { animationState, frames, holdsToReach, inTracksMode, setRouteMode, totalSlots } from './animation-store';
-import { commitMotionEdit, commitNodeMotion, setNodeMotion } from './document-store';
+import { animationState, frames, holdsToReach, inTracksMode, setPivotMode, setRouteMode, totalSlots } from './animation-store';
+import { commitMotionEdit, commitNodeMotion, findLayerMeta, setNodeMotion } from './document-store';
 
 /** The route shows on the canvas while the Motion panel is open. */
 const [routeShown, setRouteShown] = createSignal(false);
@@ -33,11 +33,12 @@ export function routePoint(): number | null {
 /** Room to move in, when the timeline holds a single frame. */
 const FIRST_LENGTH = 24;
 
-/** The frames a new route is timed over: all of the time its node shows. */
+/** The frames a new route is timed over: all of the time its node shows, which
+ *  for a part is the time of the drawing it is on. */
 function shownSpan(id: string, slots: number): [number, number] {
-  const f = inTracksMode() ? undefined : frames().find((x) => x.id === id);
-  // A flipbook frame shows only for its own hold (a lone one is held on).
-  if (f && frames().length > 1) return [f.firstSlot, f.firstSlot + f.hold - 1];
+  const f = frames().find((x) => x.id === id || !!findLayerMeta(id, [findLayerMeta(x.id)!]));
+  // A lone flipbook frame is held on, so it spans the whole timeline.
+  if (f && (inTracksMode() || frames().length > 1)) return [f.firstSlot, Math.min(slots, f.firstSlot + f.hold) - 1];
   return [0, Math.max(0, slots - 1)];
 }
 
@@ -221,9 +222,15 @@ export function addRoutePoint(seg: number, t: number): void {
   setPickedPoint(seg + 1);
 }
 
-/** Esc and Delete while a route is on the canvas; false when not ours. */
+/** Esc and Delete while a route is on the canvas, and Esc from the pivot;
+ *  false when not ours. */
 export function handleRouteKey(e: KeyboardEvent): boolean {
-  if (!animationState.enabled || !animationState.routeMode || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (!animationState.enabled || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (animationState.pivotMode && e.key === 'Escape') {
+    setPivotMode(false);
+    return true;
+  }
+  if (!animationState.routeMode) return false;
   if (e.key === 'Escape') {
     if (animationState.routeMode === 'draw' && targetRoute()) setRouteMode('edit');
     else if (animationState.routeMode === 'edit' && routePoint() !== null) setPickedPoint(null);

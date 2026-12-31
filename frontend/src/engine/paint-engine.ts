@@ -1,5 +1,6 @@
 import { primeFloatReads, readFloat, readsHalf, widenHalf } from './renderer/float-read';
 import { cloneMotion, sanitizeMotion, type AnimMotion, type MotionAt, type MotionEdit } from './anim/motion';
+import { beforeMotion, motionChain } from './anim/motion-tree';
 import { nextNumberedName } from './layer-names';
 import { closeGapsRegion } from './fill/close-gaps';
 import { acquireBuffer, disposeGpuPool, releaseBuffer, resetGpuPool } from './renderer/gpu-pool';
@@ -1339,23 +1340,18 @@ export class PaintEngine {
   private strokeUnmove: (<P extends { x: number; y: number }>(p: P) => P) | null = null;
 
   /**
-   * The inverse of the keyframed motion showing the top-level node that holds
-   * `layerId` right now, or null when it is drawn in place.
+   * The inverse of every keyframed move that shows `layerId` right now (its
+   * own, and those of the nodes around it), or null when it is drawn in place.
    */
   private unmoveFor(layerId: string): (<P extends { x: number; y: number }>(p: P) => P) | null {
-    const motion = this.compositor.animPreview?.motion;
-    if (!motion?.size) return null;
-    const holds = (n: LayerNode): boolean => n.id === layerId || (isGroup(n) && n.children.some(holds));
-    const top = this.doc.layers.find(holds);
-    const mo = top ? motion.get(top.id) : undefined;
-    if (!mo) return null;
-    const c = Math.cos(-mo.rot) / mo.scale;
-    const sn = Math.sin(-mo.rot) / mo.scale;
-    return (p) => {
-      const qx = p.x - mo.px - mo.dx;
-      const qy = p.y - mo.py - mo.dy;
-      return { ...p, x: c * qx - sn * qy + mo.px, y: sn * qx + c * qy + mo.py };
-    };
+    const ap = this.compositor.animPreview;
+    const motion = ap?.motion;
+    if (!ap || !motion?.size) return null;
+    // A flipbook's other frames are not on show: a layer clipped to one is a
+    // frame of its own, and is not carried by it.
+    const hidden = new Set(this.doc.layers.map((n) => n.id).filter((id) => !ap.solo.has(id) && !ap.always.has(id)));
+    const chain = motionChain(this.doc.layers, layerId, (id) => (hidden.has(id) ? undefined : motion.get(id)));
+    return chain.length ? (p) => ({ ...p, ...beforeMotion(chain, p) }) : null;
   }
 
   continueStroke(points: StampPoint[]): void {
@@ -12954,7 +12950,7 @@ export class PaintEngine {
       ghostsInFront?: boolean;
       /** Exposure sheet: the sheet each track group shows at this column. */
       sheets?: Record<string, string>;
-      /** Keyframed motion of top-level nodes at this moment (A1). */
+      /** Keyframed motion at this moment, by node at any depth (A1). */
       motion?: Record<string, MotionAt>;
     } | null,
   ): void {

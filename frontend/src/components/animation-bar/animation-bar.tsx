@@ -21,7 +21,8 @@ import Diamond from 'lucide-solid/icons/diamond';
 import MotionPanel from './motion-panel';
 import { trackTimelineTouch } from './key-actions';
 import { motionTarget, selectedKeyTimes } from '../../state/animation-motion';
-import { setMotionDrag } from '../../state/animation-store';
+import {
+  motionOnCanvas, setMotionDrag } from '../../state/animation-store';
 import {
   addFrameAfterCurrent,
   addInbetweens,
@@ -278,7 +279,7 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
     // how you get to the next pose. Only a press outside the bar closes it.
     // While Move on canvas or a route is on, the canvas drag IS the panel's work, so it
     // stays up until the mode is turned off.
-    if (!t.closest('.anim-bar') && !animationState.motionDrag && !animationState.routeMode) setMotionOpen(false);
+    if (!t.closest('.anim-bar') && !motionOnCanvas()) setMotionOpen(false);
   };
   createEffect(() => {
     if (menuFor() || onionOpen() || exportOpen() || durationOpen() || splitOpen() || markersOpen() || motionOpen()) {

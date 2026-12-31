@@ -10,11 +10,12 @@ import Diamond from 'lucide-solid/icons/diamond';
 import ChevronLeft from 'lucide-solid/icons/chevron-left';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
 import Move from 'lucide-solid/icons/move';
+import Crosshair from 'lucide-solid/icons/crosshair';
 import ListChecks from 'lucide-solid/icons/list-checks';
 import Spline from 'lucide-solid/icons/spline';
 import type { Ease } from '../../engine/anim/keyframes';
 import { cloneMotion, easeAt, keyTimes, MOTION_PROPS, motionProps, type AnimMotion, type MotionProp } from '../../engine/anim/motion';
-import { animationState, setMotionDrag, setRouteMode, totalSlots } from '../../state/animation-store';
+import { animationState, inTracksMode, motionOnCanvas, setMotionDrag, setPivotMode, setRouteMode, totalSlots } from '../../state/animation-store';
 import { flashNotice } from '../../state/ui-store';
 import { documentState } from '../../state/document-store';
 import {
@@ -24,7 +25,9 @@ import {
   gotoKey,
   hasKeyAtPlayhead,
   keyedTrackCount,
+  keyRows,
   keySelection,
+  motionLevels,
   motionTarget,
   nudgeKeysAtPlayhead,
   pivotAtDrawing,
@@ -35,12 +38,15 @@ import {
   selectedKeyTimes,
   selectingKeys,
   setEaseAtPlayhead,
+  setMotionPart,
   setPivot,
   setSelectingKeys,
   setValueAtPlayhead,
   shiftSelectedKeys,
   stretchSelectedKeys,
+  targetIsPart,
   targetMotion,
+  targetPivot,
   toggleKeySelected,
   togglePoseKey,
   togglePropKey,
@@ -106,7 +112,11 @@ const MotionPanel: Component = () => {
   const keys = createMemo(() => keyTimes(targetMotion()));
   const ease = () => easeAt(targetMotion(), animationState.slot);
   /** A canvas mode is on: the panel shrinks to that mode's strip. */
-  const onCanvas = () => animationState.motionDrag || !!animationState.routeMode;
+  const onCanvas = motionOnCanvas;
+  /** Tracks, or rows once a part has one of its own. */
+  const rowsWord = () => (keyRows().some((r) => r.part) ? 'rows' : 'tracks');
+  /** What the target is called in tips and notes. */
+  const what = () => (targetIsPart() ? 'part' : inTracksMode() ? 'track' : 'frame');
   /** Curves shows when nothing else has taken the panel over. */
   const curves = () => curvesOpen() && !selectingKeys() && !onCanvas() && !!motionTarget();
   /** The name of an ease picked in Curves, which this short list lacks. */
@@ -151,8 +161,8 @@ const MotionPanel: Component = () => {
   onCleanup(() => {
     setRouteShown(false);
     setRouteMode(null);
+    setPivotMode(false);
   });
-  const pivot = () => targetMotion()?.pivot ?? [Math.round(documentState.docWidth / 2), Math.round(documentState.docHeight / 2)];
 
   return (
     <div
@@ -173,13 +183,36 @@ const MotionPanel: Component = () => {
             {/* A route needs the canvas: its strip is as low as it can be. */}
             <Show when={!animationState.routeMode}>
             <div class="anim-motion__head">
-              <span class="anim-motion__title" data-tip="What moves: the whole track, every drawing on it">
+              <span
+                class="anim-motion__title"
+                data-tip={targetIsPart() ? 'What moves: this part, inside what holds it' : `What moves: the whole ${what()}, with everything on it`}
+              >
                 Motion · {target().name}
               </span>
               <span class="anim-motion__count">{keys().length} key{keys().length === 1 ? '' : 's'}</span>
             </div>
             </Show>
-            <Show when={!curves() && !animationState.routeMode}>
+            {/* The whole track, or a part of it: the way down to the layer you
+                are on. Picking a layer in the Layers panel changes the parts. */}
+            <Show when={!onCanvas() && motionLevels().length > 1}>
+              <div class="anim-motion__levels" role="group" aria-label="What moves">
+                <For each={motionLevels()}>
+                  {(n, i) => (
+                    <button
+                      class="anim-bar__ops-btn"
+                      classList={{ 'is-active': target().id === n.id }}
+                      aria-pressed={target().id === n.id}
+                      data-testid={`anim-motion-level-${i()}`}
+                      data-tip={i() === 0 ? 'Move all of it together' : `Move only ${n.name}, inside what holds it`}
+                      onClick={() => setMotionPart(i() === 0 ? 'whole' : n.id)}
+                    >
+                      {i() === 0 ? `Whole ${inTracksMode() ? 'track' : 'frame'}` : n.name}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <Show when={!curves() && !animationState.routeMode && !animationState.pivotMode}>
             <div class="anim-motion__keys">
               <button
                 class="anim-bar__ops-btn"
@@ -211,7 +244,7 @@ const MotionPanel: Component = () => {
               </button>
             </div>
             </Show>
-            <Show when={hasKeyAtPlayhead() && !selectingKeys() && !curves() && !animationState.routeMode}>
+            <Show when={hasKeyAtPlayhead() && !selectingKeys() && !curves() && !animationState.routeMode && !animationState.pivotMode}>
               <div class="anim-motion__nudge" role="group" aria-label="Retime this key">
                 <span class="anim-motion__label">Move this key</span>
                 <button
@@ -234,20 +267,31 @@ const MotionPanel: Component = () => {
                 </button>
               </div>
             </Show>
-            <Show when={!selectingKeys() && !curves() && !animationState.routeMode}>
+            <Show when={!selectingKeys() && !curves() && !animationState.routeMode && !animationState.pivotMode}>
             <button
               class="anim-bar__ops-btn anim-motion__drag-btn"
               classList={{ 'is-active': animationState.motionDrag }}
               aria-pressed={animationState.motionDrag}
               data-testid="anim-motion-drag"
-              data-tip="Drag on the canvas to move the track: keys X and Y at this frame. Nothing paints while this is on."
+              data-tip="Drag on the canvas to move it: keys X and Y at this frame. Nothing paints while this is on."
               onClick={() => setMotionDrag(!animationState.motionDrag)}
             >
               <Move size={14} /> {animationState.motionDrag ? 'Moving on canvas — tap to stop' : 'Move on canvas'}
             </button>
             </Show>
-            <Show when={!selectingKeys() && !curves() && !animationState.motionDrag}>
+            <Show when={!selectingKeys() && !curves() && !animationState.motionDrag && !animationState.pivotMode}>
               <RouteControls />
+            </Show>
+            <Show when={animationState.pivotMode}>
+              <button
+                class="anim-bar__ops-btn anim-motion__drag-btn is-active"
+                aria-pressed={true}
+                data-testid="anim-motion-pivot-done"
+                onClick={() => setPivotMode(false)}
+              >
+                <Crosshair size={14} /> Placing the pivot — tap to finish
+              </button>
+              <p class="anim-motion__readout">Tap or drag on the canvas: {target().name} turns and scales about that point.</p>
             </Show>
             {/* While the canvas drag is on, the panel shrinks to a strip so the
                 canvas and the timeline stay in view (a tablet has little room). */}
@@ -286,7 +330,7 @@ const MotionPanel: Component = () => {
             <Show when={selectingKeys() && !onCanvas()}>
               <Show
                 when={keys().length > 0}
-                fallback={<p class="anim-motion__readout">No keys on this track yet.</p>}
+                fallback={<p class="anim-motion__readout">No keys on this {what()} yet.</p>}
               >
                 <div class="anim-motion__chips" role="group" aria-label="Keys by frame">
                   <For each={keys()}>
@@ -307,14 +351,14 @@ const MotionPanel: Component = () => {
               </Show>
               <div class="anim-motion__sel-row">
                 <span class="anim-motion__count" data-testid="anim-motion-sel-count">
-                  {selectedKeyCount()} selected{selTracks() > 1 ? ` on ${selTracks()} tracks` : ''}
+                  {selectedKeyCount()} selected{selTracks() > 1 ? ` on ${selTracks()} ${rowsWord()}` : ''}
                 </span>
                 <button class="anim-bar__ops-btn" data-testid="anim-motion-sel-all" disabled={!keys().length} onClick={() => selectAllKeys()}>
-                  {keyedTrackCount() > 1 ? 'This track' : 'All'}
+                  {keyedTrackCount() > 1 ? `This ${what()}` : 'All'}
                 </button>
                 <Show when={keyedTrackCount() > 1}>
                   <button class="anim-bar__ops-btn" data-testid="anim-motion-sel-all-tracks" onClick={() => selectAllKeys(true)}>
-                    All tracks
+                    All {rowsWord()}
                   </button>
                 </Show>
                 <button class="anim-bar__ops-btn" data-testid="anim-motion-sel-none" disabled={!at().length} onClick={clearKeySelection}>
@@ -456,18 +500,18 @@ const MotionPanel: Component = () => {
               <input
                 type="number"
                 class="anim-motion__num"
-                value={pivot()[0]}
+                value={targetPivot()[0]}
                 aria-label="Pivot X"
                 data-testid="anim-motion-pivot-x"
-                onChange={(e) => setPivot(Number(e.currentTarget.value), pivot()[1])}
+                onChange={(e) => setPivot(Number(e.currentTarget.value), targetPivot()[1])}
               />
               <input
                 type="number"
                 class="anim-motion__num"
-                value={pivot()[1]}
+                value={targetPivot()[1]}
                 aria-label="Pivot Y"
                 data-testid="anim-motion-pivot-y"
-                onChange={(e) => setPivot(pivot()[0], Number(e.currentTarget.value))}
+                onChange={(e) => setPivot(targetPivot()[0], Number(e.currentTarget.value))}
               />
               <button
                 class="anim-bar__ops-btn"
@@ -479,14 +523,22 @@ const MotionPanel: Component = () => {
               <button
                 class="anim-bar__ops-btn"
                 data-testid="anim-motion-pivot-drawing"
-                data-tip="Pivot at the centre of what is drawn on this track"
+                data-tip="Pivot at the centre of what is drawn on it"
                 onClick={() => {
-                  if (!pivotAtDrawing()) flashNotice('Nothing is drawn on this track yet');
+                  if (!pivotAtDrawing()) flashNotice(`Nothing is drawn on this ${what()} yet`);
                 }}
               >
                 Drawing
               </button>
             </div>
+            <button
+              class="anim-bar__ops-btn anim-motion__drag-btn"
+              data-testid="anim-motion-pivot-canvas"
+              data-tip="Tap the canvas where it should turn: a shoulder, a hip, the hub of a wheel"
+              onClick={() => setPivotMode(true)}
+            >
+              <Crosshair size={14} /> Set pivot on canvas
+            </button>
             <button
               class="anim-bar__ops-btn anim-bar__ops-btn--danger"
               disabled={keys().length === 0 && !targetRoute()}

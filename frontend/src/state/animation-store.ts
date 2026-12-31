@@ -115,6 +115,8 @@ const [state, setState] = createStore<{
   pegTarget: string | null;
   /** Motion (A1): canvas drags move the track and key X / Y at the playhead. */
   motionDrag: boolean;
+  /** Motion pivot (v0.275.0): a press on the canvas puts it there. */
+  pivotMode: boolean;
   /** Motion route (v0.274.0): canvas drags draw it, or edit its points. */
   routeMode: 'draw' | 'edit' | null;
   /** Play range: null ⇒ the whole timeline. */
@@ -135,6 +137,7 @@ const [state, setState] = createStore<{
   pegMode: false,
   pegTarget: null,
   motionDrag: false,
+  pivotMode: false,
   routeMode: null,
   markIn: null,
   markOut: null,
@@ -212,17 +215,22 @@ export function previewForColumn(column: number = state.slot): {
 }
 
 /**
- * Keyframed motion (A1) of every top-level node at a column: a track, a
- * flipbook frame or a background/foreground role. Nodes with no keys, or
- * at rest there, are left out so they draw in place at no cost.
+ * Keyframed motion (A1) of every node at a column: a track, a flipbook frame
+ * or a role, and any layer or group inside one, which moves within its parent.
+ * Nodes with no keys, or at rest there, are left out so they draw in place at
+ * no cost. An adjustment layer has no picture to move.
  */
 export function motionForColumn(column: number = state.slot): Record<string, MotionAt> {
   const out: Record<string, MotionAt> = {};
   const doc = { width: documentState.docWidth || 1, height: documentState.docHeight || 1 };
-  for (const n of documentState.layers) {
-    const at = motionAt(n.animMotion, column, doc);
-    if (at && !isRest(at)) out[n.id] = at;
-  }
+  const walk = (nodes: readonly LayerMeta[]) => {
+    for (const n of nodes) {
+      const at = n.adjustmentKind ? null : motionAt(n.animMotion, column, doc);
+      if (at && !isRest(at)) out[n.id] = at;
+      if (n.children) walk(n.children);
+    }
+  };
+  walk(documentState.layers);
   return out;
 }
 
@@ -301,7 +309,10 @@ export function syncActiveToPlayhead(): void {
     const t = activeTrack();
     if (!t || t.kind === 'static') return;
     const sheet = t.sheets.find((s) => state.slot >= s.start && state.slot < s.start + s.hold);
-    if (sheet && sheet.id !== documentState.activeLayerId) setActiveLayer(sheet.id);
+    // A layer picked inside this drawing stays picked: only leaving it moves on.
+    const active = documentState.activeLayerId;
+    const drawing = sheet && findLayerMeta(sheet.id);
+    if (drawing && !(active && findLayerMeta(active, [drawing]))) setActiveLayer(sheet.id);
     return;
   }
   const f = currentFrame();
@@ -366,8 +377,7 @@ export function setAnimationEnabled(on?: boolean): void {
     setState('playing', false);
     setState('selected', []);
     setState('selectMode', false);
-    setState('motionDrag', false);
-    setState('routeMode', null);
+    setState({ motionDrag: false, pivotMode: false, routeMode: null });
   }
   setState('slot', Math.min(state.slot, Math.max(0, totalSlots() - 1)));
 }
@@ -942,21 +952,32 @@ export function setPegTarget(id: string | null): void {
 export function setPegMode(on: boolean): void {
   setState('pegMode', on);
   if (!on) setState('pegTarget', null);
-  if (on) setState({ motionDrag: false, routeMode: null });
+  if (on) setState({ motionDrag: false, pivotMode: false, routeMode: null });
 }
 
 /** Motion (A1): canvas drags move the track you are on instead of painting.
  *  Exclusive with out of pegs, which also claims canvas drags. */
 export function setMotionDrag(on: boolean): void {
   if (on) setPegMode(false);
-  setState({ motionDrag: on, ...(on ? { routeMode: null } : {}) });
+  setState({ motionDrag: on, ...(on ? { pivotMode: false, routeMode: null } : {}) });
+}
+
+/** Motion pivot: a press or drag on the canvas puts the pivot there. */
+export function setPivotMode(on: boolean): void {
+  if (on) setPegMode(false);
+  setState({ pivotMode: on, ...(on ? { motionDrag: false, routeMode: null } : {}) });
+}
+
+/** Any Motion mode that claims canvas presses. */
+export function motionOnCanvas(): boolean {
+  return state.motionDrag || state.pivotMode || !!state.routeMode;
 }
 
 /** Motion route: canvas drags draw the line the track follows, or move its
- *  points. Exclusive with the other two modes that claim canvas drags. */
+ *  points. Exclusive with the other modes that claim canvas drags. */
 export function setRouteMode(mode: 'draw' | 'edit' | null): void {
   if (mode) setPegMode(false);
-  setState({ routeMode: mode, ...(mode ? { motionDrag: false } : {}) });
+  setState({ routeMode: mode, ...(mode ? { motionDrag: false, pivotMode: false } : {}) });
 }
 
 /**
@@ -1012,6 +1033,7 @@ export function seedAnimation(meta: StoredAnimation | undefined): void {
     pegMode: false,
     pegTarget: null,
     motionDrag: false,
+    pivotMode: false,
     routeMode: null,
     outOfPegs: meta?.outOfPegs
       ? Object.fromEntries(Object.entries(meta.outOfPegs).map(([k, v]) => [k, { ...v }]))

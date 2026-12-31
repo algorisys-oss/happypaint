@@ -265,6 +265,11 @@
   touch-action: none;
 }
 
+/* A part of the track above that moves on its own (v0.275.0). */
+.track-grid__row--part .track-grid__name {
+  padding-left: 10px;
+}
+
 /* Motion keys (animation A1): a small diamond at the foot of a keyed column. */
 .track-grid__key {
   position: relative;

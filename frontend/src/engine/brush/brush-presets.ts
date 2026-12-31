@@ -920,6 +920,30 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     paperResponse: 0,
   },
   {
+    // Hand lettering in speech bubbles (v0.275.1). Letters are strokes of
+    // 10–40 px, so what flatters a long contour ruins them: a taper measured in
+    // px eats the whole stroke, a pulled string cuts O, U and S into straight
+    // lines, and heavy smoothing stops a stroke short of where the pen lifted.
+    // So: no taper, no stabilizer, hardly any smoothing, and only a little
+    // width from pressure, for even, legible letters.
+    id: 'lettering-pen',
+    name: 'Lettering Pen',
+    category: 'Ink',
+    size: 6,
+    spacing: 0.05,
+    hardness: 0.98,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.2,
+    flowPressure: 0,
+    smoothing: 0.1,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    paperResponse: 0,
+  },
+  {
     // Expressive brush pen — big pressure→size range + tilt shaping (Sumi-e).
     id: 'sumi-e',
     name: 'Sumi-e Brush',

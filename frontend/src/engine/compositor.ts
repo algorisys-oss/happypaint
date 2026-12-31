@@ -812,13 +812,18 @@ export class Compositor {
     /** Exposure sheet: the one child each TRACK group shows at this column
      *  (docs/animation-tracks-spec.md). Absent group ⇒ composite it whole. */
     sheets: Map<string, string>;
-    /** Keyframed motion (A1, engine/anim/motion.ts): how each top-level node
-     *  is moved at this moment. Absent ⇒ drawn in place. */
+    /** Keyframed motion (A1, engine/anim/motion.ts): how each node, at any
+     *  depth, is moved within its parent at this moment. Absent ⇒ in place. */
     motion?: Map<string, MotionAt>;
   } | null = null;
-  /** Two document-sized scratches for a moved node: its picture as drawn,
-   *  then that picture moved. Allocated while something moves. */
+  /** Document-sized scratches for moved nodes: one for a picture just moved,
+   *  then one per moved node inside a moved node, for its picture as drawn.
+   *  Allocated while something moves. */
   private motionScratch: Array<{ tex: WebGLTexture; fbo: WebGLFramebuffer }> = [];
+  /** How many moved nodes are being drawn inside each other. */
+  private motionDepth = 0;
+  /** The node being drawn as it stands, before its move is applied. */
+  private motionSource: string | null = null;
   /** Current animation pass (set by compositeDoc): which top-level nodes may
    *  draw, and the ghost styles for the onion pass. */
   private animPass: {
@@ -2827,7 +2832,7 @@ export class Compositor {
       }
       // Keyframed motion (A1): draw the node and its clip family as usual
       // into a scratch, then move that picture and blend it in place.
-      const mo = ap ? this.animPreview?.motion?.get(node.id) : undefined;
+      const mo = this.motionOf(node);
       if (mo && target.fbo) {
         const j = this.unitEnd(nodes, i);
         this.drawMovedUnit(nodes, i, j, mo, target, doc, stroke);
@@ -3599,6 +3604,18 @@ export class Compositor {
         }
         continue;
       }
+      // Keyframed motion: the layer moves inside the shape it is clipped to.
+      const mo = this.motionOf(layer);
+      if (mo) {
+        if (mo.opacity <= 0) continue;
+        const tex = this.movedPicture([layer], 0, 1, mo, this.docMatrix, doc, stroke);
+        this.bindTarget(familyTarget, doc);
+        gl.useProgram(this.program);
+        gl.enable(gl.BLEND);
+        clipBlend();
+        this.drawQuad(tex, this.docMatrix, mo.opacity);
+        continue;
+      }
       const active =
         stroke && stroke.layerId === layer.id && this.mergedLayerId !== layer.id && !(layer.alphaLock && stroke.erase) && !stroke.maskTarget;
       if (active && stroke.erase) {
@@ -4231,8 +4248,16 @@ export class Compositor {
     this.motionScratch = [];
   }
 
+  /** The move to draw a node with now. None on an onion ghost, which shows
+   *  the drawing as drawn, nor on an adjustment layer, which has no picture. */
+  private motionOf(node: LayerNode): MotionAt | undefined {
+    if (!this.animPass || this.animPass.ghosts || node.id === this.motionSource) return undefined;
+    const mo = this.animPreview?.motion?.get(node.id);
+    return mo && (isGroup(node) || !isAdjustmentLayer(node)) ? mo : undefined;
+  }
+
   /**
-   * Draw nodes[i, j) — one top-level unit — moved by keyframed motion. The
+   * Draw nodes[i, j) — one unit, at any depth — moved by keyframed motion. The
    * unit composites exactly as it would in place (strokes, masks, styles,
    * clip family, its own opacity), but into a clear scratch; that picture is
    * then moved and blended onto the target with the unit's blend mode and
@@ -4252,26 +4277,59 @@ export class Compositor {
     const node = nodes[i];
     if (!node.visible || node.opacity <= 0 || mo.opacity <= 0) return;
     if (isGroup(node) && node.children.length === 0) return;
+    const tex = this.movedPicture(nodes, i, j, mo, target.matrix, doc, stroke);
+    if (!isGroup(node) && node.inheritAlpha) {
+      this.compositeInheritAlpha(tex, node.blendMode, mo.opacity, target, doc);
+      return;
+    }
+    const mode = node.blendMode === 'pass-through' ? 'normal' : node.blendMode;
+    this.compositeResult(tex, mode, mo.opacity, target, doc);
+  }
+
+  /** nodes[i, j) drawn alone and then moved. Valid until the next call. */
+  private movedPicture(
+    nodes: LayerNode[],
+    i: number,
+    j: number,
+    mo: MotionAt,
+    matrix: Float32Array,
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): WebGLTexture {
+    const node = nodes[i];
     if (this.motionScratch.length && this.motionScratchSize !== `${doc.width}x${doc.height}`) this.freeMotionScratch();
     this.motionScratchSize = `${doc.width}x${doc.height}`;
     const gl = this.gl;
-    const iso = this.motionSlot(0, doc);
-    const moved = this.motionSlot(1, doc);
-    for (const s of [iso, moved]) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, s.fbo);
+    const moved = this.motionSlot(0, doc);
+    const iso = this.motionSlot(1 + this.motionDepth, doc);
+    const clear = (fbo: WebGLFramebuffer) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.viewport(0, 0, doc.width, doc.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
+    };
+    clear(iso.fbo);
+    // Alone there is nothing below to take alpha from: that is applied where
+    // the moved picture lands.
+    const inherits = !isGroup(node) && node.inheritAlpha;
+    if (inherits) node.inheritAlpha = false;
+    const outer = this.motionSource;
+    this.motionSource = node.id;
+    this.motionDepth++;
+    try {
+      this.compositeNodes(nodes, { fbo: iso.fbo, matrix }, doc, false, stroke, i, j);
+    } finally {
+      this.motionDepth--;
+      this.motionSource = outer;
+      if (inherits) (node as Layer).inheritAlpha = true;
     }
-    this.compositeNodes(nodes, { fbo: iso.fbo, matrix: target.matrix }, doc, false, stroke, i, j);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, moved.fbo);
-    gl.viewport(0, 0, doc.width, doc.height);
+    // Cleared only now: nodes moved inside this one used it too.
+    clear(moved.fbo);
     gl.useProgram(this.program);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(iso.tex, this.motionMatrix(target.matrix, mo, doc), 1);
-    const mode = node.blendMode === 'pass-through' ? 'normal' : node.blendMode;
-    this.compositeResult(moved.tex, mode, mo.opacity, target, doc);
+    this.drawQuad(iso.tex, this.motionMatrix(matrix, mo, doc), 1);
+    return moved.tex;
   }
   private motionScratchSize = '';
 

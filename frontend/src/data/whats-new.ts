@@ -23,6 +23,27 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.275.1',
+    date: '2027-01-01',
+    title: 'A pen for writing in speech bubbles',
+    items: [
+      'New Lettering Pen in the Ink brushes: an even line with clean ends, made for the short strokes of hand lettering.',
+      'The manual now says which pens suit lettering, and what to turn off on the others (Lettering speech bubbles by hand).',
+    ],
+  },
+  {
+    version: '0.275.0',
+    date: '2026-12-31',
+    title: 'Move a part: an arm that swings on a body that walks',
+    items: [
+      'Motion works on any layer or group inside a track or frame, not only the whole of it. The buttons at the top of the Motion panel choose what moves.',
+      'Moves add up: turn the hand, the arm carries it, and the walking body carries both.',
+      'Set pivot on canvas: tap the shoulder, the hip or the hub of a wheel, and the part turns about it.',
+      'Each part with keys has its own row in the timeline, under its track.',
+      'A clipped layer can move inside the shape it is clipped to, like a pupil in an eye.',
+    ],
+  },
+  {
     version: '0.274.0',
     date: '2026-12-31',
     title: 'Motion along a route you draw',

@@ -4,6 +4,7 @@ import ChevronDown from 'lucide-solid/icons/chevron-down';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import {
   addSheetAtColumn,
+  activeTrack,
   addTrack,
   animationState,
   clearFrameSelection,
@@ -27,11 +28,14 @@ import { keyTimes } from '../../engine/anim/motion';
 import {
   clampKeyShift,
   clearKeySelection,
+  keyRows,
   keySelection,
+  motionTarget,
   moveKeysOn,
   selectedKeyTimes,
   selectingKeys,
   selectKeysBetween,
+  setMotionPart,
   shiftSelectedKeys,
   toggleKeySelected,
 } from '../../state/animation-motion';
@@ -54,6 +58,12 @@ import './track-grid.css';
 
 const LABEL_W = 136;
 
+/** A row that holds motion keys, and how to move to it. */
+interface Row {
+  id: string;
+  pick: () => void;
+}
+
 /** Which slot an x lands on inside a grid row (label gutter excluded). */
 function slotAtX(el: HTMLElement, clientX: number, columns: number): number {
   const r = el.getBoundingClientRect();
@@ -71,8 +81,10 @@ const TrackGrid: Component = () => {
   // falls through to the raw id — search the tree.
   const nameOf = (id: string) => findLayerMeta(id)?.name ?? id;
   const activeId = () => documentState.activeLayerId;
-  /** A track is current when the active layer is it or one of its sheets. */
-  const isCurrentTrack = (t: Track) => t.id === activeId() || t.sheets.some((s) => s.id === activeId());
+  /** A track is current when the active layer is it or anywhere inside it. */
+  const isCurrentTrack = (t: Track) => t.id === activeTrack()?.id;
+  /** The drawing the active layer is, or sits in. */
+  const isCurrentSheet = (id: string) => id === activeId() || (!!activeId() && !!findLayerMeta(activeId()!, findLayerMeta(id)?.children ?? []));
   /** Rows you can delete/reorder — a static layer isn't a track you can drop. */
   const trackCount = () => tracks().filter((t) => t.kind === 'sheets').length;
 
@@ -135,7 +147,7 @@ const TrackGrid: Component = () => {
   // tap: go to that frame on that track, or, with Select keys on (or Shift /
   // Ctrl / Cmd held), add the key to the selection or take it out.
   const [keyDrag, setKeyDrag] = createSignal<{
-    track: string;
+    row: Row;
     from: number;
     /** Every key that moves with it, by track (just this one, or the selection). */
     group: Map<string, number[]>;
@@ -146,14 +158,14 @@ const TrackGrid: Component = () => {
     perCol: number;
     moved: boolean;
   } | null>(null);
-  const motionOf = (t: Track) => documentState.layers.find((n) => n.id === t.id)?.animMotion;
+  const motionOf = (t: Row) => findLayerMeta(t.id)?.animMotion;
   const perColOf = (row: HTMLElement | null) => (row ? (row.scrollWidth - LABEL_W) / Math.max(1, columns()) : 0);
-  const onKeyDown = (e: PointerEvent & { currentTarget: HTMLElement }, t: Track, c: number) => {
+  const onKeyDown = (e: PointerEvent & { currentTarget: HTMLElement }, t: Row, c: number) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     const selected = selectedKeyTimes(t.id).includes(c);
     setKeyDrag({
-      track: t.id,
+      row: t,
       from: c,
       group: new Map(selected ? keySelection().map((s) => [s.node.id, s.times]) : [[t.id, [c]]]),
       selected,
@@ -174,8 +186,7 @@ const TrackGrid: Component = () => {
     const d = keyDrag();
     setKeyDrag(null);
     if (!d) return;
-    const t = tracks().find((x) => x.id === d.track);
-    if (!t) return;
+    const t = d.row;
     if (!d.moved) {
       tapKey(t, d.from, e.shiftKey || e.ctrlKey || e.metaKey);
       return;
@@ -185,11 +196,11 @@ const TrackGrid: Component = () => {
       const n = [...d.group.values()].flat().length;
       if (done) say(null, n > 1 ? `${n} keys moved` : `Key moved to frame ${d.from + d.delta + 1}`);
     }
-    pickTrack(t);
+    t.pick();
     setSlot(d.from + d.delta);
   };
-  const tapKey = (t: Track, c: number, modifier: boolean) => {
-    pickTrack(t);
+  const tapKey = (t: Row, c: number, modifier: boolean) => {
+    t.pick();
     if (modifier || selectingKeys()) {
       toggleKeySelected(t.id, c);
       return;
@@ -197,7 +208,7 @@ const TrackGrid: Component = () => {
     clearKeySelection();
     setSlot(c);
   };
-  const keyIsMoving = (t: Track, c: number) => {
+  const keyIsMoving = (t: Row, c: number) => {
     const d = keyDrag();
     return !!d && d.moved && !!d.group.get(t.id)?.includes(c);
   };
@@ -225,30 +236,30 @@ const TrackGrid: Component = () => {
       })
       .map((el) => el.dataset.keyRow!);
   };
-  const onBoxDown = (e: PointerEvent & { currentTarget: HTMLElement }, t: Track) => {
+  const onBoxDown = (e: PointerEvent & { currentTarget: HTMLElement }, t: Row) => {
     if (e.button !== 0) return;
     const c = boxSlot(e);
     setKeyBox({ tracks: [t.id], a: c, b: c, startX: e.clientX, startY: e.clientY, moved: false });
     e.currentTarget.setPointerCapture(e.pointerId);
   };
-  const onBoxMove = (e: PointerEvent & { currentTarget: HTMLElement }, t: Track) => {
+  const onBoxMove = (e: PointerEvent & { currentTarget: HTMLElement }, t: Row) => {
     const d = keyBox();
     if (!d) return;
     const rowsNow = boxTracks(t.id, d.startY, e.clientY);
     if (!d.moved && Math.abs(e.clientX - d.startX) < 4 && rowsNow.length < 2) return;
     setKeyBox({ ...d, tracks: rowsNow, b: boxSlot(e), moved: true });
   };
-  const onBoxUp = (e: PointerEvent, t: Track) => {
+  const onBoxUp = (e: PointerEvent, t: Row) => {
     const d = keyBox();
     setKeyBox(null);
     if (!d) return;
     if (d.moved) {
-      pickTrack(t);
+      t.pick();
       selectKeysBetween(d.tracks, d.a, d.b, e.shiftKey);
     } else if (keyTimes(motionOf(t)).includes(d.a)) {
       tapKey(t, d.a, true);
     } else {
-      pickTrack(t);
+      t.pick();
       setSlot(d.a);
     }
   };
@@ -283,6 +294,78 @@ const TrackGrid: Component = () => {
     const at = sheetAtColumn(t, animationState.slot);
     setActiveLayer(at ? at.id : (t.sheets[0]?.id ?? t.id));
   };
+
+  // ── Rows that hold keys: a track, or a part of it on a row of its own ──
+  const trackRow = (t: Track): Row => ({
+    id: t.id,
+    pick: () => {
+      if (!isCurrentTrack(t)) pickTrack(t);
+      setMotionPart('whole');
+    },
+  });
+  /** The layer you are on stays when it is inside the part. */
+  const partRow = (id: string): Row => ({
+    id,
+    pick: () => {
+      const node = findLayerMeta(id);
+      if (!node) return;
+      if (!activeId() || !findLayerMeta(activeId()!, [node])) setActiveLayer(id);
+      setMotionPart(id);
+    },
+  });
+  const partIds = (t: Track): string[] => {
+    const rows = keyRows();
+    const at = rows.findIndex((r) => r.node.id === t.id);
+    const end = rows.findIndex((r, i) => i > at && !r.part);
+    return rows.slice(at + 1, end < 0 ? undefined : end).map((r) => r.node.id);
+  };
+
+  /** A row's keys: a diamond under each keyed column, drawn over the cells but
+   *  never in the way of a tap on them, and the catcher of Select keys mode. */
+  const KeyLane: Component<{ row: Row }> = (props) => (
+    <>
+      <Show when={selectingKeys()}>
+        <div
+          class="track-grid__key-catcher"
+          style={{ 'grid-column': `2 / span ${columns()}` }}
+          data-key-row={props.row.id}
+          data-testid={`track-key-catcher-${props.row.id}`}
+          onPointerDown={(e) => onBoxDown(e, props.row)}
+          onPointerMove={(e) => onBoxMove(e, props.row)}
+          onPointerUp={(e) => onBoxUp(e, props.row)}
+          onPointerCancel={() => setKeyBox(null)}
+        />
+        <Show when={keyBox()?.moved && keyBox()?.tracks.includes(props.row.id)}>
+          <span
+            class="track-grid__key-box"
+            style={{
+              'grid-column': `${Math.min(keyBox()!.a, keyBox()!.b) + 2} / span ${Math.abs(keyBox()!.a - keyBox()!.b) + 1}`,
+            }}
+          />
+        </Show>
+      </Show>
+      <For each={keyTimes(motionOf(props.row)).filter((c) => c < columns())}>
+        {(c) => (
+          <button
+            class="track-grid__key"
+            classList={{
+              'is-dragging': keyIsMoving(props.row, c),
+              'is-selected': selectedKeyTimes(props.row.id).includes(c),
+            }}
+            style={{ 'grid-column': `${(keyIsMoving(props.row, c) ? c + keyDrag()!.delta : c) + 2} / span 1` }}
+            data-testid={`track-key-${props.row.id}-${c}`}
+            aria-label={`Motion key at frame ${c + 1} on ${nameOf(props.row.id)}`}
+            aria-pressed={selectedKeyTimes(props.row.id).includes(c)}
+            data-tip="Motion key — tap to go to it, drag to retime, Shift/Ctrl-tap to select"
+            onPointerDown={(e) => onKeyDown(e, props.row, c)}
+            onPointerMove={onKeyMove}
+            onPointerUp={onKeyUp}
+            onPointerCancel={() => setKeyDrag(null)}
+          />
+        )}
+      </For>
+    </>
+  );
 
   const gridCols = () => `${LABEL_W}px repeat(${columns()}, minmax(14px, 1fr))`;
   const outside = (c: number) => hasMarkRange() && (c < playRange().lo || c > playRange().hi);
@@ -324,6 +407,7 @@ const TrackGrid: Component = () => {
 
       <For each={rows()}>
         {(t) => (
+          <>
           <div class="track-grid__row" style={{ 'grid-template-columns': gridCols() }}>
             {/* The label is a row of controls, not one button — a name button
                 nested inside another button isn't valid, and the reorder/delete
@@ -405,7 +489,7 @@ const TrackGrid: Component = () => {
                   <button
                     class="track-grid__cell"
                     classList={{
-                      'is-active': s.id === activeId(),
+                      'is-active': isCurrentSheet(s.id),
                       'is-selected': isFrameSelected(s.id),
                       'is-under-playhead':
                         animationState.slot >= s.start && animationState.slot < s.start + s.hold,
@@ -427,49 +511,28 @@ const TrackGrid: Component = () => {
                 )}
               </For>
             </Show>
-            <Show when={selectingKeys()}>
-              <div
-                class="track-grid__key-catcher"
-                style={{ 'grid-column': `2 / span ${columns()}` }}
-                data-key-row={t.id}
-                data-testid={`track-key-catcher-${t.id}`}
-                onPointerDown={(e) => onBoxDown(e, t)}
-                onPointerMove={(e) => onBoxMove(e, t)}
-                onPointerUp={(e) => onBoxUp(e, t)}
-                onPointerCancel={() => setKeyBox(null)}
-              />
-              <Show when={keyBox()?.moved && keyBox()?.tracks.includes(t.id)}>
-                <span
-                  class="track-grid__key-box"
-                  style={{
-                    'grid-column': `${Math.min(keyBox()!.a, keyBox()!.b) + 2} / span ${Math.abs(keyBox()!.a - keyBox()!.b) + 1}`,
-                  }}
-                />
-              </Show>
-            </Show>
-            {/* Motion keys (A1): a diamond under each keyed column, drawn over
-                the cells but never in the way of a tap on them. */}
-            <For each={keyTimes(motionOf(t)).filter((c) => c < columns())}>
-              {(c) => (
-                <button
-                  class="track-grid__key"
-                  classList={{
-                    'is-dragging': keyIsMoving(t, c),
-                    'is-selected': selectedKeyTimes(t.id).includes(c),
-                  }}
-                  style={{ 'grid-column': `${(keyIsMoving(t, c) ? c + keyDrag()!.delta : c) + 2} / span 1` }}
-                  data-testid={`track-key-${t.id}-${c}`}
-                  aria-label={`Motion key at frame ${c + 1} on ${nameOf(t.id)}`}
-                  aria-pressed={selectedKeyTimes(t.id).includes(c)}
-                  data-tip="Motion key — tap to go to it, drag to retime, Shift/Ctrl-tap to select"
-                  onPointerDown={(e) => onKeyDown(e, t, c)}
-                  onPointerMove={onKeyMove}
-                  onPointerUp={onKeyUp}
-                  onPointerCancel={() => setKeyDrag(null)}
-                />
-              )}
-            </For>
+            <KeyLane row={trackRow(t)} />
           </div>
+          <For each={partIds(t)}>
+            {(id) => {
+              const row = partRow(id);
+              return (
+                <div class="track-grid__row track-grid__row--part" data-testid={`track-part-${id}`} style={{ 'grid-template-columns': gridCols() }}>
+                  <div class="track-grid__label" classList={{ 'is-current': motionTarget()?.id === id }}>
+                    <button class="track-grid__name" data-tip={`${nameOf(id)} — a part of ${nameOf(t.id)}, with keys of its own`} onClick={row.pick}>
+                      ↳ {nameOf(id)}
+                    </button>
+                  </div>
+                  <span class="track-grid__static" style={{ 'grid-column': `2 / span ${columns()}` }} />
+                  <Show when={animationState.slot < columns()}>
+                    <span class="track-grid__playhead" style={{ 'grid-column': `${animationState.slot + 2} / span 1` }} />
+                  </Show>
+                  <KeyLane row={row} />
+                </div>
+              );
+            }}
+          </For>
+          </>
         )}
       </For>
 

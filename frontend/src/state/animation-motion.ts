@@ -2,9 +2,9 @@
  * animation-motion — the keyframe operations behind the Motion panel
  * (animation A1, slice 1; docs/animation-pro-plan.md §A1).
  *
- * What moves is a TOP-LEVEL node: in an exposure sheet the track you are on,
- * in a flipbook the frame (or background / foreground role) you are on. Every
- * operation reads that node's `animMotion`, builds the new one with the pure
+ * What moves is the track you are on (in a flipbook, the frame or role), or,
+ * since v0.275.0, a part of it: any layer or group inside, which moves within
+ * what holds it. Every operation reads that node's `animMotion`, builds the new one with the pure
  * helpers in engine/anim/motion.ts, and commits it as ONE undo step. Times are
  * timeline slots, the playhead's unit.
  */
@@ -14,6 +14,7 @@ import type { Ease } from '../engine/anim/keyframes';
 import {
   cloneMotion,
   copiedKeys,
+  hasMotion,
   keyAt,
   keyTimes,
   motionValue,
@@ -30,7 +31,8 @@ import {
   type AnimMotion,
   type MotionProp,
 } from '../engine/anim/motion';
-import { activeTrack, animationState, holdsToReach, inTracksMode, setSlot, totalSlots } from './animation-store';
+import { beforeMotion, chainScale, motionChain, pathToNode, throughMotion, type Pt } from '../engine/anim/motion-tree';
+import { animationState, holdsToReach, inTracksMode, previewForColumn, setSlot, totalSlots } from './animation-store';
 import {
   commitMotionEdit,
   commitNodeMotion,
@@ -41,16 +43,60 @@ import {
   type LayerMeta,
 } from './document-store';
 
-/** The top-level node the Motion panel edits, or null. */
-export function motionTarget(): LayerMeta | null {
-  const layers = documentState.layers;
-  if (inTracksMode()) {
-    const t = activeTrack();
-    return t ? (layers.find((n) => n.id === t.id) ?? null) : null;
-  }
+// ── What moves: the whole track, or a part of it ──
+// 'whole' is the track you are on. A part is a layer or group on the way down
+// to the layer you are on; when you pick another layer, that one is the part.
+const [part, setPart] = createSignal<string | null>(null);
+
+/** What can move here, outermost first: the track, then the groups down to the
+ *  active layer, and that layer. An adjustment layer has no picture to move. */
+export function motionLevels(): LayerMeta[] {
   const id = documentState.activeLayerId;
-  if (!id) return null;
-  return layers.find((n) => n.id === id || (n.kind === 'group' && !!findLayerMeta(id, [n]))) ?? null;
+  const path = id ? pathToNode<LayerMeta>(documentState.layers, id) : [];
+  return path.filter((n, i) => i === 0 || !n.adjustmentKind);
+}
+
+/** Move the whole track ('whole'), or the part with this id. */
+export function setMotionPart(id: 'whole' | string): void {
+  setPart(id === 'whole' ? null : id);
+}
+
+/** The node the Motion panel edits, or null. */
+export function motionTarget(): LayerMeta | null {
+  const levels = motionLevels();
+  if (part() === null || levels.length < 2) return levels[0] ?? null;
+  return levels.find((n, i) => i > 0 && n.id === part()) ?? levels[levels.length - 1];
+}
+
+/** True when the target is inside a track rather than the track itself. */
+export function targetIsPart(): boolean {
+  const t = motionTarget();
+  return !!t && !documentState.layers.some((n) => n.id === t.id);
+}
+
+/**
+ * The space the target's X, Y and route are in, at the playhead: its parent's,
+ * which may be moving. `to` takes a canvas point into it, `from` brings one
+ * back. With `own`, the space the target itself is drawn in (its pivot's).
+ */
+export function targetSpace(own = false): { to(p: Pt): Pt; from(p: Pt): Pt; scale: number } {
+  const node = motionTarget();
+  const { motion: now, soloIds, alwaysIds } = previewForColumn();
+  // As the engine's pen: a flipbook frame that is not on show carries nothing.
+  for (const n of documentState.layers) if (!soloIds.includes(n.id) && !alwaysIds.includes(n.id)) delete now[n.id];
+  const chain = node ? motionChain(documentState.layers, node.id, (id) => now[id], own) : [];
+  return { to: (p) => beforeMotion(chain, p), from: (p) => throughMotion(chain, p), scale: chainScale(chain) };
+}
+
+/**
+ * A part turns about the middle of what is drawn on it unless told otherwise:
+ * the canvas centre, a track's default, would swing an arm around the page.
+ * `live` is the motion a drag under way already gave it.
+ */
+function pinned(m: AnimMotion | undefined, live?: AnimMotion): AnimMotion | undefined {
+  if (!m || m.pivot || !hasMotion(m) || !targetIsPart()) return m;
+  const pivot = live?.pivot ?? drawingCentre();
+  return pivot ? { ...m, pivot: [pivot[0], pivot[1]] } : m;
 }
 
 export function targetMotion(): AnimMotion | undefined {
@@ -71,7 +117,7 @@ export function hasKeyAtPlayhead(prop?: MotionProp): boolean {
 function commit(next: AnimMotion | undefined, label: string): void {
   const node = motionTarget();
   if (!node) return;
-  commitNodeMotion(node.id, cloneMotion(node.animMotion), next, label);
+  commitNodeMotion(node.id, cloneMotion(node.animMotion), pinned(next), label);
 }
 
 /**
@@ -92,7 +138,7 @@ export function setValueAtPlayhead(
   const node = motionTarget();
   if (!node || !Number.isFinite(value)) return;
   const before = 'before' in opts ? opts.before : node.animMotion;
-  const next = withKey(before, prop, animationState.slot, value);
+  const next = pinned(withKey(before, prop, animationState.slot, value), node.animMotion);
   if (opts.live) setNodeMotion(node.id, next);
   else commitNodeMotion(node.id, cloneMotion(before), next, 'Keyframe');
 }
@@ -135,12 +181,21 @@ export function clearMotion(): void {
   commit(pivot ? { pivot } : undefined, 'Clear motion');
 }
 
-/** Set the point rotation and scale turn about (document px). */
-export function setPivot(x: number, y: number): void {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-  const m = cloneMotion(targetMotion()) ?? {};
-  m.pivot = [Math.round(x), Math.round(y)];
-  commit(m, 'Motion pivot');
+/** Set the point rotation and scale turn about (document px, as drawn). A drag
+ *  shows it `live`, then records one step back to `before`. */
+export function setPivot(x: number, y: number, opts: { live?: boolean; before?: AnimMotion | undefined } = {}): void {
+  const node = motionTarget();
+  if (!node || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const before = cloneMotion('before' in opts ? opts.before : node.animMotion);
+  const next: AnimMotion = { ...cloneMotion(before), pivot: [Math.round(x), Math.round(y)] };
+  if (opts.live) setNodeMotion(node.id, next);
+  else commitNodeMotion(node.id, before, next, 'Motion pivot');
+}
+
+/** Where the pivot is, as drawn: the canvas centre until it is set. */
+export function targetPivot(): [number, number] {
+  const p = targetMotion()?.pivot;
+  return p ? [p[0], p[1]] : [Math.round(documentState.docWidth / 2), Math.round(documentState.docHeight / 2)];
 }
 
 /**
@@ -157,7 +212,7 @@ export function setPositionAtPlayhead(
   if (!node || !Number.isFinite(x) || !Number.isFinite(y)) return;
   const before = 'before' in opts ? opts.before : node.animMotion;
   const t = animationState.slot;
-  const next = withKey(withKey(before, 'x', t, Math.round(x)), 'y', t, Math.round(y));
+  const next = pinned(withKey(withKey(before, 'x', t, Math.round(x)), 'y', t, Math.round(y)), node.animMotion);
   if (opts.live) setNodeMotion(node.id, next);
   else commitNodeMotion(node.id, cloneMotion(before), next, 'Move track');
 }
@@ -202,7 +257,7 @@ export function pivotAtDrawing(): boolean {
  * moved. `to` is kept inside the timeline.
  */
 export function moveKeysOn(id: string, from: number, to: number): boolean {
-  const node = documentState.layers.find((n) => n.id === id);
+  const node = nodeOf(id);
   if (!node) return false;
   const dest = Math.max(0, Math.min(Math.max(0, totalSlots() - 1), Math.round(to)));
   if (dest === from || !keyTimes(node.animMotion).includes(from)) return false;
@@ -245,7 +300,29 @@ export function setSelectingKeys(on: boolean): void {
   if (!on) setKeySel({});
 }
 
-const nodeOf = (id: string | undefined): LayerMeta | undefined => documentState.layers.find((n) => n.id === id);
+const nodeOf = (id: string | undefined): LayerMeta | undefined => (id && findLayerMeta(id)) || undefined;
+
+/** A timeline row that can hold keys: a track, or a part of the one above. */
+export interface KeyRow {
+  node: LayerMeta;
+  part: boolean;
+}
+
+/**
+ * The rows of the exposure sheet, as shown: the front track first, and under
+ * each the parts of it that have keys, or that you are moving now.
+ */
+export function keyRows(): KeyRow[] {
+  const target = motionTarget()?.id;
+  const partsOf = (n: LayerMeta): KeyRow[] =>
+    [...(n.children ?? [])].reverse().flatMap((c) => [
+      ...(keyTimes(c.animMotion).length || c.id === target ? [{ node: c, part: true }] : []),
+      ...partsOf(c),
+    ]);
+  return [...documentState.layers].reverse().flatMap((n) => [{ node: n, part: false }, ...partsOf(n)]);
+}
+
+const rowNodes = (): LayerMeta[] => keyRows().map((r) => r.node);
 
 /** The selected key times on node `id` (default: the Motion panel's target). */
 export function selectedKeyTimes(id: string | undefined = motionTarget()?.id): number[] {
@@ -253,9 +330,9 @@ export function selectedKeyTimes(id: string | undefined = motionTarget()?.id): n
   return times?.length ? keyTimes(nodeOf(id)?.animMotion).filter((t) => times.includes(t)) : [];
 }
 
-/** Every node with selected keys, bottom track first. */
+/** Every node with selected keys, bottom row first. */
 export function keySelection(): { node: LayerMeta; times: number[] }[] {
-  const nodes = inTracksMode() ? documentState.layers : [motionTarget()];
+  const nodes = inTracksMode() ? rowNodes().reverse() : [motionTarget()];
   return nodes.flatMap((node) => {
     const times = node ? selectedKeyTimes(node.id) : [];
     return node && times.length ? [{ node, times }] : [];
@@ -293,13 +370,13 @@ export function selectKeysBetween(ids: readonly string[], a: number, b: number, 
 /** Every key of the target, or of every track. */
 export function selectAllKeys(everyTrack = false): void {
   const target = motionTarget();
-  const nodes = everyTrack && inTracksMode() ? documentState.layers : target ? [target] : [];
+  const nodes = everyTrack && inTracksMode() ? rowNodes() : target ? [target] : [];
   setKeySel(Object.fromEntries(nodes.map((n) => [n.id, keyTimes(n.animMotion)])));
 }
 
 /** How many tracks have keys (the panel offers All tracks from two up). */
 export function keyedTrackCount(): number {
-  return inTracksMode() ? documentState.layers.filter((n) => keyTimes(n.animMotion).length > 0).length : 0;
+  return inTracksMode() ? rowNodes().filter((n) => keyTimes(n.animMotion).length > 0).length : 0;
 }
 
 export function clearKeySelection(): void {
@@ -387,7 +464,8 @@ export function copiedKeyCount(): number {
 /**
  * Where each copied track lands. One track goes to the track you are on.
  * Several go back to their own tracks when you are on one of them; from any
- * other track they fill the rows from there down, in the order they had.
+ * other track they fill the rows from there down, in the order they had:
+ * tracks when you are on a track, parts when you are on a part.
  */
 function pasteTargets(): { node: LayerMeta; motion: AnimMotion }[] {
   const clip = keyClip();
@@ -399,10 +477,11 @@ function pasteTargets(): { node: LayerMeta; motion: AnimMotion }[] {
       return node ? [{ node, motion: p.motion }] : [];
     });
   }
-  const at = documentState.layers.findIndex((n) => n.id === target.id);
-  // Layers run bottom-first and the rows top-first, so "down" is a lower index.
+  const rows = keyRows().filter((r) => r.part === targetIsPart()).map((r) => r.node);
+  const at = rows.findIndex((n) => n.id === target.id);
+  // The clip runs bottom row first, the rows top first.
   return [...clip].reverse().flatMap((p, i) => {
-    const node = documentState.layers[at - i];
+    const node = rows[at + i];
     return node ? [{ node, motion: p.motion }] : [];
   });
 }

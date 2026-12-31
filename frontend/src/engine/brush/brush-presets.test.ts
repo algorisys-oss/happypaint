@@ -165,6 +165,21 @@ test('RGBA Oil paints the picked colour by default (user decision 2026-12-22 / 1
   expect(BRUSH_PRESETS.filter((x) => x.useTipColor).map((x) => x.id)).toEqual([]);
 });
 
+describe('lettering pen', () => {
+  const pen = () => BRUSH_PRESETS.find((p) => p.id === 'lettering-pen')!;
+
+  test('has nothing that spoils a 10–40 px stroke: no taper, no stabilizer, little smoothing', () => {
+    expect(pen().category).toBe('Ink');
+    expect(pen().taper).toBeUndefined();
+    expect(pen().stabilizer).toBeUndefined();
+    expect(pen().smoothing).toBeLessThanOrEqual(0.15);
+  });
+
+  test('stays even: a light touch is at least 70% of a full press', () => {
+    expect(dabDiameterAt(pen(), 0.25) / dabDiameterAt(pen(), 1)).toBeGreaterThan(0.7);
+  });
+});
+
 describe('crowquill nib', () => {
   const cq = () => BRUSH_PRESETS.find((p) => p.id === 'crowquill')!;
   const maru = () => BRUSH_PRESETS.find((p) => p.id === 'manga-maru-pen')!;
