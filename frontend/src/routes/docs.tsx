@@ -1,6 +1,7 @@
 import { type Component, createSignal, For, onCleanup, onMount } from 'solid-js';
 import { A } from '@solidjs/router';
 import AppLogo from '../components/app-logo/app-logo';
+import { mountDocsSearch } from '../utils/docs-search';
 import './docs.css';
 
 /**
@@ -93,6 +94,7 @@ const Docs: Component = () => {
       setActiveId(current);
     };
     update();
+    if (scroller) onCleanup(mountDocsSearch(scroller));
     const el = scroller ?? window;
     el.addEventListener('scroll', update, { passive: true });
     window.addEventListener('resize', update, { passive: true });
@@ -133,6 +135,33 @@ const Docs: Component = () => {
       </aside>
 
       <article class="docs__body">
+        {/* Wired by utils/docs-search.ts, here and in the static /docs/ page. */}
+        <div class="docs__search" role="search">
+          <div class="docs__search-field">
+            <input
+              type="text"
+              inputmode="search"
+              enterkeyhint="go"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              placeholder="Search the manual"
+              aria-label="Search the manual"
+              role="combobox"
+              aria-expanded="false"
+              aria-autocomplete="list"
+              aria-controls="docs-hits"
+            />
+            <kbd class="docs__search-key" aria-hidden="true">/</kbd>
+            <button type="button" class="docs__search-clear" aria-label="Clear the search" hidden>
+              ✕
+            </button>
+          </div>
+          <div class="docs__results" hidden>
+            <p class="docs__results-count" role="status" />
+            <ul id="docs-hits" role="listbox" aria-label="Search results" />
+          </div>
+        </div>
         <header class="docs__hero">
           <h1>HappyPaint — User Guide</h1>
           <p>
@@ -173,7 +202,18 @@ const Docs: Component = () => {
             opening a document.
           </p>
           <p>
-            <strong>Search:</strong> the box above your drawings finds them by
+            <strong>Search this manual:</strong> type in the box at the top of
+            this page; it stays there as you scroll. The best matches are
+            listed as you type, each with the part of the manual it is in.
+            Tap one, or press <kbd>↑</kbd> / <kbd>↓</kbd> and{' '}
+            <kbd>Enter</kbd>, to go to that passage, which lights up for a
+            moment. Every word has to match, in any order; capitals, accents
+            and the spaces in “Ctrl + Z” don’t matter. <kbd>/</kbd> or{' '}
+            <kbd>Ctrl/⌘ + K</kbd> jumps to the box from anywhere on the page, and{' '}
+            <kbd>Esc</kbd> closes the list, then clears the box.
+          </p>
+          <p>
+            <strong>Search your drawings:</strong> the box above your drawings finds them by
             name. Every word you type has to appear, in any order, and capitals
             and accents don’t matter (“cafe sketch” finds “Café Dragon
             sketch”). Books are found by their name, and book pages, normally
@@ -1531,6 +1571,65 @@ const Docs: Component = () => {
               { k: 'Bake', v: '“Merge down (bake)” applies the adjustment into the layer below and removes the adjustment layer.' },
             ]}
           />
+          <h3>Colour a greyscale drawing with Gradient Map</h3>
+          <p>
+            Gradient Map looks at how light each pixel is and swaps it for the
+            colour at that place on the gradient: the left end colours the
+            darkest tones, the right end the lightest. Your shading becomes
+            colour, so a figure shaded well in grey is most of the work done.
+          </p>
+          <ol>
+            <li>
+              <strong>Shade in grey first.</strong> Put the figure on its own
+              layer with nothing behind it. Decide where the light comes from and
+              keep the full range, from deep shadow to a small bright highlight:
+              the map can only colour the tones that are there. If it looks flat,
+              fix it with Levels or Curves before colouring.
+            </li>
+            <li>
+              <strong>Add the map.</strong> With the figure’s layer active, Layers
+              panel ⋯ ▸ Add adjustment layer… ▸ Color ▸ Gradient Map. Turn on its{' '}
+              <em>Clipping mask</em>, so it colours the figure and not the
+              background.
+            </li>
+            <li>
+              <strong>Set the stops.</strong> In Properties, click the bar to add a
+              stop, drag it into place, and use the <em>Stop</em> colour box under
+              the bar to recolour the selected one (double-click a stop to delete
+              it). For light skin, from dark to light: #1D0F1C at the left end,
+              #5A2430 about a fifth along, #A8553F just before the middle, #DC9A72
+              at two thirds, #F6D2AE near the end and #FFF6E6 at the right end.
+              Place them by eye. Two things make it look real: never pure black in
+              the shadows, and the strongest colour in the middle tones, where
+              light turns to shadow. Darker skin wants deeper, redder middle stops
+              with a cooler highlight.
+            </li>
+            <li>
+              <strong>Give each material its own map.</strong> Hair, cloth and metal
+              need different gradients. Put each on its own layer with its own
+              clipped map, or paint the map’s mask so it covers one area. For metal,
+              use hard jumps between dark and light stops; for cloth, a soft, narrow
+              range.
+            </li>
+            <li>
+              <strong>Break up the evenness.</strong> One map gives every area of the
+              same grey the same colour, which looks like plastic. Clip a new layer
+              set to <em>Color</em> at 20–45% and brush soft red into cheeks, nose,
+              ears and knuckles, and a little blue or green near the jaw.
+            </li>
+            <li>
+              <strong>Light it.</strong> Clip more layers above, each with a soft
+              airbrush: <em>Multiply</em> with a muted violet for deeper shadows and
+              where forms touch; <em>Soft Light</em> or <em>Overlay</em> with warm
+              yellow on the side facing the light; <em>Screen</em> or <em>Add</em>{' '}
+              with a cool blue for a thin rim of light on the far edge, and for small
+              highlights. Warm light with cool shadows, or the reverse, reads as real.
+            </li>
+          </ol>
+          <p>
+            Everything stays editable: change a stop, or repaint the grey layer, and
+            the colours follow. Lower the map’s opacity to let some of the grey back.
+          </p>
           <p class="docs__note">
             Kinds available as adjustment layers: Brightness/Contrast, Hue/
             Saturation, Black &amp; White, Color Balance, Exposure, Vibrance, Photo
@@ -1777,7 +1876,7 @@ const Docs: Component = () => {
               { k: 'Vibrance', v: 'Saturation that boosts muted colours more than ones already vivid (so skin and skies don’t go garish); Saturation beside it is the plain, even kind.' },
               { k: 'Photo Filter', v: 'Look through a coloured lens filter (warming orange by default): pick the Colour and the Density; Preserve luminosity keeps the brightness, so only the colour shifts.' },
               { k: 'Channel Mixer', v: 'Build each of Red, Green and Blue from all three (percent, −200…200) plus a constant. Monochrome builds one grey from your mix — the classic way to make a black-and-white with the look of a coloured filter.' },
-              { k: 'Gradient Map', v: 'Map tones by brightness onto a multi-stop gradient — drag the bar to add colour stops, drag them to reorder, double-click to delete, click to recolour. Two stops = a duotone; more = rich stylized grades.' },
+              { k: 'Gradient Map', v: 'Map tones by brightness onto a multi-stop gradient — drag the bar to add colour stops, drag them to reorder, double-click to delete, click to recolour. Two stops = a duotone; more = rich stylized grades. To colour a greyscale figure with it, see Adjustment layers ▸ Colour a greyscale drawing with Gradient Map.' },
               { k: 'Black & White', v: 'Photoshop’s: choose how light each colour turns — Reds, Yellows, Greens, Cyans, Blues, Magentas (40 / 60 / 40 / 60 / 20 / 80% is Photoshop’s Default) — so a red dress and a green field that would be the same grey come out different. Tint colours the result (sepia by default); Amount fades it.' },
               { k: 'Invert / Threshold / Posterize', v: 'Invert colours; 1-bit luminance stencil; reduce to N tone steps.' },
               { k: 'Replace Color / Color to Alpha', v: 'Recolour pixels near a target colour (preserving shading); or knock a colour out to transparency.' },
@@ -2471,7 +2570,12 @@ const Docs: Component = () => {
               { k: 'Play range (mark in/out)', v: 'Shift + I sets the in point and Shift + O the out point (both are in the ⚑ panel too). Playback then loops inside that range only, and the ruler hatches the slots outside it. Press play from outside the range and it starts at the in point rather than playing nothing. "Full range" clears it. Markers and the range are saved with the document.' },
               { k: 'Out of pegs', v: 'Animators slide the paper under their hand to keep a head turn on model — draw against a neighbour that sits where you need it rather than where it was drawn. Turn on Out of pegs at the bottom of the onion panel, pick which ghost to move, then drag the canvas: that ghost slides, and your drawing does not move at all. Rotate and Scale turn or resize it. It is purely a display offset — no pixels, no layers and no history are touched — so Reset this / Reset all put everything back exactly. The offsets are saved with the document. Nothing in Procreate does this.' },
               { k: 'Motion keys', v: 'The ◇ button opens Motion: move, turn, scale or fade the whole track you are on over time, without redrawing it (in a flipbook, the frame or background you are on). Each value shows what it is at the playhead. Drag a slider or type a number and that property gets a key at this frame; Add key pins every property here at once, and tapping it again removes them. Go to another frame, change a value, and the drawing travels between the two keys. ‹ and › jump between keys, and the small ◇ beside each value adds or removes the key for just that property. A diamond under a column of the track grid marks a frame with a key.' },
-              { k: 'Easing and pivot', v: 'Leaving this key sets how the motion leaves the key at the playhead: Linear (steady), Ease in and out (slow at both ends), Ease in (starts slow), Ease out (ends slow) or Hold (stays still, then jumps at the next key). Rotation and scale turn about the Pivot, a point in document pixels; Centre puts it in the middle of the canvas. Rotation is not wrapped: a key at 720° after one at 0° spins twice.' },
+              { k: 'Move on canvas', v: 'In the Motion panel, Move on canvas turns the canvas into a handle for the track: drag with a finger, the pen or the mouse and the whole track follows, and its X and Y are keyed at the playhead when you lift. A drag is one Undo step, and a tap that does not move keys nothing. While the mode is on nothing paints, and the panel shrinks to a strip with the X / Y readout so the canvas and the timeline stay in view: drag, scrub to the next pose, drag again. Tap the button again, or close the panel, to paint.' },
+              { k: 'Retime a key', v: 'Drag a key’s diamond along its track row to move it to another frame; every value keyed there travels with it, and the playhead follows. A tap on a diamond goes to that frame. In the Motion panel, Move this key ▸ − 1 frame / + 1 frame does the same for the key at the playhead, which is easier with a finger and is the way to do it in a flipbook; it stops next to another key rather than replacing it. A key dragged onto another key does replace it. Each move is one Undo step.' },
+              { k: 'Select keys', v: 'Turn on Select keys in the Motion panel to work on several keys at once. Drag along a track row to box-select the keys it spans (hold Shift to add to the selection), tap a key’s column to add it or take it out, or tap the frame numbers in the panel; All and None do what they say. In a flipbook, use the frame numbers. With a mouse you can also Shift / Ctrl / Cmd-click diamonds without the mode. To pick keys on several tracks, drag over their rows, tap keys on each, or tap All tracks (This track selects only the row you are on); the panel says how many are selected on how many tracks. In a flipbook the selection is on the frame you are on. While the mode is on, the track rows select keys instead of drawings; tap the button again, or close the panel, to go back.' },
+              { k: 'Move, stretch, copy keys', v: 'With keys selected, drag any selected diamond, or tap − 1 frame / + 1 frame, to move them all, on every track they are on; the group stops at the first and last frame with its spacing kept. Stretch to sets how many frames there are from the first selected key to the last: the first key stays and the others keep their proportions, so a smaller number makes the move faster and a larger one slower. Keys never end up closer than one frame, and the run stops at the last frame. Copy, then go to a frame and Paste puts the first key there, with values and eases. Keys from one track land on the track you are on, so you can give one track’s move to another. Keys from several tracks keep their timing to each other and go back on their own tracks; if you are on a track that was not copied, they fill the rows from there down. When keys fall past the last frame the timeline gets longer to fit them: whatever shows on the last frame is held on, and Undo takes the extra frames away again. Delete removes the selected keys. Each action is one Undo step.' },
+              { k: 'Shortcuts for keys', v: 'With keys selected, or Select keys on: Ctrl/Cmd + A selects every key on every track, Ctrl/Cmd + C copies, Ctrl/Cmd + X cuts, Delete removes, and Esc clears the selection (again: leaves Select keys). Ctrl/Cmd + V pastes at the playhead when keys are what you copied last. These work while the timeline or the Motion panel is the last thing you touched; press the canvas and the same shortcuts copy, clear and select the drawing, as always. Everything here has a button in the panel, so a tablet needs no keyboard.' },
+              { k: 'Easing and pivot', v: 'Leaving this key sets how the motion leaves the key at the playhead: Linear (steady), Ease in and out (slow at both ends), Ease in (starts slow), Ease out (ends slow) or Hold (stays still, then jumps at the next key). Rotation and scale turn about the Pivot, a point in document pixels; Centre puts it in the middle of the canvas, and Drawing puts it at the centre of everything drawn on the track (all its drawings, so it does not jump from one drawing to the next). Rotation is not wrapped: a key at 720° after one at 0° spins twice.' },
               { k: 'Motion never moves pixels', v: 'Like out of pegs, motion is shown, not painted: the layers keep their pixels, so Clear motion puts the drawing back exactly where it was drawn, and every key edit is one Undo step. Playback, scrubbing and every export use the same motion. Drawing on a frame where the track is moved still lands under your pen: the stroke is stored where the track was drawn, so it travels with it. Brush and eraser strokes map this way today; other tools (fill, smudge, selections) still work in the drawing’s own place.' },
               { k: 'Retiming several frames', v: 'The ☑ button turns on frame selection: tap thumbnails to add them (or Shift-tap for a range and Ctrl/Cmd-tap for individual frames without leaving the playhead). Then act on the lot — Duration ×N holds them all, Split into ×N cuts a long exposure into sheets of that length while keeping the total timing, In-between drops an empty frame after each one to draw into, plus Duplicate, Delete and All / Invert. With nothing selected, the ops fall back to the current frame.' },
               { k: 'Frames', v: 'Tap a thumbnail to select a frame; drag to reorder. + adds an empty frame right after the current one and moves onto it. The transport plays/pauses and steps frame-by-frame.' },

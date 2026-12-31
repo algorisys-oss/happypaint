@@ -267,6 +267,7 @@
 
 /* Motion keys (animation A1): a small diamond at the foot of a keyed column. */
 .track-grid__key {
+  position: relative;
   grid-row: 1;
   align-self: end;
   justify-self: center;
@@ -277,6 +278,44 @@
   background: var(--accent);
   border: 1px solid var(--bg-elevated);
   border-radius: 1px;
-  pointer-events: none;
+  padding: 0;
+  cursor: ew-resize;
+  touch-action: none;
   z-index: 2;
+}
+
+/* A bigger invisible target than the 8 px diamond. */
+.track-grid__key::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+
+.track-grid__key.is-dragging {
+  background: var(--fg);
+}
+
+.track-grid__key.is-selected {
+  background: var(--fg);
+  outline: 2px solid var(--accent);
+}
+
+/* Select keys mode: catches taps and drags over a whole row, above the cells
+   and below the diamonds. */
+.track-grid__key-catcher {
+  grid-row: 1;
+  align-self: stretch;
+  z-index: 1;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.track-grid__key-box {
+  grid-row: 1;
+  align-self: stretch;
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  pointer-events: none;
 }

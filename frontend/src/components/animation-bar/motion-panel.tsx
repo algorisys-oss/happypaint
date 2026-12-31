@@ -5,27 +5,48 @@
  * no step needs a keyboard (tablet rule).
  */
 
-import { type Component, For, Show, createMemo } from 'solid-js';
+import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import Diamond from 'lucide-solid/icons/diamond';
 import ChevronLeft from 'lucide-solid/icons/chevron-left';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
+import Move from 'lucide-solid/icons/move';
+import ListChecks from 'lucide-solid/icons/list-checks';
 import type { Ease } from '../../engine/anim/keyframes';
 import { cloneMotion, easeAt, keyTimes, MOTION_PROPS, type AnimMotion, type MotionProp } from '../../engine/anim/motion';
-import { animationState } from '../../state/animation-store';
+import { animationState, setMotionDrag, totalSlots } from '../../state/animation-store';
+import { flashNotice } from '../../state/ui-store';
 import { documentState } from '../../state/document-store';
 import {
+  clearKeySelection,
   clearMotion,
+  copiedKeyCount,
   gotoKey,
   hasKeyAtPlayhead,
+  keyedTrackCount,
+  keySelection,
   motionTarget,
+  nudgeKeysAtPlayhead,
+  pivotAtDrawing,
+  selectAllKeys,
+  selectedFrames,
+  selectedKeyCount,
+  selectedKeySpan,
+  selectedKeyTimes,
+  selectingKeys,
   setEaseAtPlayhead,
   setPivot,
+  setSelectingKeys,
   setValueAtPlayhead,
+  shiftSelectedKeys,
+  stretchSelectedKeys,
   targetMotion,
+  toggleKeySelected,
   togglePoseKey,
   togglePropKey,
   valueAtPlayhead,
 } from '../../state/animation-motion';
+
+import { copyKeys, deleteKeys, pasteKeys } from './key-actions';
 
 const LABEL: Record<MotionProp, string> = {
   x: 'X',
@@ -77,10 +98,47 @@ const MotionPanel: Component = () => {
   const round = (p: MotionProp, v: number) => (p === 'x' || p === 'y' ? Math.round(v) : Math.round(v * 10) / 10);
   const keys = createMemo(() => keyTimes(targetMotion()));
   const ease = () => easeAt(targetMotion(), animationState.slot);
+  const sel = createMemo(() => selectedKeyTimes());
+  // The buttons act on every track's selection; the chips are this track's.
+  const at = createMemo(() => selectedFrames());
+  const selTracks = createMemo(() => keySelection().length);
+  const stretch = (el: HTMLInputElement) => {
+    stretchSelectedKeys(Number(el.value));
+    // Held to the timeline and to whole frames: show what it became.
+    el.value = String(selectedKeySpan());
+  };
+  // The panel opens upward from the bar, and the canvas area clips it: hold it
+  // to the room above the bar, which shrinks with every track row.
+  let panelEl: HTMLDivElement | undefined;
+  const [room, setRoom] = createSignal<number | null>(null);
+  onMount(() => {
+    const bar = panelEl?.offsetParent;
+    if (!panelEl || !bar) return;
+    let clip = bar.parentElement;
+    while (clip && getComputedStyle(clip).overflowY === 'visible') clip = clip.parentElement;
+    const fit = () => {
+      const top = Math.max(0, clip?.getBoundingClientRect().top ?? 0);
+      setRoom(Math.max(120, Math.floor(bar.getBoundingClientRect().top - 8 - top - 8)));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(bar);
+    if (clip) ro.observe(clip);
+    onCleanup(() => ro.disconnect());
+  });
+  // The mode covers the track rows, so it must not outlive its off switch.
+  onCleanup(() => setSelectingKeys(false));
   const pivot = () => targetMotion()?.pivot ?? [Math.round(documentState.docWidth / 2), Math.round(documentState.docHeight / 2)];
 
   return (
-    <div class="anim-motion" role="group" aria-label="Motion" data-testid="anim-motion">
+    <div
+      class="anim-motion"
+      ref={panelEl}
+      style={room() === null ? undefined : { 'max-height': `min(55vh, 460px, ${room()}px)` }}
+      role="group"
+      aria-label="Motion"
+      data-testid="anim-motion"
+    >
       <Show
         when={motionTarget()}
         fallback={<p class="anim-bar__markers-empty">Pick a track (or frame) to move it over time.</p>}
@@ -123,6 +181,165 @@ const MotionPanel: Component = () => {
                 <ChevronRight size={14} />
               </button>
             </div>
+            <Show when={hasKeyAtPlayhead() && !selectingKeys()}>
+              <div class="anim-motion__nudge" role="group" aria-label="Retime this key">
+                <span class="anim-motion__label">Move this key</span>
+                <button
+                  class="anim-bar__ops-btn"
+                  data-testid="anim-motion-nudge-earlier"
+                  data-tip="One frame earlier (the playhead follows it)"
+                  disabled={animationState.slot <= 0 || keys().includes(animationState.slot - 1)}
+                  onClick={() => nudgeKeysAtPlayhead(-1)}
+                >
+                  − 1 frame
+                </button>
+                <button
+                  class="anim-bar__ops-btn"
+                  data-testid="anim-motion-nudge-later"
+                  data-tip="One frame later (the playhead follows it)"
+                  disabled={animationState.slot >= totalSlots() - 1 || keys().includes(animationState.slot + 1)}
+                  onClick={() => nudgeKeysAtPlayhead(1)}
+                >
+                  + 1 frame
+                </button>
+              </div>
+            </Show>
+            <Show when={!selectingKeys()}>
+            <button
+              class="anim-bar__ops-btn anim-motion__drag-btn"
+              classList={{ 'is-active': animationState.motionDrag }}
+              aria-pressed={animationState.motionDrag}
+              data-testid="anim-motion-drag"
+              data-tip="Drag on the canvas to move the track: keys X and Y at this frame. Nothing paints while this is on."
+              onClick={() => setMotionDrag(!animationState.motionDrag)}
+            >
+              <Move size={14} /> {animationState.motionDrag ? 'Moving on canvas — tap to stop' : 'Move on canvas'}
+            </button>
+            </Show>
+            {/* While the canvas drag is on, the panel shrinks to a strip so the
+                canvas and the timeline stay in view (a tablet has little room). */}
+            <Show when={animationState.motionDrag}>
+              <p class="anim-motion__readout" data-testid="anim-motion-readout">
+                X {Math.round(valueAtPlayhead('x'))} · Y {Math.round(valueAtPlayhead('y'))} px — drag the canvas, scrub the timeline
+              </p>
+            </Show>
+            <Show when={!animationState.motionDrag}>
+              <button
+                class="anim-bar__ops-btn anim-motion__drag-btn"
+                classList={{ 'is-active': selectingKeys() }}
+                aria-pressed={selectingKeys()}
+                data-testid="anim-motion-select"
+                data-tip="Select several keys to move, copy, stretch or delete them together"
+                onClick={() => setSelectingKeys(!selectingKeys())}
+              >
+                <ListChecks size={14} /> {selectingKeys() ? 'Selecting keys — tap to stop' : 'Select keys'}
+              </button>
+            </Show>
+            <Show when={selectingKeys() && !animationState.motionDrag}>
+              <Show
+                when={keys().length > 0}
+                fallback={<p class="anim-motion__readout">No keys on this track yet.</p>}
+              >
+                <div class="anim-motion__chips" role="group" aria-label="Keys by frame">
+                  <For each={keys()}>
+                    {(t) => (
+                      <button
+                        class="anim-bar__ops-btn anim-motion__chip"
+                        classList={{ 'is-active': sel().includes(t) }}
+                        aria-pressed={sel().includes(t)}
+                        aria-label={`Key at frame ${t + 1}`}
+                        data-testid={`anim-motion-chip-${t}`}
+                        onClick={() => toggleKeySelected(target().id, t)}
+                      >
+                        {t + 1}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <div class="anim-motion__sel-row">
+                <span class="anim-motion__count" data-testid="anim-motion-sel-count">
+                  {selectedKeyCount()} selected{selTracks() > 1 ? ` on ${selTracks()} tracks` : ''}
+                </span>
+                <button class="anim-bar__ops-btn" data-testid="anim-motion-sel-all" disabled={!keys().length} onClick={() => selectAllKeys()}>
+                  {keyedTrackCount() > 1 ? 'This track' : 'All'}
+                </button>
+                <Show when={keyedTrackCount() > 1}>
+                  <button class="anim-bar__ops-btn" data-testid="anim-motion-sel-all-tracks" onClick={() => selectAllKeys(true)}>
+                    All tracks
+                  </button>
+                </Show>
+                <button class="anim-bar__ops-btn" data-testid="anim-motion-sel-none" disabled={!at().length} onClick={clearKeySelection}>
+                  None
+                </button>
+              </div>
+              <div class="anim-motion__sel-row">
+                <span class="anim-motion__label">Move</span>
+                <button
+                  class="anim-bar__ops-btn"
+                  data-testid="anim-motion-sel-earlier"
+                  data-tip="Move the selected keys one frame earlier"
+                  disabled={!at().length || at()[0] <= 0}
+                  onClick={() => shiftSelectedKeys(-1)}
+                >
+                  − 1 frame
+                </button>
+                <button
+                  class="anim-bar__ops-btn"
+                  data-testid="anim-motion-sel-later"
+                  data-tip="Move the selected keys one frame later"
+                  disabled={!at().length || at()[at().length - 1] >= totalSlots() - 1}
+                  onClick={() => shiftSelectedKeys(1)}
+                >
+                  + 1 frame
+                </button>
+              </div>
+              <label class="anim-motion__sel-row" data-tip="Frames from the first selected key to the last. The first stays, the others keep their spacing in proportion.">
+                <span class="anim-motion__label">Stretch to</span>
+                <input
+                  type="number"
+                  class="anim-motion__num"
+                  min={Math.max(1, at().length - 1)}
+                  step={1}
+                  value={selectedKeySpan()}
+                  disabled={at().length < 2}
+                  aria-label="Frames from the first selected key to the last"
+                  data-testid="anim-motion-stretch"
+                  onChange={(e) => stretch(e.currentTarget)}
+                />
+                <span class="anim-motion__unit">frames</span>
+              </label>
+              <div class="anim-motion__sel-row">
+                <button
+                  class="anim-bar__ops-btn"
+                  data-testid="anim-motion-copy"
+                  data-tip="Copy the selected keys (Ctrl / Cmd + C)"
+                  disabled={!at().length}
+                  onClick={copyKeys}
+                >
+                  Copy
+                </button>
+                <button
+                  class="anim-bar__ops-btn"
+                  data-testid="anim-motion-paste"
+                  data-tip="Paste with the first key at the playhead (Ctrl / Cmd + V): one track on the track you are on, several on their own tracks"
+                  disabled={!copiedKeyCount()}
+                  onClick={pasteKeys}
+                >
+                  Paste at frame {animationState.slot + 1}
+                </button>
+                <button
+                  class="anim-bar__ops-btn anim-bar__ops-btn--danger"
+                  data-testid="anim-motion-sel-delete"
+                  data-tip="Delete the selected keys (Delete)"
+                  disabled={!at().length}
+                  onClick={deleteKeys}
+                >
+                  Delete
+                </button>
+              </div>
+            </Show>
+            <Show when={!animationState.motionDrag && !selectingKeys()}>
             <For each={MOTION_PROPS}>
               {(p) => (
                 <div class="anim-motion__row">
@@ -204,6 +421,16 @@ const MotionPanel: Component = () => {
               >
                 Centre
               </button>
+              <button
+                class="anim-bar__ops-btn"
+                data-testid="anim-motion-pivot-drawing"
+                data-tip="Pivot at the centre of what is drawn on this track"
+                onClick={() => {
+                  if (!pivotAtDrawing()) flashNotice('Nothing is drawn on this track yet');
+                }}
+              >
+                Drawing
+              </button>
             </div>
             <button
               class="anim-bar__ops-btn anim-bar__ops-btn--danger"
@@ -213,6 +440,7 @@ const MotionPanel: Component = () => {
             >
               Clear motion
             </button>
+            </Show>
           </>
         )}
       </Show>

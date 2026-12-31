@@ -1,5 +1,5 @@
 import { requireFeature } from './features';
-import type { AnimMotion } from '../engine/anim/motion';
+import type { AnimMotion, MotionEdit } from '../engine/anim/motion';
 import type { SmartFilter } from '../engine/layer';
 import type { LookPatch } from '../engine/paint-engine';
 import type { GlobalLight, LayerStyles } from '../engine/styles/layer-styles';
@@ -88,6 +88,8 @@ export interface DocumentHandler {
   setNodeMotion(id: string, motion: AnimMotion | null | undefined): void;
   /** Apply `after` with one undo step back to `before`. */
   commitNodeMotion(id: string, before: AnimMotion | null | undefined, after: AnimMotion | null | undefined, label?: string): void;
+  /** Several nodes' motion (and the holds that make room) as one undo step. */
+  commitMotionEdit(edits: readonly MotionEdit[], label: string, holds?: readonly { id: string; hold: number }[]): void;
   toggleInheritAlpha(id: string): void;
   addMask(id: string): void;
   deleteMask(id: string): void;
@@ -388,6 +390,8 @@ export const setNodeAnimMeta = (id: string, meta: NodeAnimMeta) =>
 export const setNodeMotion: DocumentHandler['setNodeMotion'] = (id, motion) => handler?.setNodeMotion(id, motion);
 export const commitNodeMotion: DocumentHandler['commitNodeMotion'] = (id, before, after, label) =>
   handler?.commitNodeMotion(id, before, after, label);
+export const commitMotionEdit: DocumentHandler['commitMotionEdit'] = (edits, label, holds) =>
+  handler?.commitMotionEdit(edits, label, holds);
 export const toggleInheritAlpha = (id: string) => handler?.toggleInheritAlpha(id);
 export const addMask = (id: string) => handler?.addMask(id);
 export const deleteMask = (id: string) => handler?.deleteMask(id);

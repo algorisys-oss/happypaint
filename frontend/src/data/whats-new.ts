@@ -23,6 +23,48 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.272.4',
+    date: '2026-12-31',
+    title: 'Search the manual',
+    items: [
+      'The manual has a search box: type a tool, setting or shortcut and jump straight to it. Press / or Ctrl/Cmd + K to reach it.',
+      'New in the manual: how to colour a greyscale drawing with Gradient Map, and light it with blend modes.',
+      'Fixed: in 8-bit drawings, a Multiply layer or brush disappeared where nothing was painted under it.',
+      'Fixed: in 16-bit drawings, Hard Mix turned white over black into black.',
+    ],
+  },
+  {
+    version: '0.272.3',
+    date: '2026-12-31',
+    title: 'Motion keys across tracks',
+    items: [
+      'Select motion keys on several tracks at once (drag over the rows, or tap All tracks) and move, stretch, copy or delete them together.',
+      'Pasting keys past the last frame now makes the timeline longer instead of leaving them out.',
+      'Ctrl/Cmd + A, C, X, V, Delete and Esc work on motion keys while you are working in the timeline.',
+      'Fixed: + Track could move the drawing you were on into the new track.',
+    ],
+  },
+  {
+    version: '0.272.2',
+    date: '2026-12-31',
+    title: 'Retime and copy motion keys',
+    items: [
+      'Drag a key’s diamond on a track row to move it to another frame, or nudge it one frame at a time in the Motion panel.',
+      'Motion ▸ Select keys: drag along a row or tap frame numbers to pick several keys, then move, stretch, copy or delete them together.',
+      'Copy a move from one track and paste it on another, starting at the frame you are on.',
+      'The Motion panel now opens above the timeline, so the track rows and their keys stay in view.',
+    ],
+  },
+  {
+    version: '0.272.1',
+    date: '2026-12-30',
+    title: 'Move a track on the canvas',
+    items: [
+      'Motion ▸ Move on canvas: drag the canvas with a finger, the pen or the mouse and the whole track follows; its position is keyed at the frame you are on. Drag, go to the next pose, drag again.',
+      'Pivot ▸ Drawing puts the turning point at the centre of what is drawn on the track, so it spins in place.',
+    ],
+  },
+  {
     version: '0.272.0',
     date: '2026-12-30',
     title: 'Motion keys for animation',

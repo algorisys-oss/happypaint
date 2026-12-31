@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { MAX_HOLD } from '../engine/animation-meta';
 import type { LayerMeta } from '../engine/paint-engine';
 import {
   addFrameAfterCurrent,
@@ -146,7 +147,11 @@ function findNodeIn(
  * real engine's placement rules: addLayer and duplicateLayer both insert
  * directly ABOVE the source and make the new node active.
  */
+/** Set: the layer the playhead sync selects as soon as a layer is added. */
+let fakeSync: string | null = null;
+
 function fakeEngine(): void {
+  fakeSync = null;
   added = 0;
   nextId = 0;
   const handler = {
@@ -161,6 +166,7 @@ function fakeEngine(): void {
       if (loc) loc.container.splice(loc.index + 1, 0, node);
       else current.push(node);
       emit(node.id);
+      if (fakeSync) emit(fakeSync);
     },
     duplicateLayer: (id: string) => {
       const at = indexOfTop(id);
@@ -241,7 +247,7 @@ function fakeEngine(): void {
         current.flatMap((n) => n.children ?? []).find((c) => c.id === id);
       if (!node) return;
       if (meta.holdFrames !== undefined) {
-        node.holdFrames = meta.holdFrames == null ? undefined : Math.max(1, Math.min(60, Math.round(meta.holdFrames)));
+        node.holdFrames = meta.holdFrames == null ? undefined : Math.max(1, Math.min(MAX_HOLD, Math.round(meta.holdFrames)));
       }
       if (meta.animRole !== undefined) node.animRole = meta.animRole ?? undefined;
       if (meta.animTrack !== undefined) node.animTrack = meta.animTrack ?? undefined;
@@ -811,6 +817,22 @@ describe('tracks mode', () => {
     expect(t.kind).toBe('sheets');
     expect(t.sheets).toHaveLength(1);
     expect(['colour', 'line']).not.toContain(t.id);
+  });
+
+  // The canvas syncs the selection to the playhead whenever layers change, so
+  // by the time addLayer returns the active layer can be the drawing under it.
+  test('a selection that jumps back to the playhead never moves that drawing (v0.272.3)', () => {
+    setLayers([group('t', [layer('held', { holdFrames: 19 }), layer('b')], { animTrack: true, name: 'Track 1' })], 'held');
+    const kids = (id: string) => documentState.layers.find((n) => n.id === id)!.children!.map((c) => c.id);
+    fakeSync = 'held';
+    expect(addTrack()).toBeNull();
+    expect(kids('t')).toEqual(['held', 'b']);
+    expect(documentState.layers).toHaveLength(2);
+    expect(documentState.layers[1].children).toHaveLength(1);
+    setLayers([group('t', [layer('held', { holdFrames: 3 })], { animTrack: true })], 'held');
+    expect(addSheetAtColumn(5)).toBeNull();
+    expect(tracksOfDoc()[0].sheets.map((s) => [s.id, s.start, s.hold])[0]).toEqual(['held', 0, 3]);
+    expect(tracksOfDoc()[0].sheets[1].start).toBe(5);
   });
 
   test('+ Track from a flipbook makes the frames one track and opens a new one above', () => {

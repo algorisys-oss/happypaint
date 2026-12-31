@@ -1,4 +1,6 @@
 import { CURRENT_PIGMENT_MODEL, pigmentModelOf, storedPigmentModel } from '../../engine/color/pigment-model';
+import { cloneMotion, type AnimMotion } from '../../engine/anim/motion';
+import { motionTarget, restoreMotion, setPositionAtPlayhead, targetMotion, valueAtPlayhead } from '../../state/animation-motion';
 import { bindPigmentModel } from '../../state/pigment-mixing';
 import { drawingSounds } from '../../audio/drawing-sounds';
 import { hideTextHint, textHintShown, textHintWords } from '../../state/text-hint';
@@ -125,6 +127,7 @@ import { applyTransform, buildSymmetryTransforms } from '../../engine/brush/symm
 import {
   clipboardNode,
   clipboardRegion,
+  keysCopiedLast,
   pasteSource,
   setClipboardNode,
   setClipboardShapes,
@@ -265,6 +268,7 @@ import {
 } from '../../state/document-store';
 import { allFonts, ensureFontReady, setTextStyle, textState } from '../../state/text-store';
 import { htmlToRuns, plainToHtml, runsToHtml } from '../../utils/rich-text-html';
+import { handleKeyShortcut, pasteKeys } from '../animation-bar/key-actions';
 import {
   addFrameAfterCurrent,
   addMarkerAtPlayhead,
@@ -1724,6 +1728,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
         }
       }
+      // Motion keys copied last: they go in at the playhead, not on the canvas.
+      if (keysCopiedLast() && animationState.enabled) {
+        e.preventDefault();
+        pasteKeys();
+        return;
+      }
       if (pasteSource()) {
         e.preventDefault();
         doPaste();
@@ -2539,6 +2549,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       commitNodeMotion: (id, before, after, label) => {
         engine.commitNodeMotion(id, before, after, label);
+        markDirty();
+      },
+      commitMotionEdit: (edits, label, holds) => {
+        engine.commitMotionEdit(edits, label, holds);
         markDirty();
       },
       toggleInheritAlpha: (id) => engine.toggleInheritAlpha(id),
@@ -3568,6 +3582,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     /** Out-of-pegs drag: the ghost being slid, and where it started. */
     let pegDrag: { id: string; doc: { x: number; y: number }; dx: number; dy: number } | null = null;
+    /** Motion (A1) "Move on canvas": the drag keys the track's X / Y at the
+     *  playhead; `before` is the motion it started from (one undo step). */
+    let motionDragState: {
+      doc: { x: number; y: number };
+      x: number;
+      y: number;
+      before: AnimMotion | undefined;
+      to: { x: number; y: number } | null;
+    } | null = null;
     // Pan drag (Pan tool / held Space / middle mouse button): the last pointer
     // position in CSS px. The viewport offset is screen-space, so each move pans
     // by the raw screen delta — correct at any zoom or canvas rotation, and the
@@ -11892,6 +11915,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           pegDrag = { id: animationState.pegTarget, doc: toDocRaw(e.clientX, e.clientY), dx: p.dx, dy: p.dy };
           return;
         }
+        // Motion (A1): this drag moves the whole track you are on and keys its
+        // position at the playhead. Claimed before every tool, like out of
+        // pegs: nothing paints while the mode is on.
+        if (animationState.enabled && animationState.motionDrag && motionTarget()) {
+          motionDragState = {
+            doc: toDocRaw(e.clientX, e.clientY),
+            x: valueAtPlayhead('x'),
+            y: valueAtPlayhead('y'),
+            before: cloneMotion(targetMotion()),
+            to: null,
+          };
+          return;
+        }
         const tool = toolState.tool;
         // Editing type on a path in place: a press on the type places the
         // caret there (Shift extends the selection); a drag selects.
@@ -12411,6 +12447,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (canvasResizeState.active) return; // inert press: nothing to extend
         // Out of pegs: slide the ghost by the drag delta, in document px, so it
         // keeps up with the pointer at any zoom or canvas rotation.
+        if (motionDragState) {
+          const at = toDocRaw(e.clientX, e.clientY);
+          const d = motionDragState;
+          d.to = { x: d.x + (at.x - d.doc.x), y: d.y + (at.y - d.doc.y) };
+          setPositionAtPlayhead(d.to.x, d.to.y, { live: true, before: d.before });
+          markDirty();
+          return;
+        }
         if (pegDrag) {
           const at = toDocRaw(e.clientX, e.clientY);
           setPeg(pegDrag.id, {
@@ -12728,6 +12772,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (canvasResizeState.active) return;
+        if (motionDragState) {
+          const d = motionDragState;
+          motionDragState = null;
+          // A tap that never moved keys nothing.
+          if (d.to && (Math.round(d.to.x) !== Math.round(d.x) || Math.round(d.to.y) !== Math.round(d.y))) {
+            setPositionAtPlayhead(d.to.x, d.to.y, { before: d.before });
+          } else restoreMotion(d.before);
+          markDirty();
+          return;
+        }
         if (pegDrag) {
           pegDrag = null;
           return;
@@ -12911,6 +12965,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       cancel() {
         pegDrag = null;
+        if (motionDragState) {
+          restoreMotion(motionDragState.before);
+          motionDragState = null;
+        }
         // A cancelled stroke never landed: no line, and no end to chain from.
         shiftLine = null;
         strokeEndDoc = null;
@@ -13846,6 +13904,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ) {
         engine.stampVisible();
         markDirty();
+        e.preventDefault();
+        return;
+      }
+      // Copy / Cut / Delete / Select all / Esc for motion keys, while the
+      // timeline is what was touched last (v0.272.3).
+      if (handleKeyShortcut(e)) {
         e.preventDefault();
         return;
       }

@@ -687,8 +687,16 @@
   pointer-events: none;
 }
 
+.anim-bar__key.is-selected {
+  background: var(--fg);
+  outline: 2px solid var(--accent);
+}
+
 .anim-bar__motion-wrap {
-  position: relative;
+  /* Not positioned on purpose: the Motion panel anchors to the whole bar, so
+     it opens ABOVE the timeline instead of over the track rows and their key
+     diamonds — the things you look at while keying. */
+  position: static;
 }
 
 .anim-motion {
@@ -700,7 +708,7 @@
   flex-direction: column;
   gap: 6px;
   width: min(330px, calc(100vw - 16px));
-  max-height: min(70vh, 460px);
+  max-height: min(55vh, 460px);
   overflow-y: auto;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -757,7 +765,17 @@
 }
 
 .anim-motion__pivot {
-  grid-template-columns: 84px 1fr 1fr auto;
+  grid-template-columns: 44px 1fr 1fr auto auto;
+}
+
+.anim-motion__drag-btn {
+  justify-content: center;
+}
+
+.anim-motion__drag-btn.is-active {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
 }
 
 .anim-motion__diamond {
@@ -827,12 +845,67 @@
     grid-template-columns: 44px 58px 1fr 64px 18px;
   }
   .anim-motion__row.anim-motion__pivot {
-    grid-template-columns: 64px 1fr 1fr auto;
+    grid-template-columns: 44px 1fr 1fr auto auto;
   }
   .anim-motion__diamond {
     width: 44px;
   }
   .anim-motion__slider {
     min-height: 44px;
+  }
+}
+
+.anim-motion__readout {
+  margin: 0;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.anim-motion__nudge {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Select keys: one chip per keyed frame, the finger-sized way to pick keys. */
+.anim-motion__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 148px;
+  overflow-y: auto;
+  flex: none;
+}
+
+.anim-motion__chip {
+  min-width: 34px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.anim-motion__chip.is-active {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.anim-motion__sel-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.anim-motion__sel-row > :first-child {
+  flex: 1;
+}
+
+.anim-motion__sel-row .anim-motion__num {
+  width: 72px;
+}
+
+@media (pointer: coarse) {
+  .anim-motion__chip {
+    min-width: 44px;
   }
 }

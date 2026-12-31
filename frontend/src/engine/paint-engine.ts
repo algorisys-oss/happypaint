@@ -1,5 +1,5 @@
 import { primeFloatReads, readFloat, readsHalf, widenHalf } from './renderer/float-read';
-import { cloneMotion, sanitizeMotion, type AnimMotion, type MotionAt } from './anim/motion';
+import { cloneMotion, sanitizeMotion, type AnimMotion, type MotionAt, type MotionEdit } from './anim/motion';
 import { nextNumberedName } from './layer-names';
 import { closeGapsRegion } from './fill/close-gaps';
 import { acquireBuffer, disposeGpuPool, releaseBuffer, resetGpuPool } from './renderer/gpu-pool';
@@ -22,7 +22,7 @@ import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskActive, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
 import { patchCoverage, patchSwatch } from './brush/mixer-patch';
-import { animMetaOf } from './animation-meta';
+import { animMetaOf, MAX_HOLD } from './animation-meta';
 import { replayBrush } from './recording/replay-brush';
 import { saveMustRush, yieldToMain } from './save-yield';
 import { sameTree, snapshotTree, type SnapNode } from './tree-snapshot';
@@ -12973,16 +12973,43 @@ export class PaintEngine {
   /** Apply `after` and push one undo step back to `before` (skipped when they
    *  are the same). */
   commitNodeMotion(id: string, before: AnimMotion | null | undefined, after: AnimMotion | null | undefined, label = 'Keyframe'): void {
-    if (!this.findNode(id)) return;
-    const b = cloneMotion(before);
-    const a = cloneMotion(after);
-    this.setNodeMotion(id, a);
-    if (JSON.stringify(b ?? null) === JSON.stringify(a ?? null)) return;
-    this.history.push({
-      bytes: 256 + JSON.stringify(a ?? null).length + JSON.stringify(b ?? null).length,
-      undo: () => this.setNodeMotion(id, b),
-      redo: () => this.setNodeMotion(id, a),
-    }, label);
+    this.commitMotionEdit([{ id, before, after }], label);
+  }
+
+  /**
+   * One undo step over the motion of several nodes, and the holds that make
+   * room for it (keys pasted past the last frame lengthen the timeline).
+   * A hold is only put back while it is still what this step made it: holds
+   * have no history of their own, so a later change to one must survive.
+   */
+  commitMotionEdit(edits: readonly MotionEdit[], label: string, holds: readonly { id: string; hold: number }[] = []): void {
+    const moved = edits
+      .filter((e) => this.findNode(e.id))
+      .map((e) => ({ id: e.id, before: cloneMotion(e.before), after: cloneMotion(e.after) }));
+    const held = holds.flatMap(({ id, hold }) => {
+      const node = this.findNode(id)?.node;
+      const to = Math.max(1, Math.min(MAX_HOLD, Math.round(hold)));
+      return node && Number.isFinite(to) && to !== node.holdFrames ? [{ id, before: node.holdFrames, after: to }] : [];
+    });
+    const apply = (dir: 'before' | 'after') => {
+      const from = dir === 'after' ? 'before' : 'after';
+      for (const m of moved) {
+        const node = this.findNode(m.id)?.node;
+        if (node) node.animMotion = cloneMotion(m[dir]);
+      }
+      for (const h of held) {
+        const node = this.findNode(h.id)?.node;
+        if (node && node.holdFrames === h[from]) node.holdFrames = h[dir];
+      }
+      this.emitLayers();
+      this.options.onMetaChanged?.();
+      this.options.onNeedsRender?.();
+    };
+    apply('after');
+    const was = JSON.stringify(moved.map((m) => m.before ?? null));
+    const now = JSON.stringify(moved.map((m) => m.after ?? null));
+    if (was === now && !held.length) return;
+    this.history.push({ bytes: 256 + was.length + now.length, undo: () => apply('before'), redo: () => apply('after') }, label);
   }
 
   /** Set a node's animation metadata (hold slots / background–foreground
@@ -13001,7 +13028,7 @@ export class PaintEngine {
     const node = this.findNode(id)?.node;
     if (!node) return;
     if (meta.holdFrames !== undefined) {
-      node.holdFrames = meta.holdFrames == null ? undefined : Math.max(1, Math.min(60, Math.round(meta.holdFrames)));
+      node.holdFrames = meta.holdFrames == null ? undefined : Math.max(1, Math.min(MAX_HOLD, Math.round(meta.holdFrames)));
     }
     if (meta.animRole !== undefined) {
       if (meta.animRole) {

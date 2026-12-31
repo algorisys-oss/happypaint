@@ -54,7 +54,7 @@ let region: ClipboardRegion | null = null;
 
 export function setClipboardRegion(r: ClipboardRegion | null): void {
   region = r;
-  if (r) last = 'region';
+  if (r) wasLast('region');
 }
 
 export function clipboardRegion(): ClipboardRegion | null {
@@ -69,9 +69,24 @@ export function clipboardRegion(): ClipboardRegion | null {
 let node: NodeClip | null = null;
 let last: 'region' | 'node' | 'shapes' | null = null;
 
+/** Motion keys were copied after anything above. Kept apart from `last`: the
+ *  menus' Paste is for the canvas and never means keys, only Ctrl/Cmd+V does. */
+let keysLast = false;
+
+function wasLast(kind: NonNullable<typeof last>): void {
+  last = kind;
+  keysLast = false;
+}
+
+export function noteKeysCopied(): void {
+  keysLast = true;
+}
+
+export const keysCopiedLast = (): boolean => keysLast;
+
 export function setClipboardNode(n: NodeClip | null): void {
   node = n;
-  if (n) last = 'node';
+  if (n) wasLast('node');
 }
 
 export function clipboardNode(): NodeClip | null {
@@ -88,7 +103,7 @@ let shapes: { specs: PathSpec[]; pastes: number } | null = null;
 /** `cut`: the first paste goes back in place; a copy's first steps along. */
 export function setClipboardShapes(specs: PathSpec[] | null, cut = false): void {
   shapes = specs && specs.length ? { specs, pastes: cut ? 0 : 1 } : null;
-  if (shapes) last = 'shapes';
+  if (shapes) wasLast('shapes');
 }
 
 /** The copied shapes and how many times they have been pasted (then counts this paste). */

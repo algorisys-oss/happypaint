@@ -3139,15 +3139,13 @@ export class Compositor {
       const tex = this.combineErasePreview(layer, stroke, doc);
       this.bindTarget(target, doc);
       gl.useProgram(this.program);
-      applyBlendMode(gl, layer.blendMode);
-      this.drawQuad(tex, target.matrix, layer.opacity);
+      drawBlended(gl, layer.blendMode, () => this.drawQuad(tex, target.matrix, layer.opacity));
       return;
     }
     const layerContent = this.shadedLayerTex(layer, doc); // may rebind FBO
     this.bindTarget(target, doc);
     gl.useProgram(this.program);
-    applyBlendMode(gl, layer.blendMode);
-    this.drawQuad(layerContent, target.matrix, layer.opacity);
+    drawBlended(gl, layer.blendMode, () => this.drawQuad(layerContent, target.matrix, layer.opacity));
     if (active) {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, target.matrix), stroke.opacity * layer.opacity);
@@ -3170,8 +3168,7 @@ export class Compositor {
       this.bindTarget(target, doc);
       gl.useProgram(this.program);
       gl.enable(gl.BLEND);
-      applyBlendMode(gl, mode);
-      this.drawQuad(tex, target.matrix, opacity);
+      drawBlended(gl, mode, () => this.drawQuad(tex, target.matrix, opacity));
       return;
     }
     // Copy the current target (backdrop) so the shader can read it, then
@@ -3245,8 +3242,9 @@ export class Compositor {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.drawQuad(layerContent, this.docMatrix, 1);
     if (this.fixedMode(stroke.blendMode)) {
-      applyBlendMode(gl, stroke.blendMode);
-      this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, this.docMatrix), stroke.opacity);
+      drawBlended(gl, stroke.blendMode, () =>
+        this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, this.docMatrix), stroke.opacity),
+      );
     } else {
       // Advanced brush mode: blend the stroke over the layer-so-far in a shader.
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.contentFramebuffer);
@@ -3881,8 +3879,6 @@ export class Compositor {
     gl.enable(gl.BLEND);
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.viewport(0, 0, target.width, target.height);
-    if (mode === 'erase') gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
-    else applyBlendMode(gl, mode);
     const matrix =
       offsetX === 0 && offsetY === 0
         ? DOC_SPACE_MATRIX
@@ -3891,7 +3887,10 @@ export class Compositor {
             0, 2, 0,
             (2 * offsetX) / target.width - 1, (2 * offsetY) / target.height - 1, 1,
           ]);
-    this.drawQuad(texture, matrix, opacity);
+    if (mode === 'erase') {
+      gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      this.drawQuad(texture, matrix, opacity);
+    } else drawBlended(gl, mode, () => this.drawQuad(texture, matrix, opacity));
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
@@ -4437,7 +4436,7 @@ function rangeReadsZoom(nodes: LayerNode[]): boolean {
   return false;
 }
 
-function applyBlendMode(gl: WebGL2RenderingContext, mode: BlendMode): void {
+function drawBlended(gl: WebGL2RenderingContext, mode: BlendMode, draw: () => void): void {
   switch (mode) {
     case 'add':
       // Additive (Linear Dodge): add COLOUR, but keep normal over-coverage for
@@ -4448,7 +4447,14 @@ function applyBlendMode(gl: WebGL2RenderingContext, mode: BlendMode): void {
       gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       break;
     case 'multiply':
-      gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
+      // Two draws, since one blend function cannot say s·d + s·(1−d.a) + d·(1−s.a).
+      // First where there is paint below, alpha untouched; then what falls on
+      // empty (or part-empty) canvas, which shows the layer's own colour. With
+      // the first draw alone the layer vanished there (v0.272.4). Over opaque
+      // pixels the second adds zero, so those come out as they always did.
+      gl.blendFuncSeparate(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      draw();
+      gl.blendFuncSeparate(gl.ONE_MINUS_DST_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       break;
     case 'screen':
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
@@ -4457,6 +4463,7 @@ function applyBlendMode(gl: WebGL2RenderingContext, mode: BlendMode): void {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       break;
   }
+  draw();
 }
 
 /**

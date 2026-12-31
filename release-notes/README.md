@@ -33,6 +33,10 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.272.4](0.272.4.md) — search the manual; Gradient Map how-to; Multiply over empty canvas and Hard Mix fixed
+- [0.272.3](0.272.3.md) — motion keys: select across tracks, shortcuts, paste makes room; + Track no longer moves a drawing
+- [0.272.2](0.272.2.md) — select motion keys: move, stretch, copy and delete several at once; drag a key to retime it
+- [0.272.1](0.272.1.md) — move a track on the canvas; pivot at the drawing
 - [0.272.0](0.272.0.md) — motion keys for animation: move, turn, scale and fade a track over time
 - [0.271.4](0.271.4.md) — the panel you touch comes to the front; folded panels are chips
 - [0.271.3](0.271.3.md) — white and pale paint cover dark paint (pigment model 3)

@@ -34,6 +34,13 @@ export interface AnimMotion {
   pivot?: [number, number];
 }
 
+/** One node's motion before and after an edit. */
+export interface MotionEdit {
+  id: string;
+  before: AnimMotion | null | undefined;
+  after: AnimMotion | null | undefined;
+}
+
 /** What the compositor needs at one moment: doc px, radians, factors. */
 export interface MotionAt {
   dx: number;
@@ -215,18 +222,90 @@ export function easeAt(m: AnimMotion | undefined | null, t: number): Ease | 'mix
   return found;
 }
 
-/** Move every key at time `from` to `to` (a key already at `to` is replaced). */
-export function withKeysMoved(m: AnimMotion | undefined | null, from: number, to: number): AnimMotion | undefined {
-  if (from === to) return cloneMotion(m);
+/**
+ * Retime several keys at once: `map` gives each moving time its new time. All
+ * of them lift first and land together, so a group can shift onto its own old
+ * places. A key that was not moving and sits where one lands is replaced, for
+ * the properties that land there only.
+ */
+export function withKeysRetimed(m: AnimMotion | undefined | null, map: ReadonlyMap<number, number>): AnimMotion | undefined {
   const out = cloneMotion(m);
   if (!out) return out;
   for (const p of MOTION_PROPS) {
     const ks = out[p];
     if (!ks) continue;
-    const moving = ks.find((k) => k.t === from);
-    if (!moving) continue;
-    const rest = ks.filter((k) => k.t !== from && k.t !== to);
-    out[p] = setKey(rest, { ...moving, t: to });
+    const landed = ks.filter((k) => map.has(k.t)).map((k) => ({ ...k, t: map.get(k.t)! }));
+    if (!landed.length) continue;
+    out[p] = mergeKeys(ks.filter((k) => !map.has(k.t)), landed);
   }
   return out;
+}
+
+/** Whole keys of `over` replace those of `under` at the same time. */
+function mergeKeys(under: Key[], over: Key[]): Key[] {
+  const taken = new Set(over.map((k) => k.t));
+  return [...under.filter((k) => !taken.has(k.t)), ...over].sort((a, b) => a.t - b.t);
+}
+
+/** Move every key at time `from` to `to` (a key already at `to` is replaced). */
+export function withKeysMoved(m: AnimMotion | undefined | null, from: number, to: number): AnimMotion | undefined {
+  return withKeysRetimed(m, new Map(from === to ? [] : [[from, to]]));
+}
+
+/** A new motion with every key at any of `times` removed. */
+export function withoutKeysAt(m: AnimMotion | undefined | null, times: readonly number[]): AnimMotion | undefined {
+  return times.reduce<AnimMotion | undefined>((acc, t) => withoutPoseKey(acc, t), cloneMotion(m));
+}
+
+/**
+ * Scale a run of keys in time: the first stays, the last lands `span` frames
+ * after it, the rest keep their proportions on whole frames. Keys never merge:
+ * each stays at least one frame after the one before, so `span` is at least
+ * the number of gaps.
+ */
+export function stretchedTimes(times: readonly number[], span: number): Map<number, number> {
+  const ts = [...new Set(times)].sort((a, b) => a - b);
+  const map = new Map<number, number>();
+  if (ts.length < 2) return map;
+  const first = ts[0];
+  const old = ts[ts.length - 1] - first;
+  const gaps = ts.length - 1;
+  const want = Math.max(gaps, Math.round(span));
+  let prev = first - 1;
+  ts.forEach((t, i) => {
+    const ideal = first + Math.round(((t - first) * want) / old);
+    // Leave one frame for every key still to come.
+    prev = Math.max(prev + 1, Math.min(ideal, first + want - (gaps - i)));
+    map.set(t, prev);
+  });
+  return map;
+}
+
+/** The keys at `times`, with time counted from `origin` (default: the first of
+ *  them; several tracks copied together share one). A clipboard: no pivot,
+ *  since that belongs to the track. Undefined when none match. */
+export function copiedKeys(m: AnimMotion | undefined | null, times: readonly number[], origin?: number): AnimMotion | undefined {
+  const at = keyTimes(m).filter((t) => times.includes(t));
+  if (!at.length) return undefined;
+  const from = origin ?? at[0];
+  const out = cloneMotion(m)!;
+  delete out.pivot;
+  for (const p of MOTION_PROPS) {
+    const ks = (out[p] ?? []).filter((k) => at.includes(k.t)).map((k) => ({ ...k, t: k.t - from }));
+    if (ks.length) out[p] = ks;
+    else delete out[p];
+  }
+  return out;
+}
+
+/** Paste copied keys with the first at `at`. Keys that would land after
+ *  `last`, the timeline's final frame, are left out. */
+export function withKeysPasted(m: AnimMotion | undefined | null, clip: AnimMotion, at: number, last: number): AnimMotion | undefined {
+  const out = cloneMotion(m) ?? {};
+  const c = cloneMotion(clip) ?? {};
+  for (const p of MOTION_PROPS) {
+    const ks = (c[p] ?? []).map((k) => ({ ...k, t: k.t + at })).filter((k) => k.t <= last);
+    if (ks.length) out[p] = mergeKeys(out[p] ?? [], ks);
+  }
+  return hasMotion(out) || out.pivot ? out : undefined;
 }

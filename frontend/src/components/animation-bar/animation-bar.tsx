@@ -1,4 +1,4 @@
-import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { type Component, createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { keyTimes } from '../../engine/anim/motion';
 import Play from 'lucide-solid/icons/play';
 import Pause from 'lucide-solid/icons/pause';
@@ -19,7 +19,9 @@ import Trash2 from 'lucide-solid/icons/trash-2';
 import Flag from 'lucide-solid/icons/flag';
 import Diamond from 'lucide-solid/icons/diamond';
 import MotionPanel from './motion-panel';
-import { motionTarget } from '../../state/animation-motion';
+import { trackTimelineTouch } from './key-actions';
+import { motionTarget, selectedKeyTimes } from '../../state/animation-motion';
+import { setMotionDrag } from '../../state/animation-store';
 import {
   addFrameAfterCurrent,
   addInbetweens,
@@ -217,7 +219,7 @@ const Ruler: Component = () => {
               )}
             </Show>
             <Show when={keyTimes(motionTarget()?.animMotion).includes(slot)}>
-              <span class="anim-bar__key" data-testid={`anim-key-${slot}`} aria-label={`Motion key at frame ${slot + 1}`} />
+              <span class="anim-bar__key" classList={{ 'is-selected': selectedKeyTimes().includes(slot) }} data-testid={`anim-key-${slot}`} aria-label={`Motion key at frame ${slot + 1}`} />
             </Show>
           </span>
         )}
@@ -274,7 +276,9 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
     if (!t.closest('.anim-bar__markers-wrap')) setMarkersOpen(false);
     // Motion stays up while you scrub, step frames or pick a track: those are
     // how you get to the next pose. Only a press outside the bar closes it.
-    if (!t.closest('.anim-bar')) setMotionOpen(false);
+    // While Move on canvas is on the canvas drag IS the panel's work, so it
+    // stays up until the mode is turned off.
+    if (!t.closest('.anim-bar') && !animationState.motionDrag) setMotionOpen(false);
   };
   createEffect(() => {
     if (menuFor() || onionOpen() || exportOpen() || durationOpen() || splitOpen() || markersOpen() || motionOpen()) {
@@ -282,6 +286,16 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
     } else document.removeEventListener('pointerdown', onOutside);
   });
   onCleanup(() => document.removeEventListener('pointerdown', onOutside));
+  let barEl: HTMLDivElement | undefined;
+  onMount(() => {
+    if (barEl) onCleanup(trackTimelineTouch(barEl));
+  });
+  // Undoing a paste that lengthened the timeline can leave the playhead past
+  // the end. Checked after the edit is over: a step can shrink it in passing.
+  createEffect(() => {
+    const past = () => totalSlots() > 0 && animationState.slot >= totalSlots();
+    if (past()) queueMicrotask(() => past() && setSlot(totalSlots() - 1));
+  });
 
   const frameOrdinal = () => {
     const f = currentFrame();
@@ -388,7 +402,7 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
   const nameOf = (id: string) => documentState.layers.find((n) => n.id === id)?.name ?? '';
 
   return (
-    <div class="anim-bar" role="toolbar" aria-label="Animation">
+    <div class="anim-bar" ref={barEl} role="toolbar" aria-label="Animation">
       <Show when={totalSlots() > 0 && !inTracksMode()}>
         <Ruler />
       </Show>
@@ -761,7 +775,10 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
             aria-label="Motion keyframes"
             aria-expanded={motionOpen()}
             data-testid="anim-motion-toggle"
-            onClick={() => setMotionOpen(!motionOpen())}
+            onClick={() => {
+              if (motionOpen()) setMotionDrag(false);
+              setMotionOpen(!motionOpen());
+            }}
           >
             <Diamond size={14} />
           </button>

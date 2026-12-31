@@ -72,7 +72,7 @@ float bc(int m, float b, float s) {
   }
   if (m == 21) return clamp(b + 2.0*s - 1.0, 0.0, 1.0);              // linear light
   if (m == 22) return s <= 0.5 ? min(b, 2.0*s) : max(b, 2.0*s - 1.0); // pin light
-  if (m == 23) return b + s >= 1.0 ? 1.0 : 0.0;                      // hard mix
+  if (m == 23) return b + s >= 0.999 ? 1.0 : 0.0;                    // hard mix (a float doc's 1 + 0 lands just under 1)
   if (m == 24) return max(0.0, b - s);                               // subtract
   return s;                                                          // normal (and dissolve)
 }

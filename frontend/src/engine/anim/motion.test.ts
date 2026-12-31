@@ -15,6 +15,11 @@ import {
   withoutPoseKey,
   withPoseKey,
   type AnimMotion,
+  copiedKeys,
+  stretchedTimes,
+  withKeysPasted,
+  withKeysRetimed,
+  withoutKeysAt,
 } from './motion';
 
 const DOC = { width: 400, height: 200 };
@@ -137,5 +142,47 @@ describe('motion (A1 slice 1)', () => {
     expect(sanitizeMotion(null)).toBeUndefined();
     expect(sanitizeMotion({ x: 'no' })).toBeUndefined();
     expect(sanitizeMotion({ pivot: [1, 2] })).toEqual({ pivot: [1, 2] });
+  });
+
+  test('a group of keys shifts onto its own old places without losing any', () => {
+    let m: AnimMotion | undefined;
+    for (const t of [0, 1, 2]) m = withKey(m, 'x', t, t * 10);
+    m = withKey(m, 'x', 3, 99);
+    const out = withKeysRetimed(m, new Map([[0, 1], [1, 2], [2, 3]]))!;
+    expect(out.x!.map((k) => [k.t, k.v])).toEqual([[1, 0], [2, 10], [3, 20]]);
+    expect(m!.x!.map((k) => k.t)).toEqual([0, 1, 2, 3]); // the source is untouched
+  });
+
+  test('retiming replaces only the properties that land', () => {
+    const m = withKey(withKey(withKey(undefined, 'x', 0, 1), 'x', 5, 2), 'y', 5, 7);
+    const out = withKeysRetimed(m, new Map([[0, 5]]))!;
+    expect(out.x!.map((k) => [k.t, k.v])).toEqual([[5, 1]]);
+    expect(out.y!.map((k) => [k.t, k.v])).toEqual([[5, 7]]);
+  });
+
+  test('stretching keeps proportions, and never merges keys', () => {
+    expect([...stretchedTimes([2, 4, 12], 20).values()]).toEqual([2, 6, 22]);
+    expect([...stretchedTimes([2, 4, 12], 5).values()]).toEqual([2, 3, 7]);
+    expect([...stretchedTimes([0, 1, 2, 30], 3).values()]).toEqual([0, 1, 2, 3]);
+    expect([...stretchedTimes([0, 28, 29, 30], 0).values()]).toEqual([0, 1, 2, 3]);
+    expect(stretchedTimes([4], 9).size).toBe(0);
+  });
+
+  test('copy counts from the first key and drops the pivot; paste merges, cut at the end', () => {
+    let m: AnimMotion | undefined = withKey(withKey(undefined, 'x', 3, 1, 'hold'), 'rot', 7, 90);
+    m = { ...m, pivot: [1, 2] };
+    const clip = copiedKeys(m, [3, 7])!;
+    expect(clip).toEqual({ x: [{ t: 0, v: 1, ease: 'hold' }], rot: [{ t: 4, v: 90, ease: 'linear' }] });
+    expect(copiedKeys(m, [5])).toBeUndefined();
+    const out = withKeysPasted(withKey(undefined, 'x', 10, 55, 'easeIn'), clip, 10, 20)!;
+    expect(out.x).toEqual([{ t: 10, v: 1, ease: 'hold' }]);
+    expect(out.rot!.map((k) => k.t)).toEqual([14]);
+    expect(withKeysPasted(undefined, clip, 10, 12)!.rot).toBeUndefined();
+  });
+
+  test('deleting several times at once keeps the pivot', () => {
+    const m: AnimMotion = { ...withKey(withKey(undefined, 'x', 0, 1), 'y', 5, 2), pivot: [3, 4] };
+    expect(withoutKeysAt(m, [0, 5])).toEqual({ pivot: [3, 4] });
+    expect(keyTimes(withoutKeysAt(m, [0]))).toEqual([5]);
   });
 });

@@ -1,4 +1,4 @@
-import { type Component, For, Show } from 'solid-js';
+import { type Component, createSignal, For, Show } from 'solid-js';
 import ChevronUp from 'lucide-solid/icons/chevron-up';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import Trash2 from 'lucide-solid/icons/trash-2';
@@ -24,6 +24,17 @@ import { flashNotice } from '../../state/ui-store';
 import { sheetAtColumn, tracksOf, type Track } from '../../state/animation-tracks';
 import { documentState, findLayerMeta, setActiveLayer } from '../../state/document-store';
 import { keyTimes } from '../../engine/anim/motion';
+import {
+  clampKeyShift,
+  clearKeySelection,
+  keySelection,
+  moveKeysOn,
+  selectedKeyTimes,
+  selectingKeys,
+  selectKeysBetween,
+  shiftSelectedKeys,
+  toggleKeySelected,
+} from '../../state/animation-motion';
 import './track-grid.css';
 
 /**
@@ -119,6 +130,129 @@ const TrackGrid: Component = () => {
     say(addSheetAtColumn(column), 'Drawing added');
   };
 
+  // ── Drag a motion key (A1) along its row: retimes every key at that frame ──
+  // Dragging a selected key carries the whole selection. Under 4 px it's a
+  // tap: go to that frame on that track, or, with Select keys on (or Shift /
+  // Ctrl / Cmd held), add the key to the selection or take it out.
+  const [keyDrag, setKeyDrag] = createSignal<{
+    track: string;
+    from: number;
+    /** Every key that moves with it, by track (just this one, or the selection). */
+    group: Map<string, number[]>;
+    /** Whether that is the selection. */
+    selected: boolean;
+    delta: number;
+    startX: number;
+    perCol: number;
+    moved: boolean;
+  } | null>(null);
+  const motionOf = (t: Track) => documentState.layers.find((n) => n.id === t.id)?.animMotion;
+  const perColOf = (row: HTMLElement | null) => (row ? (row.scrollWidth - LABEL_W) / Math.max(1, columns()) : 0);
+  const onKeyDown = (e: PointerEvent & { currentTarget: HTMLElement }, t: Track, c: number) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const selected = selectedKeyTimes(t.id).includes(c);
+    setKeyDrag({
+      track: t.id,
+      from: c,
+      group: new Map(selected ? keySelection().map((s) => [s.node.id, s.times]) : [[t.id, [c]]]),
+      selected,
+      delta: 0,
+      startX: e.clientX,
+      perCol: perColOf(e.currentTarget.parentElement),
+      moved: false,
+    });
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onKeyMove = (e: PointerEvent) => {
+    const d = keyDrag();
+    if (!d || d.perCol <= 0) return;
+    if (!d.moved && Math.abs(e.clientX - d.startX) < 4) return;
+    setKeyDrag({ ...d, delta: clampKeyShift([...d.group.values()].flat(), (e.clientX - d.startX) / d.perCol), moved: true });
+  };
+  const onKeyUp = (e: PointerEvent) => {
+    const d = keyDrag();
+    setKeyDrag(null);
+    if (!d) return;
+    const t = tracks().find((x) => x.id === d.track);
+    if (!t) return;
+    if (!d.moved) {
+      tapKey(t, d.from, e.shiftKey || e.ctrlKey || e.metaKey);
+      return;
+    }
+    if (d.delta !== 0) {
+      const done = d.selected ? shiftSelectedKeys(d.delta) : moveKeysOn(t.id, d.from, d.from + d.delta);
+      const n = [...d.group.values()].flat().length;
+      if (done) say(null, n > 1 ? `${n} keys moved` : `Key moved to frame ${d.from + d.delta + 1}`);
+    }
+    pickTrack(t);
+    setSlot(d.from + d.delta);
+  };
+  const tapKey = (t: Track, c: number, modifier: boolean) => {
+    pickTrack(t);
+    if (modifier || selectingKeys()) {
+      toggleKeySelected(t.id, c);
+      return;
+    }
+    clearKeySelection();
+    setSlot(c);
+  };
+  const keyIsMoving = (t: Track, c: number) => {
+    const d = keyDrag();
+    return !!d && d.moved && !!d.group.get(t.id)?.includes(c);
+  };
+
+  // ── Box-select keys: Select keys mode puts a catcher over each row ──
+  // A drag selects the keys it spans (Shift adds to the selection), on every
+  // row it reaches the middle of: a finger wobbles into the next one. A tap
+  // counts anywhere in a column, since a diamond is a small target for a
+  // finger: it toggles the key there, or goes to the frame when there is none.
+  const [keyBox, setKeyBox] = createSignal<{ tracks: string[]; a: number; b: number; startX: number; startY: number; moved: boolean } | null>(null);
+  const boxSlot = (e: PointerEvent & { currentTarget: HTMLElement }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const c = Math.floor(((e.clientX - r.left) / Math.max(1, r.width)) * columns());
+    return Math.max(0, Math.min(columns() - 1, c));
+  };
+  let gridEl: HTMLDivElement | undefined;
+  /** The rows between where the drag began (row `from`) and `y`. */
+  const boxTracks = (from: string, y0: number, y: number): string[] => {
+    const [lo, hi] = y0 <= y ? [y0, y] : [y, y0];
+    return [...(gridEl?.querySelectorAll<HTMLElement>('[data-key-row]') ?? [])]
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        const mid = r.top + r.height / 2;
+        return el.dataset.keyRow === from || (mid >= lo && mid <= hi);
+      })
+      .map((el) => el.dataset.keyRow!);
+  };
+  const onBoxDown = (e: PointerEvent & { currentTarget: HTMLElement }, t: Track) => {
+    if (e.button !== 0) return;
+    const c = boxSlot(e);
+    setKeyBox({ tracks: [t.id], a: c, b: c, startX: e.clientX, startY: e.clientY, moved: false });
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onBoxMove = (e: PointerEvent & { currentTarget: HTMLElement }, t: Track) => {
+    const d = keyBox();
+    if (!d) return;
+    const rowsNow = boxTracks(t.id, d.startY, e.clientY);
+    if (!d.moved && Math.abs(e.clientX - d.startX) < 4 && rowsNow.length < 2) return;
+    setKeyBox({ ...d, tracks: rowsNow, b: boxSlot(e), moved: true });
+  };
+  const onBoxUp = (e: PointerEvent, t: Track) => {
+    const d = keyBox();
+    setKeyBox(null);
+    if (!d) return;
+    if (d.moved) {
+      pickTrack(t);
+      selectKeysBetween(d.tracks, d.a, d.b, e.shiftKey);
+    } else if (keyTimes(motionOf(t)).includes(d.a)) {
+      tapKey(t, d.a, true);
+    } else {
+      pickTrack(t);
+      setSlot(d.a);
+    }
+  };
+
   // ── Drag a cell along its row: retiming, not reordering ──
   // A cell carries its drawing to another column (opening a gap, or holding it
   // back). Under the 4px threshold it's a tap, so selecting still works.
@@ -154,7 +288,7 @@ const TrackGrid: Component = () => {
   const outside = (c: number) => hasMarkRange() && (c < playRange().lo || c > playRange().hi);
 
   return (
-    <div class="track-grid">
+    <div class="track-grid" ref={gridEl}>
       <div
         class="track-grid__row track-grid__row--ruler"
         ref={rulerEl}
@@ -293,15 +427,45 @@ const TrackGrid: Component = () => {
                 )}
               </For>
             </Show>
+            <Show when={selectingKeys()}>
+              <div
+                class="track-grid__key-catcher"
+                style={{ 'grid-column': `2 / span ${columns()}` }}
+                data-key-row={t.id}
+                data-testid={`track-key-catcher-${t.id}`}
+                onPointerDown={(e) => onBoxDown(e, t)}
+                onPointerMove={(e) => onBoxMove(e, t)}
+                onPointerUp={(e) => onBoxUp(e, t)}
+                onPointerCancel={() => setKeyBox(null)}
+              />
+              <Show when={keyBox()?.moved && keyBox()?.tracks.includes(t.id)}>
+                <span
+                  class="track-grid__key-box"
+                  style={{
+                    'grid-column': `${Math.min(keyBox()!.a, keyBox()!.b) + 2} / span ${Math.abs(keyBox()!.a - keyBox()!.b) + 1}`,
+                  }}
+                />
+              </Show>
+            </Show>
             {/* Motion keys (A1): a diamond under each keyed column, drawn over
                 the cells but never in the way of a tap on them. */}
-            <For each={keyTimes(documentState.layers.find((n) => n.id === t.id)?.animMotion).filter((c) => c < columns())}>
+            <For each={keyTimes(motionOf(t)).filter((c) => c < columns())}>
               {(c) => (
-                <span
+                <button
                   class="track-grid__key"
-                  style={{ 'grid-column': `${c + 2} / span 1` }}
+                  classList={{
+                    'is-dragging': keyIsMoving(t, c),
+                    'is-selected': selectedKeyTimes(t.id).includes(c),
+                  }}
+                  style={{ 'grid-column': `${(keyIsMoving(t, c) ? c + keyDrag()!.delta : c) + 2} / span 1` }}
                   data-testid={`track-key-${t.id}-${c}`}
-                  aria-label={`Motion key at frame ${c + 1}`}
+                  aria-label={`Motion key at frame ${c + 1} on ${nameOf(t.id)}`}
+                  aria-pressed={selectedKeyTimes(t.id).includes(c)}
+                  data-tip="Motion key — tap to go to it, drag to retime, Shift/Ctrl-tap to select"
+                  onPointerDown={(e) => onKeyDown(e, t, c)}
+                  onPointerMove={onKeyMove}
+                  onPointerUp={onKeyUp}
+                  onPointerCancel={() => setKeyDrag(null)}
                 />
               )}
             </For>

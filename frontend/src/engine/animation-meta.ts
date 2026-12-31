@@ -31,6 +31,9 @@ export interface AnimNodeMeta {
   animMotion?: AnimMotion;
 }
 
+/** The longest a drawing can be held, in frames (2½ minutes at 24 fps). */
+export const MAX_HOLD = 3600;
+
 /** Every animation field, in serialization order — the list to extend. */
 export const ANIM_META_FIELDS = ['holdFrames', 'animTrack', 'animStart', 'animRole', 'animMotion'] as const;
 

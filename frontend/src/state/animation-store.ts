@@ -1,4 +1,5 @@
 import { createStore } from 'solid-js/store';
+import { MAX_HOLD } from '../engine/animation-meta';
 import { isRest, motionAt, type MotionAt } from '../engine/anim/motion';
 import {
   addLayer,
@@ -8,6 +9,7 @@ import {
   findLayerMeta,
   groupLayer,
   groupLayers,
+  type LayerMeta,
   moveLayer,
   moveNodeTo,
   setActiveLayer,
@@ -111,6 +113,8 @@ const [state, setState] = createStore<{
   pegMode: boolean;
   /** The frame whose ghost a drag moves (a frame id). */
   pegTarget: string | null;
+  /** Motion (A1): canvas drags move the track and key X / Y at the playhead. */
+  motionDrag: boolean;
   /** Play range: null ⇒ the whole timeline. */
   markIn: number | null;
   markOut: number | null;
@@ -128,6 +132,7 @@ const [state, setState] = createStore<{
   outOfPegs: {},
   pegMode: false,
   pegTarget: null,
+  motionDrag: false,
   markIn: null,
   markOut: null,
 });
@@ -227,6 +232,21 @@ export function roleIds(): string[] {
 export function totalSlots(): number {
   if (inTracksMode()) return columnCount(tracksOf(documentState.layers));
   return frames().reduce((s, f) => s + f.hold, 0);
+}
+
+/**
+ * The holds that make the timeline `slots` long, and the length they reach
+ * (a drawing can be held only so long). Whatever shows on the last frame is
+ * held on: every track's drawing that ends there, or the flipbook's last frame.
+ */
+export function holdsToReach(slots: number): { holds: { id: string; hold: number }[]; slots: number } {
+  const end = totalSlots();
+  const last = inTracksMode()
+    ? tracksOf(documentState.layers).flatMap((t) => t.sheets).filter((s) => s.start + s.hold === end)
+    : frames().slice(-1);
+  if (slots <= end || !last.length) return { holds: [], slots: end };
+  const by = Math.min(slots - end, ...last.map((s) => Math.max(0, MAX_HOLD - s.hold)));
+  return by > 0 ? { holds: last.map((s) => ({ id: s.id, hold: s.hold + by })), slots: end + by } : { holds: [], slots: end };
 }
 
 /**
@@ -343,6 +363,7 @@ export function setAnimationEnabled(on?: boolean): void {
     setState('playing', false);
     setState('selected', []);
     setState('selectMode', false);
+    setState('motionDrag', false);
   }
   setState('slot', Math.min(state.slot, Math.max(0, totalSlots() - 1)));
 }
@@ -394,6 +415,34 @@ export function lastFrame(): void {
 }
 
 /**
+ * Run `make` and return the node it added (a group before its contents), or
+ * null. Never read the active layer for this: any selection change fires the
+ * playhead sync, which can move it to the drawing under the playhead before
+ * the call returns. "+ Track" then carried THAT drawing off into the new track
+ * (v0.272.3).
+ */
+function nodeAddedBy(make: () => void): string | null {
+  const before = new Set<string>();
+  const note = (nodes: LayerMeta[]): void => {
+    for (const n of nodes) {
+      before.add(n.id);
+      note(n.children ?? []);
+    }
+  };
+  note(documentState.layers);
+  make();
+  const find = (nodes: LayerMeta[]): string | null => {
+    for (const n of nodes) if (!before.has(n.id)) return n.id;
+    for (const n of nodes) {
+      const inside = find(n.children ?? []);
+      if (inside) return inside;
+    }
+    return null;
+  };
+  return find(documentState.layers);
+}
+
+/**
  * Add an empty frame right after the current one and move the playhead onto
  * it (Callipeg's +: the new sheet lands next to the one you're on, not at the
  * end of the animation). The engine inserts above the active layer, so
@@ -402,8 +451,7 @@ export function lastFrame(): void {
 export function addFrameAfterCurrent(): void {
   const f = currentFrame();
   if (f) setActiveLayer(f.id);
-  addLayer();
-  const added = documentState.activeLayerId;
+  const added = nodeAddedBy(addLayer);
   const landed = added ? frameOfLayer(added) : null;
   if (landed) setSlot(landed.firstSlot);
 }
@@ -423,8 +471,7 @@ export function convertToTracks(): string | null {
   if (fs.length < 2) return 'Needs at least two frames';
   const isGroupFrame = (id: string) => documentState.layers.find((n) => n.id === id)?.kind === 'group';
   if (fs.some((f) => isGroupFrame(f.id))) return 'Group frames can’t be converted yet';
-  groupLayers(fs.map((f) => f.id));
-  const trackId = documentState.activeLayerId;
+  const trackId = nodeAddedBy(() => groupLayers(fs.map((f) => f.id)));
   if (!trackId) return 'Could not create the track';
   setNodeAnimMeta(trackId, { animTrack: true });
   setLayerProps(trackId, { name: nextTrackName() });
@@ -466,8 +513,7 @@ export function addTrack(): string | null {
   if (!inTracksMode()) return 'Convert to tracks first';
   const top = documentState.layers[documentState.layers.length - 1];
   if (top) setActiveLayer(top.id);
-  addLayer();
-  const sheetId = documentState.activeLayerId;
+  const sheetId = nodeAddedBy(addLayer);
   if (!sheetId) return 'Could not add the track';
   // Selecting a track makes the playhead sync jump to one of its SHEETS, so
   // the new layer can land inside that track instead of beside it. Hoist it to
@@ -475,9 +521,8 @@ export function addTrack(): string | null {
   if (trackOfLayer(documentState.layers, sheetId)?.id !== sheetId) {
     moveNodeTo(sheetId, null, documentState.layers.length);
   }
-  groupLayer(sheetId);
-  const trackId = documentState.activeLayerId;
-  if (!trackId || trackId === sheetId) return 'Could not add the track';
+  const trackId = nodeAddedBy(() => groupLayer(sheetId));
+  if (!trackId) return 'Could not add the track';
   setNodeAnimMeta(trackId, { animTrack: true });
   setLayerProps(trackId, { name: nextTrackName() });
   setActiveLayer(sheetId);
@@ -525,8 +570,7 @@ export function addSheetAtColumn(column: number = state.slot): string | null {
   // predecessor, so it can never sit after a gap), which is why inserting here
   // can't shift anything else in time.
   const index = t.sheets.filter((s) => s.start < col).length;
-  addLayer();
-  const id = documentState.activeLayerId;
+  const id = nodeAddedBy(addLayer);
   if (!id) return 'Could not add the drawing';
   // Place it explicitly rather than trusting where addLayer landed: selecting
   // a layer fires the playhead sync, which is free to move the selection out
@@ -739,9 +783,8 @@ export function splitFrames(duration: number): number {
     if (pieces < 2) continue;
     const ids = [id];
     for (let i = 1; i < pieces; i++) {
-      duplicateLayer(id);
-      const copy = documentState.activeLayerId;
-      if (!copy || ids.includes(copy)) break;
+      const copy = nodeAddedBy(() => duplicateLayer(id));
+      if (!copy) break;
       ids.push(copy);
     }
     // Each copy lands directly above the source, so creation order is the
@@ -895,6 +938,14 @@ export function setPegTarget(id: string | null): void {
 export function setPegMode(on: boolean): void {
   setState('pegMode', on);
   if (!on) setState('pegTarget', null);
+  if (on) setState('motionDrag', false);
+}
+
+/** Motion (A1): canvas drags move the track you are on instead of painting.
+ *  Exclusive with out of pegs, which also claims canvas drags. */
+export function setMotionDrag(on: boolean): void {
+  setState('motionDrag', on);
+  if (on) setPegMode(false);
 }
 
 /**
@@ -949,6 +1000,7 @@ export function seedAnimation(meta: StoredAnimation | undefined): void {
     scrubbing: false,
     pegMode: false,
     pegTarget: null,
+    motionDrag: false,
     outOfPegs: meta?.outOfPegs
       ? Object.fromEntries(Object.entries(meta.outOfPegs).map(([k, v]) => [k, { ...v }]))
       : {},
