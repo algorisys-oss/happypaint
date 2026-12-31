@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.274.0',
+    date: '2026-12-31',
+    title: 'Motion along a route you draw',
+    items: [
+      'Motion ▸ Draw a route: draw one line on the canvas and the track travels along it. Works with a finger, a pen or a mouse.',
+      'Face along it turns the drawing the way it goes. Loop joins the ends, and Reverse goes the other way.',
+      'Drag a point or the whole line to change the route, or tap the line to add a point. A dot for each frame shows where it is fast and slow.',
+      'Along is a new value with keys and curves, so you can speed up, pause or go back on the route.',
+      'On a phone, every timeline button is now on the screen.',
+    ],
+  },
+  {
     version: '0.273.1',
     date: '2026-12-31',
     title: 'Panels are easier to find',

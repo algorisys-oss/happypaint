@@ -276,9 +276,9 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
     if (!t.closest('.anim-bar__markers-wrap')) setMarkersOpen(false);
     // Motion stays up while you scrub, step frames or pick a track: those are
     // how you get to the next pose. Only a press outside the bar closes it.
-    // While Move on canvas is on the canvas drag IS the panel's work, so it
+    // While Move on canvas or a route is on, the canvas drag IS the panel's work, so it
     // stays up until the mode is turned off.
-    if (!t.closest('.anim-bar') && !animationState.motionDrag) setMotionOpen(false);
+    if (!t.closest('.anim-bar') && !animationState.motionDrag && !animationState.routeMode) setMotionOpen(false);
   };
   createEffect(() => {
     if (menuFor() || onionOpen() || exportOpen() || durationOpen() || splitOpen() || markersOpen() || motionOpen()) {

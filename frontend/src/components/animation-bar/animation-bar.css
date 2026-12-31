@@ -476,7 +476,15 @@
 
 @media (max-width: 600px) {
   .anim-bar {
+    width: max-content; /* else it shrinks to the half right of its left edge */
     max-width: 96vw;
+  }
+  /* The rows scroll or wrap inside the bar. Wrapping the bar itself (a column)
+     let its widest row push the last buttons off the screen (v0.274.0). */
+  .anim-bar > * {
+    min-width: 0;
+  }
+  .anim-bar__transport {
     flex-wrap: wrap;
     justify-content: center;
   }
@@ -866,6 +874,28 @@
   grid-template-columns: 1fr auto auto;
   align-items: center;
   gap: 4px;
+}
+
+/* Route strip: low and wide, so the line under it can be drawn and seen. */
+.anim-motion.is-route {
+  width: min(560px, calc(100vw - 16px));
+}
+
+.anim-route__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.anim-route__row > * {
+  flex: 1 0 auto;
+  justify-content: center;
+}
+
+.anim-route__row .is-active {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
 }
 
 /* Select keys: one chip per keyed frame, the finger-sized way to pick keys. */

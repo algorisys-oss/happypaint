@@ -16,7 +16,7 @@ import ZoomIn from 'lucide-solid/icons/zoom-in';
 import ZoomOut from 'lucide-solid/icons/zoom-out';
 import { controlsOf, EASE_PRESETS, easeLabel, easePath, tickStep, valueRange, withPropKeyMoved, type Bez, type EasePreset } from '../../engine/anim/curve';
 import { evaluateTrack } from '../../engine/anim/keyframes';
-import { cloneMotion, MOTION_PROPS, type AnimMotion, type MotionProp } from '../../engine/anim/motion';
+import { cloneMotion, motionProps, type AnimMotion, type MotionProp } from '../../engine/anim/motion';
 import { animationState, setSlot, totalSlots } from '../../state/animation-store';
 import { targetMotion } from '../../state/animation-motion';
 import {
@@ -333,7 +333,7 @@ const CurveEditor: Component<{ labels: Record<MotionProp, string>; units: Record
   return (
     <div class="curve-ed" data-testid="curve-editor">
       <div class="curve-ed__row" role="group" aria-label="Property shown">
-        <For each={MOTION_PROPS}>
+        <For each={motionProps(targetMotion())}>
           {(p) => (
             <button
               class="anim-bar__ops-btn anim-motion__chip"

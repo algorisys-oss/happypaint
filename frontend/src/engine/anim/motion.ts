@@ -9,19 +9,23 @@
  * removing every key restores the drawing exactly (the out-of-pegs rule,
  * docs/architecture.md §9.9).
  *
- * Pure data and maths, no imports beyond the key maths: testable without a
+ * Pure data and maths, no imports beyond the key and route maths: testable without a
  * GL context, and plain JSON for every serializer.
  */
 
 import { EASE_NAMES, evaluateTrack, removeKey, setKey, type Ease, type Key } from './keyframes';
+import { cloneRoute, routeAt, sanitizeRoute, type MotionRoute } from './route';
 
-export type MotionProp = 'x' | 'y' | 'rot' | 'scale' | 'opacity';
+export type MotionProp =
+  | 'x' | 'y' | 'rot' | 'scale' | 'opacity'
+  /** How far along its route the node is, percent (v0.274.0). */
+  | 'along';
 
 /** Every keyable property, in the order the panel lists them. */
-export const MOTION_PROPS: readonly MotionProp[] = ['x', 'y', 'rot', 'scale', 'opacity'];
+export const MOTION_PROPS: readonly MotionProp[] = ['x', 'y', 'rot', 'scale', 'opacity', 'along'];
 
 /** The value of a property with no keys: where the drawing sits as drawn. */
-export const MOTION_REST: Record<MotionProp, number> = { x: 0, y: 0, rot: 0, scale: 100, opacity: 100 };
+export const MOTION_REST: Record<MotionProp, number> = { x: 0, y: 0, rot: 0, scale: 100, opacity: 100, along: 0 };
 
 export interface AnimMotion {
   x?: Key[];
@@ -29,6 +33,10 @@ export interface AnimMotion {
   rot?: Key[];
   scale?: Key[];
   opacity?: Key[];
+  along?: Key[];
+  /** The line the pivot follows, drawn on the canvas (v0.274.0). X and Y are
+   *  then an offset from it. */
+  route?: MotionRoute;
   /** The point rotation and scale turn about, in document px (absent ⇒ the
    *  canvas centre). */
   pivot?: [number, number];
@@ -55,9 +63,14 @@ export interface MotionAt {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-/** True when the node has at least one key on any property. */
+/** The values this motion can key: Along only means something on a route. */
+export function motionProps(m: AnimMotion | undefined | null): MotionProp[] {
+  return MOTION_PROPS.filter((p) => p !== 'along' || !!m?.route);
+}
+
+/** True when the node has a route, or at least one key on any property. */
 export function hasMotion(m: AnimMotion | undefined | null): boolean {
-  return !!m && MOTION_PROPS.some((p) => (m[p]?.length ?? 0) > 0);
+  return !!m && (!!m.route || MOTION_PROPS.some((p) => (m[p]?.length ?? 0) > 0));
 }
 
 /** The artist-unit value of one property at time t (its rest value when it
@@ -79,14 +92,17 @@ export function motionAt(m: AnimMotion | undefined | null, t: number, doc: { wid
   // 340° and 0 → 720 spins twice: the number typed is the turn you get.
   const rot = motionValue(m, 'rot', t);
   const pivot = m!.pivot;
+  const px = pivot && Number.isFinite(pivot[0]) ? pivot[0] : doc.width / 2;
+  const py = pivot && Number.isFinite(pivot[1]) ? pivot[1] : doc.height / 2;
+  const on = m!.route ? routeAt(m!.route, motionValue(m, 'along', t) / 100) : null;
   return {
-    dx: motionValue(m, 'x', t),
-    dy: motionValue(m, 'y', t),
-    rot: (rot * Math.PI) / 180,
+    dx: motionValue(m, 'x', t) + (on ? on.x - px : 0),
+    dy: motionValue(m, 'y', t) + (on ? on.y - py : 0),
+    rot: (rot * Math.PI) / 180 + (on && m!.route!.orient ? on.angle : 0),
     scale: Math.max(0.001, motionValue(m, 'scale', t) / 100),
     opacity: clamp(motionValue(m, 'opacity', t) / 100, 0, 1),
-    px: pivot && Number.isFinite(pivot[0]) ? pivot[0] : doc.width / 2,
-    py: pivot && Number.isFinite(pivot[1]) ? pivot[1] : doc.height / 2,
+    px,
+    py,
   };
 }
 
@@ -117,6 +133,7 @@ export function cloneMotion(m: AnimMotion | undefined | null): AnimMotion | unde
     const ks = m[p];
     if (ks && ks.length) out[p] = ks.map((k) => ({ ...k, ...(k.bez ? { bez: [...k.bez] as Key['bez'] } : {}) }));
   }
+  if (m.route) out.route = cloneRoute(m.route);
   if (m.pivot) out.pivot = [m.pivot[0], m.pivot[1]];
   return hasMotion(out) || out.pivot ? out : undefined;
 }
@@ -147,6 +164,9 @@ export function sanitizeMotion(raw: unknown): AnimMotion | undefined {
     }
     if (keys.length) out[p] = keys.sort((a, b) => a.t - b.t);
   }
+  const route = sanitizeRoute(r.route);
+  if (route) out.route = route;
+  else delete out.along;
   const pv = r.pivot;
   if (Array.isArray(pv) && pv.length === 2 && pv.every((n) => typeof n === 'number' && Number.isFinite(n))) {
     out.pivot = [pv[0], pv[1]];
@@ -177,7 +197,7 @@ export function withoutKey(m: AnimMotion | undefined | null, prop: MotionProp, t
  */
 export function withPoseKey(m: AnimMotion | undefined | null, t: number): AnimMotion {
   const out = cloneMotion(m) ?? {};
-  for (const p of MOTION_PROPS) {
+  for (const p of motionProps(m)) {
     if (keyAt(out, p, t)) continue;
     out[p] = setKey(out[p] ?? [], { t, v: motionValue(m, p, t) });
   }
@@ -305,6 +325,8 @@ export function copiedKeys(m: AnimMotion | undefined | null, times: readonly num
     if (ks.length) out[p] = ks;
     else delete out[p];
   }
+  // Along keys mean nothing without the line they run on.
+  if (!out.along) delete out.route;
   return out;
 }
 
@@ -313,6 +335,8 @@ export function copiedKeys(m: AnimMotion | undefined | null, times: readonly num
 export function withKeysPasted(m: AnimMotion | undefined | null, clip: AnimMotion, at: number, last: number): AnimMotion | undefined {
   const out = cloneMotion(m) ?? {};
   const c = cloneMotion(clip) ?? {};
+  // A track with a route of its own keeps it, and takes the timing.
+  if (c.route && !out.route) out.route = c.route;
   for (const p of MOTION_PROPS) {
     const ks = (c[p] ?? []).map((k) => ({ ...k, t: k.t + at })).filter((k) => k.t <= last);
     if (ks.length) out[p] = mergeKeys(out[p] ?? [], ks);

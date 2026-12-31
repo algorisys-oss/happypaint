@@ -115,6 +115,8 @@ const [state, setState] = createStore<{
   pegTarget: string | null;
   /** Motion (A1): canvas drags move the track and key X / Y at the playhead. */
   motionDrag: boolean;
+  /** Motion route (v0.274.0): canvas drags draw it, or edit its points. */
+  routeMode: 'draw' | 'edit' | null;
   /** Play range: null ⇒ the whole timeline. */
   markIn: number | null;
   markOut: number | null;
@@ -133,6 +135,7 @@ const [state, setState] = createStore<{
   pegMode: false,
   pegTarget: null,
   motionDrag: false,
+  routeMode: null,
   markIn: null,
   markOut: null,
 });
@@ -364,6 +367,7 @@ export function setAnimationEnabled(on?: boolean): void {
     setState('selected', []);
     setState('selectMode', false);
     setState('motionDrag', false);
+    setState('routeMode', null);
   }
   setState('slot', Math.min(state.slot, Math.max(0, totalSlots() - 1)));
 }
@@ -938,14 +942,21 @@ export function setPegTarget(id: string | null): void {
 export function setPegMode(on: boolean): void {
   setState('pegMode', on);
   if (!on) setState('pegTarget', null);
-  if (on) setState('motionDrag', false);
+  if (on) setState({ motionDrag: false, routeMode: null });
 }
 
 /** Motion (A1): canvas drags move the track you are on instead of painting.
  *  Exclusive with out of pegs, which also claims canvas drags. */
 export function setMotionDrag(on: boolean): void {
-  setState('motionDrag', on);
   if (on) setPegMode(false);
+  setState({ motionDrag: on, ...(on ? { routeMode: null } : {}) });
+}
+
+/** Motion route: canvas drags draw the line the track follows, or move its
+ *  points. Exclusive with the other two modes that claim canvas drags. */
+export function setRouteMode(mode: 'draw' | 'edit' | null): void {
+  if (mode) setPegMode(false);
+  setState({ routeMode: mode, ...(mode ? { motionDrag: false } : {}) });
 }
 
 /**
@@ -1001,6 +1012,7 @@ export function seedAnimation(meta: StoredAnimation | undefined): void {
     pegMode: false,
     pegTarget: null,
     motionDrag: false,
+    routeMode: null,
     outOfPegs: meta?.outOfPegs
       ? Object.fromEntries(Object.entries(meta.outOfPegs).map(([k, v]) => [k, { ...v }]))
       : {},

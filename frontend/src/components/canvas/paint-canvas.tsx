@@ -1,6 +1,8 @@
 import { CURRENT_PIGMENT_MODEL, pigmentModelOf, storedPigmentModel } from '../../engine/color/pigment-model';
 import { CURRENT_ADD_MODEL, addModelOf, storedAddModel } from '../../engine/color/add-model';
 import { cloneMotion, type AnimMotion } from '../../engine/anim/motion';
+import { handleRouteKey, routePoint, routeShown } from '../../state/animation-route';
+import { createRouteTool } from './route-tool';
 import { motionTarget, restoreMotion, setPositionAtPlayhead, targetMotion, valueAtPlayhead } from '../../state/animation-motion';
 import { bindPigmentModel } from '../../state/pigment-mixing';
 import { bindAddModel } from '../../state/add-blending';
@@ -3600,6 +3602,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     /** Out-of-pegs drag: the ghost being slid, and where it started. */
     let pegDrag: { id: string; doc: { x: number; y: number }; dx: number; dy: number } | null = null;
+    /** Motion route (v0.274.0): drawn and edited on the canvas. */
+    const routeTool = createRouteTool({
+      toDoc: (x, y) => toDocRaw(x, y),
+      scale: () => viewportState.scale,
+      redraw: () => markDirty(),
+    });
     /** Motion (A1) "Move on canvas": the drag keys the track's X / Y at the
      *  playhead; `before` is the motion it started from (one undo step). */
     let motionDragState: {
@@ -3738,6 +3746,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (canvasResizeState.active) {
             drawCanvasResizeBox(overlayCtx, canvasResizeState.rect, viewportState, v, docSize());
           }
+          if (!replayActive) routeTool.draw(overlayCtx, (q) => documentToScreen(q, viewportState, v, docSize()));
           const ft = filterTarget();
           if (ft && !replayActive) drawFilterHandles(overlayCtx, ft.kind, ft.params, viewportState, v, docSize());
           drawEyedropperLoupe(overlayCtx);
@@ -3752,6 +3761,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (ft) JSON.stringify(ft.params); // track every nested field
       markDirty();
     });
+
+    // The motion route follows its panel, its track, the playhead and edits.
+    createEffect(on(
+      () => routeShown() && [animationState.routeMode, animationState.slot, animationState.playing, routePoint(), JSON.stringify(targetMotion() ?? null)].join(),
+      () => markDirty(),
+      { defer: true },
+    ));
 
     // Mixer "Clean" button → the next Keep-colour stroke loads fresh paint;
     // the engine drops a loaded patch with it, so the swatch goes too.
@@ -11933,6 +11949,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           pegDrag = { id: animationState.pegTarget, doc: toDocRaw(e.clientX, e.clientY), dx: p.dx, dy: p.dy };
           return;
         }
+        // Motion route: this press draws it, or takes hold of it.
+        if (routeTool.begin(e)) return;
         // Motion (A1): this drag moves the whole track you are on and keys its
         // position at the playhead. Claimed before every tool, like out of
         // pegs: nothing paints while the mode is on.
@@ -12463,6 +12481,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (canvasResizeState.active) return; // inert press: nothing to extend
+        if (routeTool.extend(e)) return;
         // Out of pegs: slide the ghost by the drag delta, in document px, so it
         // keeps up with the pointer at any zoom or canvas rotation.
         if (motionDragState) {
@@ -12790,6 +12809,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (canvasResizeState.active) return;
+        if (routeTool.end()) return;
         if (motionDragState) {
           const d = motionDragState;
           motionDragState = null;
@@ -12983,6 +13003,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       cancel() {
         pegDrag = null;
+        routeTool.cancel();
         if (motionDragState) {
           restoreMotion(motionDragState.before);
           motionDragState = null;
@@ -13202,7 +13223,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Panning with one finger often means a slow drag with pauses — don't let
       // a stationary moment turn into the touch-and-hold eyedropper (which
       // cancels the stroke and would strand the pan mid-gesture).
-      holdEnabled: () => !panMode(),
+      // The same for the modes where a canvas drag moves something: resting on
+      // it before pulling must not drop it and pick a colour.
+      holdEnabled: () => !panMode() && !animationState.motionDrag && !animationState.routeMode && !animationState.pegMode,
       transform(g) {
         if (toolState.tool === 'move') {
           // Pinch drives the LAYER transform while the move tool is active.
@@ -13927,7 +13950,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       // Copy / Cut / Delete / Select all / Esc for motion keys, while the
       // timeline is what was touched last (v0.272.3).
-      if (handleKeyShortcut(e)) {
+      if (handleRouteKey(e) || handleKeyShortcut(e)) {
         e.preventDefault();
         return;
       }

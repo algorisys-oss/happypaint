@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.274.0](0.274.0.md) — motion routes: draw a line on the canvas and the track travels along it
 - [0.273.1](0.273.1.md) — panel buttons bring hidden panels into view; folded groups and tabs show icons
 - [0.273.0](0.273.0.md) — curve editor for motion keys, 24 ready-made eases, save your own
 - [0.272.5](0.272.5.md) — Add is as bright in 16/32-bit drawings as in 8-bit (new drawings; a switch for older ones)

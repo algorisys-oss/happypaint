@@ -13,8 +13,8 @@ import Move from 'lucide-solid/icons/move';
 import ListChecks from 'lucide-solid/icons/list-checks';
 import Spline from 'lucide-solid/icons/spline';
 import type { Ease } from '../../engine/anim/keyframes';
-import { cloneMotion, easeAt, keyTimes, MOTION_PROPS, type AnimMotion, type MotionProp } from '../../engine/anim/motion';
-import { animationState, setMotionDrag, totalSlots } from '../../state/animation-store';
+import { cloneMotion, easeAt, keyTimes, MOTION_PROPS, motionProps, type AnimMotion, type MotionProp } from '../../engine/anim/motion';
+import { animationState, setMotionDrag, setRouteMode, totalSlots } from '../../state/animation-store';
 import { flashNotice } from '../../state/ui-store';
 import { documentState } from '../../state/document-store';
 import {
@@ -49,6 +49,8 @@ import {
 
 import { easeLabel } from '../../engine/anim/curve';
 import { curvesOpen, setCurvesOpen } from '../../state/motion-curves';
+import { setRouteShown, targetRoute } from '../../state/animation-route';
+import RouteControls from './route-controls';
 import { copyKeys, deleteKeys, pasteKeys } from './key-actions';
 import CurveEditor from './curve-editor';
 
@@ -58,8 +60,9 @@ const LABEL: Record<MotionProp, string> = {
   rot: 'Rotation',
   scale: 'Scale',
   opacity: 'Opacity',
+  along: 'Along',
 };
-const UNIT: Record<MotionProp, string> = { x: 'px', y: 'px', rot: '°', scale: '%', opacity: '%' };
+const UNIT: Record<MotionProp, string> = { x: 'px', y: 'px', rot: '°', scale: '%', opacity: '%', along: '%' };
 
 const EASES: { value: Ease; label: string }[] = [
   { value: 'linear', label: 'Linear' },
@@ -102,8 +105,10 @@ const MotionPanel: Component = () => {
   const round = (p: MotionProp, v: number) => (p === 'x' || p === 'y' ? Math.round(v) : Math.round(v * 10) / 10);
   const keys = createMemo(() => keyTimes(targetMotion()));
   const ease = () => easeAt(targetMotion(), animationState.slot);
+  /** A canvas mode is on: the panel shrinks to that mode's strip. */
+  const onCanvas = () => animationState.motionDrag || !!animationState.routeMode;
   /** Curves shows when nothing else has taken the panel over. */
-  const curves = () => curvesOpen() && !selectingKeys() && !animationState.motionDrag && !!motionTarget();
+  const curves = () => curvesOpen() && !selectingKeys() && !onCanvas() && !!motionTarget();
   /** The name of an ease picked in Curves, which this short list lacks. */
   const otherEase = () => {
     const e = ease();
@@ -142,12 +147,17 @@ const MotionPanel: Component = () => {
   });
   // The mode covers the track rows, so it must not outlive its off switch.
   onCleanup(() => setSelectingKeys(false));
+  setRouteShown(true);
+  onCleanup(() => {
+    setRouteShown(false);
+    setRouteMode(null);
+  });
   const pivot = () => targetMotion()?.pivot ?? [Math.round(documentState.docWidth / 2), Math.round(documentState.docHeight / 2)];
 
   return (
     <div
       class="anim-motion"
-      classList={{ 'is-curves': curves() }}
+      classList={{ 'is-curves': curves(), 'is-route': !!animationState.routeMode }}
       ref={panelEl}
       style={room() === null ? undefined : { 'max-height': `min(${curves() ? '75vh, 620px' : '55vh, 460px'}, ${room()}px)` }}
       role="group"
@@ -160,13 +170,16 @@ const MotionPanel: Component = () => {
       >
         {(target) => (
           <>
+            {/* A route needs the canvas: its strip is as low as it can be. */}
+            <Show when={!animationState.routeMode}>
             <div class="anim-motion__head">
               <span class="anim-motion__title" data-tip="What moves: the whole track, every drawing on it">
                 Motion · {target().name}
               </span>
               <span class="anim-motion__count">{keys().length} key{keys().length === 1 ? '' : 's'}</span>
             </div>
-            <Show when={!curves()}>
+            </Show>
+            <Show when={!curves() && !animationState.routeMode}>
             <div class="anim-motion__keys">
               <button
                 class="anim-bar__ops-btn"
@@ -198,7 +211,7 @@ const MotionPanel: Component = () => {
               </button>
             </div>
             </Show>
-            <Show when={hasKeyAtPlayhead() && !selectingKeys() && !curves()}>
+            <Show when={hasKeyAtPlayhead() && !selectingKeys() && !curves() && !animationState.routeMode}>
               <div class="anim-motion__nudge" role="group" aria-label="Retime this key">
                 <span class="anim-motion__label">Move this key</span>
                 <button
@@ -221,7 +234,7 @@ const MotionPanel: Component = () => {
                 </button>
               </div>
             </Show>
-            <Show when={!selectingKeys() && !curves()}>
+            <Show when={!selectingKeys() && !curves() && !animationState.routeMode}>
             <button
               class="anim-bar__ops-btn anim-motion__drag-btn"
               classList={{ 'is-active': animationState.motionDrag }}
@@ -233,6 +246,9 @@ const MotionPanel: Component = () => {
               <Move size={14} /> {animationState.motionDrag ? 'Moving on canvas — tap to stop' : 'Move on canvas'}
             </button>
             </Show>
+            <Show when={!selectingKeys() && !curves() && !animationState.motionDrag}>
+              <RouteControls />
+            </Show>
             {/* While the canvas drag is on, the panel shrinks to a strip so the
                 canvas and the timeline stay in view (a tablet has little room). */}
             <Show when={animationState.motionDrag}>
@@ -240,7 +256,7 @@ const MotionPanel: Component = () => {
                 X {Math.round(valueAtPlayhead('x'))} · Y {Math.round(valueAtPlayhead('y'))} px — drag the canvas, scrub the timeline
               </p>
             </Show>
-            <Show when={!animationState.motionDrag && !selectingKeys()}>
+            <Show when={!onCanvas() && !selectingKeys()}>
               <button
                 class="anim-bar__ops-btn anim-motion__drag-btn"
                 classList={{ 'is-active': curves() }}
@@ -255,7 +271,7 @@ const MotionPanel: Component = () => {
             <Show when={curves()}>
               <CurveEditor labels={LABEL} units={UNIT} />
             </Show>
-            <Show when={!animationState.motionDrag && !curves()}>
+            <Show when={!onCanvas() && !curves()}>
               <button
                 class="anim-bar__ops-btn anim-motion__drag-btn"
                 classList={{ 'is-active': selectingKeys() }}
@@ -267,7 +283,7 @@ const MotionPanel: Component = () => {
                 <ListChecks size={14} /> {selectingKeys() ? 'Selecting keys — tap to stop' : 'Select keys'}
               </button>
             </Show>
-            <Show when={selectingKeys() && !animationState.motionDrag}>
+            <Show when={selectingKeys() && !onCanvas()}>
               <Show
                 when={keys().length > 0}
                 fallback={<p class="anim-motion__readout">No keys on this track yet.</p>}
@@ -371,8 +387,11 @@ const MotionPanel: Component = () => {
                 </button>
               </div>
             </Show>
-            <Show when={!animationState.motionDrag && !selectingKeys() && !curves()}>
-            <For each={MOTION_PROPS}>
+            <Show when={!onCanvas() && !selectingKeys() && !curves()}>
+            <Show when={targetRoute()}>
+              <p class="anim-motion__readout">The pivot follows the route. X and Y shift it off the line.</p>
+            </Show>
+            <For each={motionProps(targetMotion())}>
               {(p) => (
                 <div class="anim-motion__row">
                   <button
@@ -470,8 +489,8 @@ const MotionPanel: Component = () => {
             </div>
             <button
               class="anim-bar__ops-btn anim-bar__ops-btn--danger"
-              disabled={keys().length === 0}
-              data-tip="Remove every key: the drawing goes back to where it was drawn"
+              disabled={keys().length === 0 && !targetRoute()}
+              data-tip="Remove every key and the route: the drawing goes back to where it was drawn"
               onClick={clearMotion}
             >
               Clear motion

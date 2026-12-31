@@ -175,21 +175,25 @@ function paintLayerIds(n: LayerMeta): string[] {
 }
 
 /**
- * Pivot at the centre of everything drawn on the target (every drawing of a
- * track, so the pivot does not jump from one drawing to the next). Returns
- * false when nothing is drawn yet.
+ * The centre of everything drawn on the target (every drawing of a track, so
+ * it does not jump from one drawing to the next), or null when it is empty.
  */
-export function pivotAtDrawing(): boolean {
+export function drawingCentre(): [number, number] | null {
   const node = motionTarget();
-  if (!node) return false;
-  const boxes = layerContentBounds(paintLayerIds(node)).map((b) => b.bounds);
-  if (boxes.length === 0) return false;
+  const boxes = node ? layerContentBounds(paintLayerIds(node)).map((b) => b.bounds) : [];
+  if (boxes.length === 0) return null;
   const x0 = Math.min(...boxes.map((b) => b.x));
   const y0 = Math.min(...boxes.map((b) => b.y));
   const x1 = Math.max(...boxes.map((b) => b.x + b.width));
   const y1 = Math.max(...boxes.map((b) => b.y + b.height));
-  setPivot((x0 + x1) / 2, (y0 + y1) / 2);
-  return true;
+  return [Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2)];
+}
+
+/** Pivot at the centre of what is drawn; false when nothing is yet. */
+export function pivotAtDrawing(): boolean {
+  const c = drawingCentre();
+  if (c) setPivot(c[0], c[1]);
+  return !!c;
 }
 
 /**

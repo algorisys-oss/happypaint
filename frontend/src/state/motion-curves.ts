@@ -9,7 +9,7 @@
 import { createSignal } from 'solid-js';
 import type { Ease, Key } from '../engine/anim/keyframes';
 import { spanAt, withKeyOnCurve, withPropKeyMoved, withSmoothKey, withSpanEase, type Bez, type EasePreset } from '../engine/anim/curve';
-import { cloneMotion, keyAt, MOTION_PROPS, withKey, withoutKey, type AnimMotion, type MotionProp } from '../engine/anim/motion';
+import { cloneMotion, keyAt, MOTION_PROPS, MOTION_REST, withKey, withoutKey, type AnimMotion, type MotionProp } from '../engine/anim/motion';
 import { motionTarget, targetMotion } from './animation-motion';
 import { animationState, setSlot, totalSlots } from './animation-store';
 import { commitNodeMotion, setNodeMotion } from './document-store';
@@ -95,7 +95,7 @@ export function toggleCurveKey(): void {
   const m = targetMotion();
   if (keyAt(m, prop, t)) edit('Keyframe', (b) => withoutKey(b, prop, t));
   else if (m?.[prop]?.length) edit('Keyframe', (b) => withKeyOnCurve(b, prop, t));
-  else edit('Keyframe', (b) => withKey(b, prop, t, prop === 'scale' || prop === 'opacity' ? 100 : 0));
+  else edit('Keyframe', (b) => withKey(b, prop, t, MOTION_REST[prop]));
 }
 
 export function smoothCurveKey(): void {
