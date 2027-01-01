@@ -599,7 +599,7 @@ const Docs: Component = () => {
               { k: 'Brush (B)', v: 'Lays down the current color with the active brush preset. Pressure and speed drive size/opacity so lines taper naturally. Shift+click draws a straight line from where your last stroke ended to the click, as in Photoshop: Shift+click again to chain the next line on from there, or keep the button down and drag to aim the end before letting go. The line is even (no taper or smoothing) and one undo. The Eraser does the same.' },
               { k: 'Hold E', v: 'Temporary eraser. Hold E, erase the stray line, let go and you are back on the pencil — no round trip through two keypresses. Tapping E still latches the eraser as before; the difference is whether you held the key (or drew while it was down).' },
               { k: 'Eraser (E)', v: 'Same brush mechanics, but removes pixels (paints transparency) instead of colour — soft brushes erase softly. It keeps its own brush, size and opacity: pick a different eraser, size it up, take it to 100% to wipe an area, and the brush tool is left exactly as you had it (brush, eraser and smudge each remember their own, saved with the document and carried into new drawings).' },
-              { k: 'Brush tile size', v: 'The brush library\u2019s tiles follow the width of the panel, wherever it sits (a popup, a floating window or a dock). Wide: more columns. A little narrower: the stroke preview gets shorter and long names end in “…”. Narrower still: the previews only, and the name shows as a tooltip when you point at a tile; Save, Export, Capture and Import then move behind the … button beside the search box. A floating library drags down to 200 px wide. A docked one stops at the widest panel sharing its dock (Layers needs 264 px, so with Layers beside it the tiles stop at the shorter stage; float the library, or give it a dock of its own, to go narrower). Choose how big the tiles are with View at the top of the library (behind its … button when the library is docked): Large (the default), Compact (small tiles: three columns in a docked panel, four in the usual floating one; long names end in “…”, and the whole name is the tooltip) or List (one row per brush, a small preview beside the name, which never hides the name). Your choice is kept. On a touch screen the names stay much longer, since a finger has no hover to show a tooltip; if the panel is narrow enough to show previews only, tapping a brush picks it and shows its name for a moment at the top of the screen. Press and hold still drags a tile into a group.' },
+              { k: 'Brush tile size', v: 'The brush library\u2019s tiles follow the width of the panel, wherever it sits (a popup, a floating window or a dock). Wide: more columns. A little narrower: the stroke preview gets shorter and long names end in “…”. Narrower still: the previews only, and the name shows as a tooltip when you point at a tile; Save, Export, Capture and Import then move behind the … button beside the search box. A floating library drags down to 200 px wide. A docked one stops at the widest panel sharing its dock (Layers needs 264 px, so with Layers beside it the tiles stop at the shorter stage; float the library, or give it a dock of its own, to go narrower). Choose how big the tiles are with View at the top of the library (behind its … button when the library is docked): Large (the default), Compact (small tiles: three columns in a docked panel, four in the usual floating one; a name takes up to three lines, so the brushes of an imported set whose names all start alike can still be told apart, and the whole name is the tooltip) or List (one row per brush, a small preview beside the name, which never hides the name). Your choice is kept. On a touch screen the names stay much longer, since a finger has no hover to show a tooltip; if the panel is narrow enough to show previews only, tapping a brush picks it and shows its name for a moment at the top of the screen. Press and hold still drags a tile into a group.' },
               { k: 'Choosing an eraser', v: 'Open the brush library with the eraser active and it shows the Eraser brushes only — one panel that changes with the tool, so you never scroll past ninety painting brushes hunting for an eraser. Six of them: Hard (flat, grainless, full flow — one pass clears completely), Soft (feathered, for blending an edge back), Square Hard (clears into a corner with no scalloped edge — the classic block eraser), Square Soft, Spatter (breaks an edge into flecks, for distressing rather than clearing) and Textured (grainy and short of full flow — a kneaded-eraser feel for lifting tone off charcoal). Tap “All brushes” for the full library: any brush works as an eraser if you want its exact texture, and that choice sticks to the eraser alone. Why the default matters: erasing with a textured painting brush like the Pencil removes only part of the alpha per dab and leaves speckle in the grain, so a mark takes three or four passes to clear.' },
               { k: 'Fill (G)', v: 'Flood-fills a connected region with the current color. Tolerance controls how different a neighbouring pixel can be and still be filled; “Grow” expands the fill a few px to tuck under anti-aliased outlines (no 1px halo). Two modes ride the same tap: Tone (a screentone, see Manga) and Wash. Method in the options row picks Bucket (all of this), Lasso Fill or Lasso Erase (below).' },
               { k: 'Fill → Lasso Fill', v: 'Set Method to Lasso Fill in the Fill options row (or search “Lasso Fill” in the command palette), then draw a freehand shape on the canvas: when you lift the pen, the inside fills with the current colour. One undo for the whole shape. It is the quickest way to lay in flats and block-in shapes. Opacity sets how strongly it fills, and overlapping fills build up. Anti-alias smooths the edge; untick it for a hard pixel edge (flats you will bucket into later, pixel art). The shape stays inside an active selection, alpha lock keeps the layer’s silhouette (it recolours what is there), and a shape that crosses itself fills its pockets. To cancel before lifting: Esc on a keyboard; on a tablet drawing with a finger, put a second finger down. With an Apple Pencil or stylus a finger does not cancel (palm rejection keeps a resting palm from spoiling the shape), so lift and two-finger tap to undo. Mirror and mandala symmetry copy the shape. Works on paint layers, not on vector or text layers. Tolerance, Close gaps, Tone and Wash belong to Bucket and are hidden for the lasso methods.' },
@@ -725,7 +725,12 @@ const Docs: Component = () => {
               Reopen the Library, type a name in the box at the top, and click <strong>Save current</strong>{' '}
               — it captures every setting as a new brush under <strong>My brushes</strong>{' '}
               (built-ins can’t be overwritten). Custom brushes persist in your
-              browser and can be deleted from the library.
+              browser. To remove one, open the <strong>⋯</strong> menu on its
+              tile (point at the tile, or right-click it; on a tablet the
+              button is always there) and pick <strong>Delete</strong>. It
+              asks first, because a deleted brush cannot be brought back; it
+              also leaves every group it was in. Drawings made with it do not
+              change. Built-in brushes have no Delete.
             </li>
             <li>
               <strong>Capture a tip</strong> from what you drew (define a custom
@@ -746,9 +751,12 @@ const Docs: Component = () => {
               brush-import spec).
             </li>
             <li>
-              <strong>Share your brushes</strong> — every custom brush has a
-              download button (and the library has an <em>Export</em> button
-              for the current brush) that saves a{' '}
+              <strong>Share your brushes</strong> — every saved or imported
+              brush has <strong>Export</strong> in its <strong>⋯</strong> menu,
+              beside <em>Add to Favourites</em> and <em>New group with this
+              brush</em>, also when the brush sits inside a group (and the
+              library has an <em>Export</em> button for the current brush).
+              Either saves a{' '}
               <strong>.happybrush</strong> file: an open, documented format
               (a plain zip with the settings as JSON plus the tip/grain as
               PNGs — inspectable with any unzip tool). Import them back on
@@ -778,6 +786,18 @@ const Docs: Component = () => {
             your hard press as full, for every brush. To draw with it as a
             real dip pen that runs dry and needs dipping, turn on Dip ink
             (below).
+            The <strong>Brush Pen</strong>, also in Ink, is a pocket brush
+            pen: a soft pointed tip full of black ink. The ink stays black at
+            every pressure, and one stroke runs from a hairline (about 2 px)
+            under a light hand to a wedge (28 px) under a full press, so a
+            line can swell and thin as you draw it. A tap leaves a dot, small
+            for a light tap and larger for a firm one, and a quick flick keeps
+            its ink, so it suits stippling, hatching and leaves. Lean the pen
+            well over and the tip lies down into a stroke about twice as
+            broad. Fast strokes thin a little. It has no Taper: its points
+            come from lifting your hand. (The <strong>Sumi-e Brush</strong> is
+            the ink wash: it pales under a light hand. The Brush Pen does
+            not.) With a mouse, draw slowly for a thicker line.
             In <strong>Paint</strong>, <strong>Lost &amp; Found Edge</strong>{' '}
             paints a crisp edge with a soft shadow fading off one side in a
             single stroke — the “lost and found” edge of portrait painting: a
@@ -1142,7 +1162,7 @@ const Docs: Component = () => {
               <strong>Which brushes:</strong> every brush in the Ink category
               (Ink, Studio Pen, Fineliner, Dynamic Liner, Gel Pen, Lettering
               Pen, Sumi-e
-              Brush, Dry Ink, Crowquill, Comic Inker, Chisel Inker) and the
+              Brush, Brush Pen, Dry Ink, Crowquill, Comic Inker, Chisel Inker) and the
               manga dip pens (G-pen, Maru Pen, Kabura Pen, School Pen). Other
               brushes never run out, even with the mode on.
             </li>
@@ -1324,6 +1344,30 @@ const Docs: Component = () => {
             The brush editor has a lot of controls, so there's a{' '}
             <strong>search box</strong> at the top — type “grain”, “tilt”,
             “velocity”… to filter the panel down to the matching sections.
+          </p>
+          <p>
+            <strong>Fold the sections you are not using.</strong> Each heading
+            in Brush settings (General, Stroke, Shape, Pressure curves,
+            Jitter, Wet, Grain, Dual brush) is a button: click or tap it and
+            that section closes to its heading, and again to open it. The
+            sections fold one by one, so you can keep, say, only General and
+            Jitter open and reach both without scrolling; with all of them
+            folded the whole list fits in the panel. The folds are remembered
+            on this device, for every brush. A search opens any folded section
+            that matches, and the folds come back when you clear the search
+            box.
+          </p>
+          <p>
+            <strong>The panel follows its width.</strong> Drag a floating
+            Brush settings panel as narrow as 240 px and every slider keeps
+            its number beside it; the slider itself gets shorter. The Tip,
+            Grain and Dual brush pickers show as many columns as fit: two at
+            the narrowest, three at the usual width, more in a wide panel. A
+            texture you imported keeps its file name, and a long one wraps
+            inside its cell, so names that differ only at the end (“tile01”,
+            “tile02”) stay readable. Textures from a Photoshop brush file now
+            take their plain name (“Bubbles”) when imported; one imported
+            before this version keeps the name it got.
           </p>
 
           <h3>Lettering speech bubbles by hand</h3>

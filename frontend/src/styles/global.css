@@ -2412,6 +2412,12 @@ select.toolbar__fill-select {
   border-radius: 8px;
   background: var(--bg);
 }
+/* Search settings hides the sections that do not match with `hidden`. The
+   `display: flex` above beat the attribute, so they all stayed in view
+   (found in round 53; the search only ever set the attribute). */
+.brush-section[hidden] {
+  display: none;
+}
 .brush-section__title {
   margin: 0;
   font-size: 0.7rem;
@@ -2419,6 +2425,50 @@ select.toolbar__fill-select {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--fg-muted);
+}
+/* The heading folds its section (artist feedback round 53). The button fills
+   the section's top strip, so the whole strip is the target, not the word. */
+.brush-section__fold {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: calc(100% + 1.2rem);
+  margin: -0.55rem -0.6rem;
+  padding: 0.55rem 0.6rem;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brush-section__fold:hover {
+  color: var(--fg);
+}
+.brush-section__fold:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.brush-section__chevron {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+.brush-section.is-folded .brush-section__chevron {
+  transform: rotate(-90deg);
+}
+.brush-section.is-folded > :not(.brush-section__title) {
+  display: none;
+}
+.brush-section.is-folded {
+  padding-bottom: 0.55rem;
+}
+@media (pointer: coarse) {
+  .brush-section__fold {
+    min-height: 44px;
+  }
 }
 
 /* Why a section's controls are inert right now (e.g. wet brushes bypass the
@@ -2447,6 +2497,10 @@ select.toolbar__fill-select {
   gap: 0.5rem;
   font-size: 0.75rem;
   color: var(--fg-muted);
+}
+.brush-panel__grain-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .brush-panel__icon--bare {
   width: 22px;
@@ -2580,12 +2634,16 @@ select.toolbar__fill-select {
   cursor: pointer;
 }
 
+/* `min-width: 0`: a range input will not go under ~129 px by itself, which
+   pushed the value out of a narrow panel (round 53). */
 .brush-panel__row input[type='range'] {
   flex: 1;
+  min-width: 0;
 }
 
 .brush-panel__select {
   flex: 1;
+  min-width: 0;
   background: var(--bg);
   color: var(--fg);
   border: 1px solid var(--border);
@@ -2631,11 +2689,17 @@ select.toolbar__fill-select {
 
 .brush-panel__tips {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* As many columns as fit: three in the usual panel, two at its narrowest,
+     more once it is dragged wider (round 53; it was a fixed three). */
+  grid-template-columns: repeat(auto-fill, minmax(4.6rem, 1fr));
   gap: 0.3rem;
 }
 
 .brush-panel__tip {
+  /* A cell never grows for its name: an imported texture keeps its file
+     name ("tile01medium022"), which wraps inside the cell instead. */
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 0.3rem 0.2rem;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -3009,6 +3073,22 @@ select.toolbar__fill-select {
 [data-lib-view='compact'] .brush-lib__thumb {
   height: 24px;
 }
+/* Compact names take up to three lines (round 53): one 64 px line showed
+   "Kyle's P…" for every brush of an imported set, so they could not be told
+   apart. A row is only as tall as its longest name. */
+[data-lib-view='compact'] .brush-lib__item-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+[data-lib-view='compact'][data-lib-stage='icons'] .brush-lib__item-name {
+  display: none;
+}
 /* Large, very narrow: one column, so a tile is never squeezed below a preview. */
 [data-lib-view='large'][data-lib-stage='icons'] .brush-lib__grid {
   grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
@@ -3047,11 +3127,6 @@ select.toolbar__fill-select {
   }
 }
 
-.brush-lib__custom {
-  position: relative;
-  display: flex;
-}
-
 /* ── Brush tiles + user groups (artist feedback round 15) ─────────────────── */
 .brush-lib__tile {
   position: relative;
@@ -3065,9 +3140,6 @@ select.toolbar__fill-select {
 .brush-lib__tile > .brush-lib__item {
   flex: 1;
   min-width: 0;
-}
-.brush-lib__custom > .brush-lib__tile {
-  flex: 1;
 }
 .brush-lib__tile.is-dragging {
   opacity: 0.4;
@@ -3113,10 +3185,18 @@ select.toolbar__fill-select {
 .brush-lib__tile-menu:focus-visible {
   opacity: 1;
 }
-/* No hover on touch: the button has to be there to be found. */
+/* No hover on touch: the button has to be there to be found. Child-scoped
+   like the rule above, or that rule's `opacity: 0` wins (it did from v0.180.0
+   to v0.276.2: the button was invisible on a tablet). */
 @media (hover: none) {
-  .brush-lib__tile-menu {
+  .brush-lib__tile > .brush-lib__tile-menu {
     opacity: 0.85;
+  }
+}
+@media (pointer: coarse) {
+  .brush-lib__tile > .brush-lib__tile-menu {
+    width: 28px;
+    height: 28px;
   }
 }
 
@@ -3239,29 +3319,6 @@ select.toolbar__fill-select {
 .brush-drag-ghost__hint {
   color: var(--fg-muted);
   font-size: 0.72rem;
-}
-
-.brush-lib__custom.is-active .brush-lib__item--custom {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.brush-lib__item--custom {
-  flex: 1;
-  border-radius: 6px 0 0 6px;
-}
-
-.brush-lib__del {
-  width: 2rem;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-left: none;
-  border-radius: 0 6px 6px 0;
-  color: var(--danger, #f06a6a);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .brush-lib__save {

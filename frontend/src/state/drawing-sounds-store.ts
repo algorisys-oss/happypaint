@@ -91,6 +91,7 @@ for (const p of BRUSH_PRESETS) {
 }
 FAMILY.delete('hard-round'); // a digital round, not a pencil
 FAMILY.delete('sumi-e'); // a soft brush, not a nib
+FAMILY.delete('brush-pen'); // a soft brush tip too: no nib to tick
 for (const id of ['manga-g-pen', 'manga-maru-pen', 'manga-kabura-pen', 'manga-school-pen', 'manga-millipen']) {
   if (BRUSH_PRESETS.some((p) => p.id === id)) FAMILY.set(id, 'ink');
 }

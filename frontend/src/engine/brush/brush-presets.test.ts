@@ -180,6 +180,61 @@ describe('lettering pen', () => {
   });
 });
 
+/**
+ * Brush Pen (user request 2027-01-01: a brush pen as comic and sketchbook
+ * artists use, "very dynamic"). A pocket brush pen is a soft pointed tip
+ * full of black ink: the ink never pales, one stroke runs from a hairline to a
+ * wedge, and a tap leaves a dot (the user: "in Procreate/Krita I can use any
+ * pen to draw the smallest dots").
+ */
+describe('brush pen', () => {
+  const bp = () => BRUSH_PRESETS.find((p) => p.id === 'brush-pen')!;
+  const sumi = () => BRUSH_PRESETS.find((p) => p.id === 'sumi-e')!;
+
+  test('is an Ink preset whose ink stays black: pressure and speed never thin the paint', () => {
+    expect(bp()).toBeDefined();
+    expect(bp().name).toBe('Brush Pen');
+    expect(bp().category).toBe('Ink');
+    expect(bp().flow).toBe(1);
+    expect(bp().opacity).toBe(1);
+    expect(bp().flowPressure).toBe(0);
+    expect(bp().speedFlow ?? 0).toBe(0);
+    expect(bp().dynamics?.flow).toBeUndefined();
+    expect(bp().paperResponse).toBe(0);
+    // A grain cuts holes into a single dab, so a tap would be speckled.
+    expect(bp().grain).toBeUndefined();
+    // Sumi-e is the ink wash: it pales under a light hand.
+    expect(sumi().flowPressure).toBeGreaterThan(0);
+  });
+
+  test('one stroke runs from a hairline to a wedge', () => {
+    const w = (p: number) => dabDiameterAt(bp(), p);
+    expect(w(1)).toBe(28);
+    expect(w(0.05)).toBeLessThan(2.6); // a hairline under a light hand …
+    expect(w(0)).toBeGreaterThanOrEqual(1.9); // … that a tap can still mark with
+    expect(w(0.3) / w(1)).toBeLessThan(0.15); // it opens late …
+    expect(w(0.6) / w(1)).toBeGreaterThan(0.3); // … and then fast
+    expect(w(0.6) / w(1)).toBeLessThan(0.5);
+    for (let p = 0.05; p < 1; p += 0.05) expect(w(p + 0.05)).toBeGreaterThan(w(p));
+    // Wider range than the other ink pens: the lightest mark under 10% of the widest.
+    expect(w(0.05) / w(1)).toBeLessThan(0.1);
+    expect(dabDiameterAt(sumi(), 0.05) / dabDiameterAt(sumi(), 1)).toBeGreaterThan(0.1);
+  });
+
+  test('dots and short flicks keep their ink: no fixed taper, no stabilizer, little smoothing', () => {
+    expect(bp().taper).toBeUndefined();
+    expect(bp().stabilizer).toBeUndefined();
+    expect(bp().smoothing).toBeLessThanOrEqual(0.2);
+  });
+
+  test('the tip lies down into a broad side stroke when the pen leans', () => {
+    expect(bp().tiltShade).toBeDefined();
+    expect(bp().tiltShade!.size).toBeGreaterThanOrEqual(2);
+    expect(bp().tiltShade!.flow).toBe(1); // broader, not paler
+    expect(bp().tiltShade!.from).toBeGreaterThanOrEqual(0.5); // a normal hold is 0.35–0.45
+  });
+});
+
 describe('crowquill nib', () => {
   const cq = () => BRUSH_PRESETS.find((p) => p.id === 'crowquill')!;
   const maru = () => BRUSH_PRESETS.find((p) => p.id === 'manga-maru-pen')!;

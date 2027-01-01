@@ -3,25 +3,22 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid
 import { Portal } from 'solid-js/web';
 import { pushEscape } from '../../utils/escape-stack';
 import Download from 'lucide-solid/icons/download';
-import Trash2 from 'lucide-solid/icons/trash-2';
 import Stamp from 'lucide-solid/icons/stamp';
 import Upload from 'lucide-solid/icons/upload';
 import Ellipsis from 'lucide-solid/icons/ellipsis';
 import { BRUSH_CATEGORIES, BRUSH_PRESETS } from '../../engine/brush/brush-presets';
 import { tipMaskToBase64 } from '../../engine/brush/brush-tips';
 import { imageToTipMask, TIP_SIZE } from '../../engine/brush/tip-mask';
-import { applyBrush, brushState, effectiveBrush, setPreset } from '../../state/brush-store';
+import { applyBrush, effectiveBrush, setPreset } from '../../state/brush-store';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
-import { encodeHappyBrush } from '../../storage/happybrush';
-import type { BrushSettings } from '../../engine/brush/brush-presets';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { floatZ } from '../../state/float-stack';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
-import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
+import { addCapturedBrush, addCustomBrush, customBrushes } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
 import { flashNotice, isCompact } from '../../state/ui-store';
 import { switchPanel } from '../../state/panel-toggle';
@@ -31,6 +28,7 @@ import { BrushDragGhost, BrushGroupMenu, BrushGroupsSection, BrushTile, resolveB
 import { recentBrushIds } from '../../state/brush-library-prefs';
 import { setBrushLibView, settingsState, type BrushLibView } from '../../state/settings-store';
 import { brushLibCurrentStage, brushLibStage, setBrushLibCurrentStage } from './brush-lib-stage';
+import { exportHappyBrush } from './export-brush';
 
 const BRUSH_LIB_VIEW_LABELS: [BrushLibView, string][] = [
   ['large', 'Large'],
@@ -64,7 +62,6 @@ function watchLibraryWidth(pin: HTMLElement): () => void {
     delete box.dataset.libStage;
   };
 }
-import { fallbackNote, saveRendered } from '../../storage/save-file';
 
 /**
  * BrushLibrary — modal listing built-in presets and the user's saved brushes,
@@ -165,22 +162,6 @@ export const libDrag = createFloatDrag(
     },
   },
 );
-/** Save `settings` as a `.happybrush` file (the open format), asking where. */
-const exportHappyBrush = async (name: string, settings: BrushSettings): Promise<void> => {
-  try {
-    const filename = `${name.replace(/[^\w\- ]+/g, '').trim() || 'brush'}.happybrush`;
-    const out = await saveRendered(
-      filename,
-      { description: 'HappyPaint brush', mime: 'application/octet-stream', ext: '.happybrush' },
-      () => encodeHappyBrush(name, settings),
-    );
-    const note = fallbackNote(out);
-    if (note) flashNotice(note, 6000);
-  } catch {
-    flashNotice('Could not export that brush');
-  }
-};
-
 /** Picking a brush dismisses the modal, but a docked/floating library stays
  *  open — it's a persistent picker (Krita-style). Compact always renders the
  *  modal, so it always dismisses there. */
@@ -625,37 +606,16 @@ export const BrushLibraryBody: Component = () => {
               <div class="brush-lib__grid">
                 <For each={customMatches()}>
                   {(b) => (
-                    <div class="brush-lib__custom" classList={{ 'is-active': brushState.presetId === b.id }}>
-                      <BrushTile
-                        id={b.id}
-                        name={b.name}
-                        settings={b}
-                        custom
-                        onPick={() => {
-                          applyBrush(b);
-                          closeAfterPick();
-                        }}
-                      />
-                      <button
-                        class="brush-lib__del brush-lib__export"
-                        aria-label={`Export ${b.name}`}
-                        data-tip="Export as .happybrush (open format)"
-                        onClick={() => {
-                          const { id: _i, name: _n, tip: _t, ...settings } = b;
-                          void exportHappyBrush(b.name, settings);
-                        }}
-                      >
-                        <Download size={14} />
-                      </button>
-                      <button
-                        class="brush-lib__del"
-                        aria-label={`Delete ${b.name}`}
-                        data-tip="Delete brush"
-                        onClick={() => removeCustomBrush(b.id)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                    <BrushTile
+                      id={b.id}
+                      name={b.name}
+                      settings={b}
+                      custom
+                      onPick={() => {
+                        applyBrush(b);
+                        closeAfterPick();
+                      }}
+                    />
                   )}
                 </For>
               </div>

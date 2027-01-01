@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.276.3](0.276.3.md) — Brushes panel and Brush settings (round 53): Export and Delete in the ⋯ menu, folding sections, narrow panels
+- [0.276.2](0.276.2.md) — Brush Pen: solid black, a hairline to a wedge, a dot on every tap
 - [0.276.1](0.276.1.md) — shape tools on moving shapes where they show; a group fades as one
 - [0.276.0](0.276.0.md) — motion on single vector shapes and groups; whole-shape copies
 - [0.275.2](0.275.2.md) — After a QuickShape, the next stroke paints

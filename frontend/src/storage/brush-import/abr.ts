@@ -539,14 +539,34 @@ function linkDescriptors(bytes: Uint8Array, start: number, out: AbrFile): boolea
 }
 
 /** Parse a Photoshop `.abr` file. Throws only on a wholly unreadable file. */
+/**
+ * The readable part of a Photoshop name. Adobe's own presets store a
+ * localisation key with the text after `=` ("$$$/Presets/Patterns/Bubbles=
+ * Bubbles"); shown as it is, every texture of a set read "$$$/Presets/Pat…"
+ * in the Grain picker (artist feedback round 53). Other names pass through.
+ */
+export function zstringText(name: string): string {
+  if (!name.startsWith('$$$/')) return name;
+  const eq = name.indexOf('=');
+  const text = eq >= 0 ? name.slice(eq + 1) : name.slice(name.lastIndexOf('/') + 1);
+  return text.trim() || name;
+}
+
+function plainNames(file: AbrFile): AbrFile {
+  for (const t of file.tips) if (t.name) t.name = zstringText(t.name);
+  for (const c of file.computed) if (c.name) c.name = zstringText(c.name);
+  for (const p of file.patterns) p.name = zstringText(p.name);
+  return file;
+}
+
 export async function parseAbr(bytes: Uint8Array): Promise<AbrFile> {
   if (bytes.length < 4) throw new Error('abr: file too small');
   const r = Reader.of(bytes);
   const version = r.i16();
-  if (version === 1 || version === 2) return parseV12(r, version);
+  if (version === 1 || version === 2) return plainNames(await parseV12(r, version));
   const subversion = r.i16();
   if (version >= 6 && version <= 10 && (subversion === 1 || subversion === 2)) {
-    return parseV6(r, subversion);
+    return plainNames(await parseV6(r, subversion));
   }
   throw new Error(`abr: unsupported version ${version}.${subversion}`);
 }

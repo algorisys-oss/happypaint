@@ -23,6 +23,29 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.276.3',
+    date: '2027-01-01',
+    title: 'Brushes panel and Brush settings',
+    items: [
+      'Saved and imported brushes show their preview and name in Compact view (before, their buttons hid both). A name takes up to three lines, so brushes whose names start alike can be told apart.',
+      'Export and Delete moved into a saved brush’s ⋯ menu, beside Add to Favourites. Delete asks first.',
+      'Brush settings: click or tap a heading (General, Stroke, Shape, Pressure curves, Jitter, Wet, Grain, Dual brush) to fold that section. The folds are remembered.',
+      'A narrow Brush settings panel keeps every slider and its number in view, and the Grain picker no longer runs off the edge with long texture names.',
+      'Tablet: the ⋯ button on a brush tile is visible now.',
+      'Search settings shows only the sections that match.',
+    ],
+  },
+  {
+    version: '0.276.2',
+    date: '2027-01-01',
+    title: 'Brush Pen',
+    items: [
+      'New Brush Pen in the Ink brushes: solid black ink that goes from a hairline to a broad wedge in one stroke, as a pocket brush pen does.',
+      'A tap leaves a dot, small or large with your pressure, and quick flicks keep their ink: good for stippling, hatching and leaves.',
+      'Lean the pen over to draw a broad stroke with the side of the tip.',
+    ],
+  },
+  {
     version: '0.276.1',
     date: '2027-01-01',
     title: 'Edit moving shapes where you see them',

@@ -35,6 +35,7 @@ import Scaling from 'lucide-solid/icons/scaling';
 import TypeIcon from 'lucide-solid/icons/type';
 import GripVertical from 'lucide-solid/icons/grip-vertical';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
+import { isSectionCollapsed, toggleSectionCollapsed } from '../../state/brush-library-prefs';
 import Maximize2 from 'lucide-solid/icons/maximize-2';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
@@ -631,6 +632,30 @@ const BrushTryView: Component = () => {
   );
 };
 
+/** Prefix of a Brush settings section's key in the folded-sections store
+ *  (the Brushes panel keeps its own folds there under other keys). */
+const SETTINGS_FOLD = 'settings:';
+
+/**
+ * A Brush settings section's heading: a button that folds the section
+ * (artist feedback round 53). `folded` is what shows now — a search opens
+ * every section — while a click flips the remembered fold.
+ */
+const FoldTitle: Component<{ id: string; label: string; folded: boolean; tip?: string }> = (props) => (
+  <h4 class="brush-section__title">
+    <button
+      type="button"
+      class="brush-section__fold"
+      aria-expanded={!props.folded}
+      data-tip={props.tip}
+      onClick={() => toggleSectionCollapsed(SETTINGS_FOLD + props.id)}
+    >
+      <ChevronDown size={14} class="brush-section__chevron" />
+      {props.label}
+    </button>
+  </h4>
+);
+
 /**
  * BrushControls — every per-parameter control of the brush editor (tip, dynamics
  * sliders, curve, grain). Shared between the compact toolbar popover and the
@@ -696,6 +721,10 @@ const BrushControls: Component = () => {
     });
     setNoResults(!!q && !any);
   });
+  // Each section folds by its heading (artist feedback round 53: the open
+  // list is ~3300 px tall). A search opens every section, so a fold never
+  // hides a match; the folds come back when the search is cleared.
+  const folded = (key: string): boolean => !query().trim() && isSectionCollapsed(SETTINGS_FOLD + key);
 
   return (
     <>
@@ -716,8 +745,8 @@ const BrushControls: Component = () => {
         style={{ width: '100%', 'box-sizing': 'border-box', margin: '4px 0 8px', padding: '6px 8px' }}
       />
       <div ref={rootEl} style={{ display: 'contents' }}>
-      <section class="brush-section">
-        <h4 class="brush-section__title">General</h4>
+      <section class="brush-section" classList={{ 'is-folded': folded('general') }}>
+        <FoldTitle id="general" label="General" folded={folded('general')} />
         <label class="brush-panel__row" data-tip={`Brush size ( [ smaller · ] larger ) — up to ${settingsState.maxBrushSize}px (Settings)`}>
           <span class="brush-panel__name">Size</span>
           <input
@@ -913,8 +942,8 @@ const BrushControls: Component = () => {
         </button>
       </section>
 
-      <section class="brush-section">
-        <h4 class="brush-section__title">Stroke</h4>
+      <section class="brush-section" classList={{ 'is-folded': folded('stroke') }}>
+        <FoldTitle id="stroke" label="Stroke" folded={folded('stroke')} />
         <label class="brush-panel__row" data-tip="Stamp spacing (fraction of size)">
           <span class="brush-panel__name">Spacing</span>
           <input
@@ -1049,8 +1078,8 @@ const BrushControls: Component = () => {
         </label>
       </section>
 
-      <section class="brush-section">
-        <h4 class="brush-section__title">Shape</h4>
+      <section class="brush-section" classList={{ 'is-folded': folded('shape') }}>
+        <FoldTitle id="shape" label="Shape" folded={folded('shape')} />
         <label class="brush-panel__row" data-tip="Edge hardness (auto tips)">
           <span class="brush-panel__name">Hardness</span>
           <input
@@ -1147,8 +1176,8 @@ const BrushControls: Component = () => {
         </label>
       </section>
 
-      <section class="brush-section">
-        <h4 class="brush-section__title">Pressure curves</h4>
+      <section class="brush-section" classList={{ 'is-folded': folded('pressure-curves') }}>
+        <FoldTitle id="pressure-curves" label="Pressure curves" folded={folded('pressure-curves')} />
         {/* Global Photoshop-style overrides: force pen pressure to drive
             size/opacity for ANY brush, regardless of its own dynamics. Big
             touch targets so they're easy to flip on a tablet. */}
@@ -1227,8 +1256,8 @@ const BrushControls: Component = () => {
         />
       </section>
 
-      <section class="brush-section">
-        <h4 class="brush-section__title">Jitter</h4>
+      <section class="brush-section" classList={{ 'is-folded': folded('jitter') }}>
+        <FoldTitle id="jitter" label="Jitter" folded={folded('jitter')} />
         <label class="brush-panel__row" data-tip="Scatter — random per-dab position offset (fraction of brush size)">
           <span class="brush-panel__name">Scatter</span>
           <input
@@ -1347,8 +1376,8 @@ const BrushControls: Component = () => {
         </label>
       </section>
 
-      <section class="brush-section">
-        <h4 class="brush-section__title">Wet</h4>
+      <section class="brush-section" classList={{ 'is-folded': folded('wet') }}>
+        <FoldTitle id="wet" label="Wet" folded={folded('wet')} />
         <label class="brush-panel__row" data-tip="Blender — the same brush, blending instead of painting: it keeps its own tip texture, takes its colour from the canvas, and softens the impasto it crosses instead of adding more. Pigment is how much of your colour still goes down (20% = a glaze); Oil is how much paint it drags. (Not the same as the brush Blend MODE above, which is compositing.)">
           <span class="brush-panel__name">Blender</span>
           <button
@@ -1423,8 +1452,8 @@ const BrushControls: Component = () => {
       </section>
 
       <Show when={brushState.fluidWater > 0}>
-        <section class="brush-section">
-          <h4 class="brush-section__title">Fluid (live watercolor)</h4>
+        <section class="brush-section" classList={{ 'is-folded': folded('fluid') }}>
+          <FoldTitle id="fluid" label="Fluid (live watercolor)" folded={folded('fluid')} />
           <label class="brush-panel__row" data-tip="Water — wetness per dab: bloom distance and drying time (min 5% so the brush stays fluid)">
             <span class="brush-panel__name">Water</span>
             <input
@@ -1462,8 +1491,8 @@ const BrushControls: Component = () => {
         </section>
       </Show>
 
-      <section class="brush-section" classList={{ 'brush-section--inert': wetBypass() }}>
-        <h4 class="brush-section__title">Grain</h4>
+      <section class="brush-section" classList={{ 'brush-section--inert': wetBypass(), 'is-folded': folded('grain') }}>
+        <FoldTitle id="grain" label="Grain" folded={folded('grain')} />
         <Show when={wetBypass()}>
           <p class="brush-section__note">
             Wet is above 0, so this brush paints through the wet mixer — it has no
@@ -1494,7 +1523,7 @@ const BrushControls: Component = () => {
               <button
                 class="brush-panel__tip"
                 classList={{ 'is-active': brushState.grainId === g.id }}
-                data-tip="Imported texture — manage in the list below"
+                data-tip={`${g.name} — imported texture (manage it in the list below)`}
                 onClick={() => setGrain(g.id)}
               >
                 {g.name}
@@ -1604,10 +1633,13 @@ const BrushControls: Component = () => {
         </label>
       </section>
 
-      <section class="brush-section" classList={{ 'brush-section--inert': wetBypass() }}>
-        <h4 class="brush-section__title" data-tip="A second tip multiplied into each dab (carves the stroke; rotates/scales with it)">
-          Dual brush
-        </h4>
+      <section class="brush-section" classList={{ 'brush-section--inert': wetBypass(), 'is-folded': folded('dual-brush') }}>
+        <FoldTitle
+          id="dual-brush"
+          label="Dual brush"
+          folded={folded('dual-brush')}
+          tip="A second tip multiplied into each dab (carves the stroke; rotates/scales with it)"
+        />
         <Show when={wetBypass()}>
           <p class="brush-section__note">
             No effect while Wet is above 0 — the wet mixer shapes its dab

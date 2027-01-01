@@ -965,6 +965,37 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     paperResponse: 0,
   },
   {
+    // Brush pen — the pocket brush pen of comic and sketchbook artists: a soft
+    // pointed tip full of black ink. Solid black at every pressure (no
+    // pressure→flow, which is what makes Sumi-e an ink wash); a hairline under
+    // a light hand and a wedge when pressed (slow start); the tip lies down
+    // into a broad side stroke when the pen leans. No fixed taper: the points
+    // come from the hand, so dots and short flicks keep their ink. The size
+    // floor is 7% (2 px): at 4% the lightest tap was a 1 px dab that
+    // anti-aliased away (darkest pixel 9 of 255), and a tap has to mark.
+    id: 'brush-pen',
+    name: 'Brush Pen',
+    category: 'Ink',
+    size: 28,
+    spacing: 0.04,
+    hardness: 0.96,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 1,
+    flowPressure: 0,
+    speedSize: 0.25,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0.6,
+    tiltShade: { from: 0.5, size: 2.5, flow: 1 },
+    pressureCurve: 1,
+    tipId: 'round',
+    paperResponse: 0,
+    dynamics: {
+      size: [{ sensor: 'pressure', interp: 'smooth', curve: [{ x: 0, y: 0.07 }, { x: 0.3, y: 0.12 }, { x: 0.6, y: 0.38 }, { x: 1, y: 1 }] }],
+    },
+  },
+  {
     // Krita e)_Marker_*: very tight spacing, flat even colour that does NOT
     // over-build within a stroke → wash mode + an opacity cap below 1.
     id: 'marker',

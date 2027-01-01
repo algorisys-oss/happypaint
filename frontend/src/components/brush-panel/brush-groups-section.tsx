@@ -7,6 +7,7 @@ import ArrowRight from 'lucide-solid/icons/arrow-right';
 import ArrowUp from 'lucide-solid/icons/arrow-up';
 import Check from 'lucide-solid/icons/check';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
+import Download from 'lucide-solid/icons/download';
 import FolderInput from 'lucide-solid/icons/folder-input';
 import FolderPlus from 'lucide-solid/icons/folder-plus';
 import MoreHorizontal from 'lucide-solid/icons/ellipsis';
@@ -34,6 +35,7 @@ import { brushLibCurrentStage } from './brush-lib-stage';
 import { settingsState } from '../../state/settings-store';
 import { pushEscape } from '../../utils/escape-stack';
 import { brushThumbnail } from './brush-thumbnail';
+import { deleteSavedBrush, exportSavedBrush } from './export-brush';
 import { cancelPenScroll, penScrolls } from '../../input/pen-scroll';
 
 /**
@@ -280,6 +282,8 @@ const TileMenuItems: Component<{ m: Extract<MenuState, { kind: 'tile' }> }> = (p
   const group = () => brushGroups().find((g) => g.id === props.m.groupId) ?? null;
   const index = () => group()?.brushIds.indexOf(props.m.brushId) ?? -1;
   const others = () => brushGroups().filter((g) => g.id !== props.m.groupId);
+  /** A brush the user saved or imported: it can be exported and deleted. */
+  const saved = () => customBrushes().find((b) => b.id === props.m.brushId) ?? null;
   return (
     <>
       <Show when={group()}>
@@ -339,6 +343,17 @@ const TileMenuItems: Component<{ m: Extract<MenuState, { kind: 'tile' }> }> = (p
         label="New group with this brush"
         onSelect={() => setRenaming(createBrushGroup('New group', [props.m.brushId]))}
       />
+      {/* Round 53: on the tile these two buttons left a saved brush no room
+          for its name; here they also reach it inside a group. */}
+      <Show when={saved()}>
+        {(b) => (
+          <>
+            <div class="layer-menu__sep" />
+            <Item icon={<Download size={14} />} label="Export" onSelect={() => void exportSavedBrush(b())} />
+            <Item icon={<Trash2 size={14} />} label="Delete" danger onSelect={() => void deleteSavedBrush(b())} />
+          </>
+        )}
+      </Show>
     </>
   );
 };
@@ -446,7 +461,7 @@ export const BrushTile: Component<{
     >
       <button
         class="brush-lib__item"
-        classList={{ 'is-active': brushState.presetId === props.id, 'brush-lib__item--custom': props.custom }}
+        classList={{ 'is-active': brushState.presetId === props.id }}
         aria-label={props.name}
         // Preview only (a narrow panel): the name is the tooltip (v0.258.4).
         data-tip={brushLibCurrentStage() === 'icons' || settingsState.brushLibView === 'compact' ? props.name : undefined}
@@ -471,7 +486,7 @@ export const BrushTile: Component<{
       <button
         class="brush-lib__tile-menu"
         aria-label={`${props.name} options`}
-        data-tip={props.groupId ? 'Move or remove' : 'Add to a group'}
+        data-tip={props.groupId ? 'Move or remove' : props.custom ? 'Group, export or delete' : 'Add to a group'}
         onClick={(e) =>
           openMenuFrom(e.currentTarget, { kind: 'tile', brushId: props.id, name: props.name, groupId: props.groupId ?? null })
         }

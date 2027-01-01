@@ -89,7 +89,7 @@ describe('drawing sounds setting', () => {
     expect(soundFamilyOf('manga-g-pen')).toBe('ink');
     expect(soundFamilyOf('marker')).toBe('marker');
     expect(soundFamilyOf('soft-airbrush')).toBe('airbrush');
-    for (const silent of ['hard-round', 'sumi-e', 'watercolor', 'oil-paint', 'screentone', 'flatting', 'glow']) {
+    for (const silent of ['hard-round', 'sumi-e', 'brush-pen', 'watercolor', 'oil-paint', 'screentone', 'flatting', 'glow']) {
       expect(soundFamilyOf(silent)).toBeNull();
     }
   });
