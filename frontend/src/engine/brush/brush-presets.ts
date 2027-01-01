@@ -236,8 +236,16 @@ export interface BrushSettings {
    * (default). Exit taper defers the stroke's tail until the pen lifts, so it's
    * best on small/medium brushes (inkers/liners) where dab spacing stays dense
    * enough that the shrinking tip doesn't bead.
+   *
+   * `fit` (v0.276.4): a stroke shorter than entry + exit shrinks both lengths
+   * to fit, so a flick is a small pointed mark instead of nothing
+   * (`taper-tail.ts` `taperFitScale`). Every stroke drawn now has it
+   * (`effectiveBrush`); the preset data does not, so a vector path saved
+   * before — which keeps its own brush copy, or is frozen to the preset —
+   * redraws as it was (CLAUDE.md: an update never changes how an existing
+   * drawing looks).
    */
-  taper?: { entry: number; exit: number };
+  taper?: { entry: number; exit: number; fit?: boolean };
   /**
    * Airbrush: keep depositing dabs over time while the stroke is held, even when
    * the pointer is stationary (`rate` = dabs/second). Absent or 0 = off

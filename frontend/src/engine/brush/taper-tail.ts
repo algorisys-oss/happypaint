@@ -21,6 +21,8 @@ export interface DeferredDab {
 export interface Taper {
   entry: number;
   exit: number;
+  /** Shrink both lengths to fit a stroke shorter than entry + exit (v0.276.4). */
+  fit?: boolean;
 }
 
 export interface Bounds {
@@ -33,14 +35,30 @@ export interface Bounds {
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 /**
+ * How much of its taper lengths a stroke of `total` px uses. 1 for a stroke as
+ * long as entry + exit or longer. With `fit`, a shorter stroke gets both
+ * lengths shrunk by the same share, so the ramp up meets the ramp down inside
+ * it and it reaches full width at one point: a flick is a small pointed mark.
+ * Without `fit` (strokes stored before v0.276.4) the lengths stay, and the two
+ * ramps multiplied thin a short stroke to nothing — 4-16 px flicks with G-pen
+ * or Comic Inker left no mark at all.
+ */
+export function taperFitScale(taper: Taper, total: number): number {
+  if (!taper.fit) return 1;
+  const need = Math.max(0, taper.entry) + Math.max(0, taper.exit);
+  return need > 0 && total < need ? total / need : 1;
+}
+
+/**
  * Radius factor for a deferred dab at `cumDist` when the stroke is `total` px
  * long: entry ramp × exit ramp. A degenerate stroke (a tap, no travel) has no
  * direction to taper along, so it is drawn full size — a dot still marks.
  */
 export function tailFactor(taper: Taper, cumDist: number, total: number): number {
   if (total <= 1) return 1;
-  const entry = taper.entry > 0 ? clamp01(cumDist / taper.entry) : 1;
-  const exit = taper.exit > 0 ? clamp01((total - cumDist) / taper.exit) : 1;
+  const k = taperFitScale(taper, total);
+  const entry = taper.entry > 0 ? clamp01(cumDist / (taper.entry * k)) : 1;
+  const exit = taper.exit > 0 ? clamp01((total - cumDist) / (taper.exit * k)) : 1;
   return entry * exit;
 }
 

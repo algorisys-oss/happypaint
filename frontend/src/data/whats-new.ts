@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.276.4',
+    date: '2027-01-01',
+    title: 'Small marks with the tapered pens',
+    items: [
+      'G-pen, Kabura Pen, School Pen, Maru Pen, Comic Inker, Crowquill, Chisel Inker and Studio Pen now leave a mark on a short flick. Before, a stroke of about 4 to 16 px left nothing at all.',
+      'A short stroke is a small pointed mark: the taper shrinks to fit it. Dots, hatching ticks, eyelashes and small letters work without turning Taper off.',
+      'Long strokes are unchanged, and so are vector lines you drew before.',
+      'This works with a pen, a finger and a mouse.',
+    ],
+  },
+  {
     version: '0.276.3',
     date: '2027-01-01',
     title: 'Brushes panel and Brush settings',

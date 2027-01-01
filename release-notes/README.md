@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.276.4](0.276.4.md) — Small marks with the tapered pens: a short flick is a small pointed mark, not nothing
 - [0.276.3](0.276.3.md) — Brushes panel and Brush settings (round 53): Export and Delete in the ⋯ menu, folding sections, narrow panels
 - [0.276.2](0.276.2.md) — Brush Pen: solid black, a hairline to a wedge, a dot on every tap
 - [0.276.1](0.276.1.md) — shape tools on moving shapes where they show; a group fades as one

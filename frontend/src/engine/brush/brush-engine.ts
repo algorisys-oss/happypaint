@@ -9,7 +9,7 @@ import { pigmentBody } from './paint-medium';
 import { applyTipRoundness, ellipseChordFactor, tipAngleRadOf, tipRoundnessOf } from './tip-form';
 import type { SurfaceDraw } from './stamp-renderer';
 import { FLOATS_PER_INSTANCE, StampRenderer } from './stamp-renderer';
-import { buildTail, tailFactor, type Bounds, type DeferredDab } from './taper-tail';
+import { buildTail, tailFactor, type Bounds, type DeferredDab, type Taper } from './taper-tail';
 import type { Rgb } from '../color/color';
 import { hsvToRgb01, rgb01ToHsv } from '../color/color';
 import type { Smoother } from '../stroke/smoothing';
@@ -132,6 +132,10 @@ export class BrushEngine {
   /** Stroke-end taper lengths (doc px); 0 = off. */
   private taperEntry = 0;
   private taperExit = 0;
+  /** Shrink the taper to fit a short stroke (`taper.fit`, v0.276.4). Needs an
+   *  exit taper: only then are the stroke's dabs held back until its length is
+   *  known. */
+  private taperFit = false;
   /** The tip's static Roundness (1 = round) and Angle (radians); see tip-form. */
   private tipRoundness = 1;
   private tipAngle = 0;
@@ -244,6 +248,7 @@ export class BrushEngine {
     this.speedSmooth = 0;
     this.taperEntry = Math.max(0, brush.taper?.entry ?? 0);
     this.taperExit = Math.max(0, brush.taper?.exit ?? 0);
+    this.taperFit = brush.taper?.fit === true && this.taperExit > 0;
     this.tipRoundness = tipRoundnessOf(brush);
     this.tipAngle = tipAngleRadOf(brush);
     this.pending = [];
@@ -695,6 +700,9 @@ export class BrushEngine {
    * Called after every `add()` while exit taper is on.
    */
   private flushBody(): void {
+    // Fit: until the stroke is as long as entry + exit nothing is final — if it
+    // ends here, both ramps shrink and every dab so far changes size.
+    if (this.taperFit && this.cumDist < this.taperEntry + this.taperExit) return;
     const threshold = this.cumDist - this.taperExit;
     let n = 0;
     while (n < this.pending.length && this.pending[n].cumDist <= threshold) n++;
@@ -712,8 +720,8 @@ export class BrushEngine {
     this.pending = [];
   }
 
-  private taperOf(): { entry: number; exit: number } {
-    return { entry: this.taperEntry, exit: this.taperExit };
+  private taperOf(): Taper {
+    return { entry: this.taperEntry, exit: this.taperExit, fit: this.taperFit };
   }
 
   /** True while a stroke with exit taper is in progress (its tail is deferred). */

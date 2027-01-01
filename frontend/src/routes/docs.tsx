@@ -1145,8 +1145,14 @@ const Docs: Component = () => {
           <h3>Taper</h3>
           <PropTable
             rows={[
-              { k: 'Taper In', v: 'Thins the first N px so the stroke starts from a point — the clean entry of an inking pen.' },
-              { k: 'Taper Out', v: 'Thins the last N px so the stroke ends in a point.' },
+              { k: 'Taper In', v: 'Thins the first N px so the stroke starts from a point — the clean entry of an inking pen. 0 to 300 px, in picture pixels (it does not change with the brush size or the zoom).' },
+              { k: 'Taper Out', v: 'Thins the last N px so the stroke ends in a point. 0 to 300 px.' },
+              { k: 'Short strokes', v: 'A stroke shorter than Taper In + Taper Out gets both shrunk to fit it, in the same proportion, so it is a small pointed mark that reaches the full width at one point. Example: G-pen has 18 in and 34 out (52 px); a 13 px flick is drawn with 4.5 px in and 8.5 px out. Before v0.276.4 the two tapers were applied whole, and a flick of about 4 to 16 px left no mark at all.' },
+              { k: 'Dots', v: 'A tap that does not move is a full dot at the pressure of the tap. A tap that slides a few pixels is a short pointed mark.' },
+              { k: 'Which pens have Taper', v: 'G-pen (18 / 34), Kabura Pen (10 / 16), School Pen (8 / 12), Maru Pen (6 / 10), Comic Inker (16 / 26), Crowquill (5 / 22), Chisel Inker (12 / 20) and Studio Pen (10 / 12). Any brush gets it when you raise the sliders.' },
+              { k: 'Pen, finger and mouse', v: 'The same on all three. A finger or a mouse has no pressure, so the taper is what gives their strokes a point.' },
+              { k: 'Limits', v: 'Taper In alone (Taper Out at 0) is not shrunk: a short stroke starts thin and ends where it has got to. A closed shape or closed Pen path has no ends, so it is drawn without Taper.' },
+              { k: 'Vector lines drawn before', v: 'A Brush line on a vector layer keeps the brush it was drawn with, so lines drawn before v0.276.4 keep the old taper and look as they did. There is no switch for an old line: draw it again to get the new taper.' },
             ]}
           />
 
@@ -1394,10 +1400,12 @@ const Docs: Component = () => {
               size to about 6 px.
             </li>
             <li>
-              <strong>Turn Taper off first:</strong> Comic Inker, Chisel Inker,
-              Crowquill, G-pen, Maru Pen, Kabura Pen and School Pen draw every
-              stroke to a point, so short strokes nearly vanish. Set both Taper
-              sliders to 0 to letter with them.
+              <strong>Turn Taper off for even letters:</strong> Comic Inker,
+              Chisel Inker, Crowquill, G-pen, Maru Pen, Kabura Pen and School
+              Pen draw every stroke to a point. Since v0.276.4 a short stroke
+              is a small pointed mark (before, it nearly vanished), which suits
+              a brush-lettering look. For strokes of an even width, set both
+              Taper sliders to 0.
             </li>
             <li>
               <strong>Turn the Stabilizer off first:</strong> Millipen and

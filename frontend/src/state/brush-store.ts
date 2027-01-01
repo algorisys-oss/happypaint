@@ -1055,7 +1055,9 @@ export function effectiveBrush(): BrushSettings {
     opaqueLinearize: state.opaqueLinearize,
     taper:
       state.taperEntry > 0 || state.taperExit > 0
-        ? { entry: state.taperEntry, exit: state.taperExit }
+        ? // `fit`: a stroke drawn now shrinks its taper to fit when it is short
+          // (v0.276.4). Vector paths saved before keep a brush copy without it.
+          { entry: state.taperEntry, exit: state.taperExit, fit: true }
         : undefined,
     blendMode: state.blendMode,
     dynamics,
