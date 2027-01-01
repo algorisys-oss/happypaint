@@ -440,6 +440,29 @@ export function maskSurface(layer: object): LayerSurface | null {
 }
 
 /**
+ * Give `view`, an object made from `source` (`Object.create`), a picture of its
+ * own; its mask stays the source's. `dispose` frees that picture only.
+ */
+export function attachOwnPicture(
+  gl: WebGL2RenderingContext,
+  view: object,
+  source: object,
+  texture: WebGLTexture,
+  framebuffer: WebGLFramebuffer,
+): { dispose(): void } {
+  attachSurfaces(gl, view, texture, framebuffer);
+  const own = surfaces.get(view)!;
+  const mask = surfaces.get(source)?.mask;
+  if (mask) {
+    own.mask = mask;
+    for (const [name, part] of [['maskTexture', 'texture'], ['maskFramebuffer', 'framebuffer']] as const) {
+      Object.defineProperty(view, name, { get: () => mask[part], enumerable: false, configurable: true });
+    }
+  }
+  return { dispose: () => own.color.destroy() };
+}
+
+/**
  * Put `texture`, `framebuffer`, `maskTexture` and `maskFramebuffer` on a new
  * layer object as accessors over its two surfaces. Not enumerable, so spreading
  * or serializing a layer never densifies it.
@@ -461,7 +484,7 @@ export function attachSurfaces(
     get: () => surface[part],
     set: (v) => { surface[part] = v; },
     enumerable: false,
-    configurable: false,
+    configurable: true,
   });
   Object.defineProperties(layer, {
     texture: accessor(s.color, 'texture'),

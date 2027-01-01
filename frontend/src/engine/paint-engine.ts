@@ -1,6 +1,7 @@
 import { primeFloatReads, readFloat, readsHalf, widenHalf } from './renderer/float-read';
-import { cloneMotion, sanitizeMotion, type AnimMotion, type MotionAt, type MotionEdit } from './anim/motion';
+import { cloneMotion, reframeMotion, sanitizeMotion, type AnimMotion, type MotionAt, type MotionEdit } from './anim/motion';
 import { beforeMotion, motionChain } from './anim/motion-tree';
+import { carryGroupPivots, movedAbout, poseShapes, sanitizeShapeMotions, shapeMotionOf, shapeMotions, splitShapeId, withShapeMotion, type PoseCache } from './anim/shape-pose';
 import { nextNumberedName } from './layer-names';
 import { closeGapsRegion } from './fill/close-gaps';
 import { acquireBuffer, disposeGpuPool, releaseBuffer, resetGpuPool } from './renderer/gpu-pool';
@@ -68,7 +69,7 @@ import { LazyTarget } from './renderer/lazy-target';
 import { copyRegion, freeCopy, type RegionCopy } from './history/async-readback';
 import { fenceReads, fencePassed, fetchReadNow, freeRead, issueRead, readBytes, waitForCalmGpu, type PendingRead } from './renderer/pixel-pack';
 import { createDeferredSnapshot, type DeferredSnapshot } from './history/deferred-snapshot';
-import { atlasFor, colorSurface, hasMask, maskSurface, resetAtlas, sparseLayers, type LayerSurface, type PendingPack } from './layer-surface';
+import { atlasFor, attachOwnPicture, colorSurface, hasMask, maskSurface, resetAtlas, sparseLayers, type LayerSurface, type PendingPack } from './layer-surface';
 import { debugHooks } from './debug-hooks';
 import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
 import { customGrainData, getGrain, grainTile, isBuiltinGrain, paperLook } from './brush/brush-grain';
@@ -213,7 +214,7 @@ const PANEL_BORDER_LAYER = 'Panel borders';
 const PANEL_BORDER_CHILD = 'Border';
 import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type Affine } from './stroke/bezier-path';
 import { jumpedShapes } from './vector/connector-jumps';
-import { clipLookup, drawVectorSpecs, traceSubpaths, isPlainStroke, isVectorSpec, mergeDamage, vectorSpecBounds, type ClipLookup, type VectorContext } from './vector/vector-paths';
+import { clipLookup, drawFadedSpecs, drawVectorSpecs, fadeRuns, traceSubpaths, isPlainStroke, isVectorSpec, mergeDamage, vectorSpecBounds, type ClipLookup, type FadeLookup, type VectorContext } from './vector/vector-paths';
 import { gradientSampler } from './vector/gradient';
 import { fieldImage, hasField } from './vector/color-field';
 import { hasPattern, sanitizePatternList, type PatternDef } from './vector/pattern-fill';
@@ -588,6 +589,9 @@ export interface LayerMeta {
   /** Present & non-empty ⇒ a vector path (object) layer; the editable paths. */
   paths?: PathSpec[];
   vectorTree?: VectorNode[];
+  /** The keyframed motion of its shapes and groups of shapes, by id (A1
+   *  slice 7); absent when none moves. A copy, as `animMotion` is. */
+  shapeMotion?: Record<string, AnimMotion>;
   /** Present ⇒ a non-destructive adjustment layer of this kind. */
   adjustmentKind?: AdjustmentKind;
   /** The adjustment layer's current parameters (re-editable). */
@@ -1133,6 +1137,7 @@ export class PaintEngine {
       e.preventDefault(); // signal that we will restore
       this.contextLost = true;
       this.pendingPacks.clear(); // their GL objects went with the context
+      this.posedLayers.clear();
       this.activeStroke = null;
       this.brushEngine?.end(); // absent when the loss came during construction
       // Wet paint dies with the GPU context — the suspended pigment is gone.
@@ -3631,7 +3636,7 @@ export class PaintEngine {
   loadMixerPatch(point: { x: number; y: number }, size: number, swatch = 32): Uint8ClampedArray | null {
     if (this.contextLost || this.activeStroke || this.smudgeState) return null;
     const radius = Math.max(1, size / 2);
-    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, true);
+    this.withPosedShapes(() => this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, true));
     const read = this.smudgeRenderer.loadPatch(
       this.scratchFramebuffer, this.doc.width, this.doc.height, point.x, point.y, radius);
     if (patchCoverage(read.pixels, read.float) < 0.001) return null;
@@ -5147,6 +5152,7 @@ export class PaintEngine {
       missingFont: isGroup(n) ? undefined : this.missingFontIn(n) ?? undefined,
       paths: isGroup(n) ? undefined : n.paths,
       vectorTree: isGroup(n) ? undefined : n.vectorTree,
+      shapeMotion: isGroup(n) || !n.paths ? undefined : shapeMotions(n.paths, n.vectorTree),
       adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
       adjustmentParams: isGroup(n) ? undefined : n.adjustmentParams,
       filters: isGroup(n) ? undefined : n.filters,
@@ -5889,7 +5895,7 @@ export class PaintEngine {
       'Merged',
       (layer) => {
         newId = layer.id;
-        this.compositor.compositeDocument(this.doc, layer.framebuffer);
+        this.withPosedShapes(() => this.compositor.compositeDocument(this.doc, layer.framebuffer));
       },
       id,
     );
@@ -5906,7 +5912,7 @@ export class PaintEngine {
   flattenImage(id?: string): string | null {
     if (this.contextLost || this.activeStroke || this.doc.layers.length === 0) return null;
     const merged = createLayer(this.gl, this.doc.width, this.doc.height, 'Flattened', undefined, id);
-    this.compositor.compositeDocument(this.doc, merged.framebuffer);
+    this.withPosedShapes(() => this.compositor.compositeDocument(this.doc, merged.framebuffer));
     const before = this.captureStructure(); // refs to the prior tree (textures kept alive)
     const mergedPixels = this.readLayerRegion(merged, this.fullRect());
     this.doc.layers = [merged];
@@ -6327,8 +6333,22 @@ export class PaintEngine {
     const masks = new Map<string, ClipMask>();
     // Line jumps (v0.255.0): a connector that jumps draws as its jumped copy.
     const jumped = jumpedShapes(layer.paths ?? []);
-    try {
-      for (const own of layer.paths ?? []) {
+    const fades = this.groupFades.get(layer);
+    const paint = (list: readonly PathSpec[], onto: Layer, depth: number): void => {
+      if (fades) {
+        const runs = fadeRuns(list, fades, depth);
+        if (runs.some((r) => r.fade)) {
+          for (const r of runs) {
+            if (!r.fade) paintShapes(r.specs, onto);
+            else if (r.fade.opacity > 0) this.paintFaded(layer, onto, r.fade.opacity, (own) => paint(r.specs, own, depth + 1));
+          }
+          return;
+        }
+      }
+      paintShapes(list, onto);
+    };
+    const paintShapes = (list: readonly PathSpec[], onto: Layer): void => {
+      for (const own of list) {
         if (clips?.skips(own)) continue;
         const chain = clips?.clipsOf(own);
         const spec = jumped.get(own) ?? own;
@@ -6338,12 +6358,33 @@ export class PaintEngine {
           mask = masks.get(key) ?? this.clipMask(chain);
           if (mask) masks.set(key, mask);
         }
-        this.rasterizePathSpec(layer, spec, mask);
+        this.rasterizePathSpec(onto, spec, mask);
       }
+    };
+    try {
+      paint(layer.paths ?? [], layer, 0);
     } finally {
       for (const m of masks.values()) if (m.texture) this.gl.deleteTexture(m.texture);
     }
     layer.displayScale = undefined; // content changed → regenerate any crisp display texture
+  }
+
+  /** Draw with `fn` on an empty picture, then put that on `onto` at `opacity`. */
+  private paintFaded(layer: Layer, onto: Layer, opacity: number, fn: (own: Layer) => void): void {
+    const gl = this.gl;
+    const texture = createTexture(gl, this.doc.width, this.doc.height);
+    const own = Object.create(layer) as Layer;
+    const picture = attachOwnPicture(gl, own, layer, texture, createFramebuffer(gl, texture));
+    try {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, own.framebuffer);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      fn(own);
+      this.compositor.drawTextureOnto(onto.framebuffer, own.texture, this.doc, Math.min(1, opacity), 'normal', 0, 0, false);
+    } finally {
+      picture.dispose();
+    }
   }
 
   /** A clip chain's coverage over the document (the paths intersected), as
@@ -6663,6 +6704,7 @@ export class PaintEngine {
     // Connectors follow their shapes, or let go when moved on their own, in
     // the same undo step (v0.254.0).
     if (layer.paths) layer.paths = settleConnectors(before.paths, layer.paths);
+    if (layer.paths) layer.vectorTree = carryGroupPivots(layer.vectorTree, before.paths, layer.paths);
     this.renderPathLayer(layer);
     this.pushPathLayerEntry(layer, before, this.pathState(layer));
     this.layersChanged();
@@ -7834,6 +7876,9 @@ export class PaintEngine {
       }
     }
     layer.paths = next;
+    // A whole group on the move takes the point it turns about along.
+    const s = this.pathEditState;
+    if (s?.layerId === id) layer.vectorTree = carryGroupPivots(s.beforeTree, s.beforePaths, next) ?? layer.vectorTree;
     this.renderPathLayerDamage(layer, mergeDamage(pieces));
   }
 
@@ -7912,7 +7957,24 @@ export class PaintEngine {
     // Jumps from the whole layer: a crossing outside the rect still bends a
     // connector inside it.
     const jumped = jumpedShapes(paths);
-    this.renderObjectRect(layer, rect, (ctx) => drawVectorSpecs(ctx as unknown as VectorContext, hit, 'all', clips, jumped));
+    this.renderObjectRect(layer, rect, (ctx) => this.drawShapes(ctx, layer, hit, clips, jumped));
+  }
+
+  /** Groups that fade now, by the posed view of their layer (motion). */
+  private readonly groupFades = new WeakMap<object, FadeLookup>();
+
+  /** Shapes of `layer` on a 2D canvas, its fading groups each as one picture. */
+  private drawShapes(
+    ctx: CanvasRenderingContext2D,
+    layer: Layer,
+    specs: readonly PathSpec[],
+    clips: ClipLookup | null | undefined,
+    jumped?: ReadonlyMap<PathSpec, PathSpec>,
+  ): void {
+    const fades = this.groupFades.get(layer);
+    const c = ctx as unknown as VectorContext;
+    if (fades) drawFadedSpecs(c, specs, clips, jumped ?? jumpedShapes(specs), fades);
+    else drawVectorSpecs(c, specs, 'all', clips, jumped);
   }
 
   /**
@@ -8027,6 +8089,7 @@ export class PaintEngine {
       layer.paths = settled;
       this.renderPathLayer(layer);
     }
+    // (The pivots of groups moved whole came along in the previews.)
     const afterPaths = clonePaths(layer.paths!);
     // Several objects at once (the Select Shape tool's move / restyle): each is
     // recorded, so a replay changes all of them.
@@ -8048,6 +8111,7 @@ export class PaintEngine {
     const layer = this.paintLayerById(id);
     if (!layer || !isPathLayer(layer)) return;
     layer.paths = s.beforePaths;
+    layer.vectorTree = s.beforeTree;
     this.renderPathLayer(layer);
     this.contentChanged();
   }
@@ -8461,7 +8525,7 @@ export class PaintEngine {
         if (s.keepsOverflow) this.reframeLayerOverflow(s.layer, s.color, s.overflow, ow, oh, tw, th, offX, offY);
         if (s.mask) this.placeLayerPixels(s.layer, true, s.mask, ow, oh, tw, th, offX, offY);
         if (hasObjectSpecs(s.specs)) {
-          setObjectSpecs(s.layer, translateObjectSpecs(s.specs, tdx, tdy));
+          setObjectSpecs(s.layer, translateObjectSpecs(s.specs, tdx, tdy, { width: ow, height: oh }));
           s.layer.displayScale = undefined; // re-rasterize the supersampled text view
         }
         // The vector mask reframes with the pixels (a fresh copy each time:
@@ -8484,12 +8548,14 @@ export class PaintEngine {
     const boardsBefore = this.artboards;
     const boardsAfter = shiftArtboards(boardsBefore, dx, dy);
     const host = this.options.onReframe?.(1, 1, dx, dy) || null;
+    const motions = this.reframedMotions(1, 1, dx, dy);
     const forward = () => {
       apply(nw, nh, dx, dy, dx, dy, extend);
       this.savedSelections = savedAfter;
       this.savedSelectionsChanged();
       this.artboards = boardsAfter;
       this.artboardsChanged();
+      motions.forward();
       host?.forward();
     };
     const backward = () => {
@@ -8498,6 +8564,7 @@ export class PaintEngine {
       this.savedSelectionsChanged();
       this.artboards = boardsBefore;
       this.artboardsChanged();
+      motions.backward();
       host?.backward();
     };
 
@@ -8677,6 +8744,7 @@ export class PaintEngine {
     const boardsBefore = this.artboards;
     const boardsAfter = scaleArtboards(boardsBefore, nw / ow, nh / oh);
     const host = this.options.onReframe?.(nw / ow, nh / oh, 0, 0) || null;
+    const motions = this.reframedMotions(sx, sy, 0, 0);
     const finish = (tw: number, th: number) => {
       this.doc.width = tw;
       this.doc.height = th;
@@ -8686,8 +8754,13 @@ export class PaintEngine {
       this.savedSelectionsChanged();
       this.artboards = tw === nw && th === nh ? boardsAfter : boardsBefore;
       this.artboardsChanged();
-      if (tw === nw && th === nh) host?.forward();
-      else host?.backward();
+      if (tw === nw && th === nh) {
+        motions.forward();
+        host?.forward();
+      } else {
+        motions.backward();
+        host?.backward();
+      }
     };
 
     const forward = () => {
@@ -8698,7 +8771,7 @@ export class PaintEngine {
         this.resampleLayerPixels(s.layer, false, s.color, ow, oh, nw, nh);
         if (s.mask) this.resampleLayerPixels(s.layer, true, s.mask, ow, oh, nw, nh);
         if (hasObjectSpecs(s.specs)) {
-          setObjectSpecs(s.layer, scaleObjectSpecs(s.specs, sx, sy));
+          setObjectSpecs(s.layer, scaleObjectSpecs(s.specs, sx, sy, { width: ow, height: oh }));
           s.layer.displayScale = undefined;
         }
         if (s.vectorMask) s.layer.vectorMask = transformVectorMask(s.vectorMask, [sx, 0, 0, sy, 0, 0]);
@@ -8739,6 +8812,24 @@ export class PaintEngine {
       },
     }, 'Image size');
     this.afterResize(nw, nh);
+  }
+
+  /** The keyframed motion of every layer and group, before and after the
+   *  canvas is cropped or the image sized (a shape's goes with its specs). */
+  private reframedMotions(sx: number, sy: number, dx: number, dy: number): { forward(): void; backward(): void } {
+    const doc = { width: this.doc.width, height: this.doc.height };
+    const moved: { node: LayerNode; before: AnimMotion; after: AnimMotion | undefined }[] = [];
+    const walk = (nodes: readonly LayerNode[]) => {
+      for (const node of nodes) {
+        if (node.animMotion) moved.push({ node, before: node.animMotion, after: reframeMotion(node.animMotion, sx, sy, dx, dy, doc) });
+        if (isGroup(node)) walk(node.children);
+      }
+    };
+    walk(this.doc.layers);
+    return {
+      forward: () => moved.forEach((m) => { m.node.animMotion = cloneMotion(m.after); }),
+      backward: () => moved.forEach((m) => { m.node.animMotion = cloneMotion(m.before); }),
+    };
   }
 
   /** Resample one layer texture (or its mask) into a new (tw,th) texture by
@@ -10302,7 +10393,7 @@ export class PaintEngine {
    */
   requestDocumentThumbnail(width: number, height: number, opts: { now?: boolean } = {}): Promise<Uint8ClampedArray | null> {
     if (this.contextLost || this.isDisposed) return Promise.resolve(null);
-    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, false);
+    this.withPosedShapes(() => this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, false));
     const target = this.thumbTarget(width, height);
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
@@ -11859,13 +11950,13 @@ export class PaintEngine {
   /** The visible picture as raw pixels in the layer pixel format (premultiplied,
    *  doc orientation) — what the wand's "Sample all layers" matches against. */
   private readCompositePixels(surface = false): Uint8Array | Float32Array {
-    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, surface);
+    this.withPosedShapes(() => this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, surface));
     return this.readFramebuffer(this.scratchFramebuffer, this.doc.width, this.doc.height);
   }
 
   compositeToCanvas(opts?: { surface?: boolean }): HTMLCanvasElement | null {
     if (this.contextLost) return null;
-    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, opts?.surface ?? false);
+    this.withPosedShapes(() => this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, opts?.surface ?? false));
     const gl = this.gl;
     const n = this.doc.width * this.doc.height * 4;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratchFramebuffer);
@@ -12087,8 +12178,9 @@ export class PaintEngine {
         // Groups over the shapes (v0.233.0); every shape gets an id, and the
         // list is kept in the tree's order.
         const r = reconcileTree(Array.isArray(s.vectorTree) ? s.vectorTree : undefined, s.paths);
-        layer.paths = r.paths;
-        layer.vectorTree = r.tree;
+        const clean = sanitizeShapeMotions(r);
+        layer.paths = clean.paths;
+        layer.vectorTree = clean.tree;
       }
       if (s.adjustmentKind) {
         layer.adjustmentKind = s.adjustmentKind;
@@ -12840,7 +12932,7 @@ export class PaintEngine {
     const y = Math.floor(point.y);
     if (x < 0 || y < 0 || x >= this.doc.width || y >= this.doc.height) return null;
 
-    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, true);
+    this.withPosedShapes(() => this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, true));
     const gl = this.gl;
     const float = isFloatColor(gl);
     // Sample size (v0.240.4, Photoshop's "3 by 3 Average" …): the mean of a
@@ -12952,8 +13044,12 @@ export class PaintEngine {
       sheets?: Record<string, string>;
       /** Keyframed motion at this moment, by node at any depth (A1). */
       motion?: Record<string, MotionAt>;
+      /** The same for shapes and groups of vector layers, by
+       *  `shapeMotionId` (A1 slice 7). */
+      shapes?: Record<string, MotionAt>;
     } | null,
   ): void {
+    this.shapeMoves = shapeMovesByLayer(p?.shapes);
     if (!p?.motion || Object.keys(p.motion).length === 0) this.compositor.freeMotionScratch();
     this.compositor.animPreview = p
       ? {
@@ -12979,9 +13075,9 @@ export class PaintEngine {
    * Never touches pixels: the compositor moves the picture.
    */
   setNodeMotion(id: string, motion: AnimMotion | null | undefined): void {
-    const node = this.findNode(id)?.node;
+    const node = this.motionHolder(id);
     if (!node) return;
-    node.animMotion = cloneMotion(motion);
+    node.set(motion);
     this.emitLayers();
     this.options.onMetaChanged?.();
     this.options.onNeedsRender?.();
@@ -13001,7 +13097,7 @@ export class PaintEngine {
    */
   commitMotionEdit(edits: readonly MotionEdit[], label: string, holds: readonly { id: string; hold: number }[] = []): void {
     const moved = edits
-      .filter((e) => this.findNode(e.id))
+      .filter((e) => this.motionHolder(e.id))
       .map((e) => ({ id: e.id, before: cloneMotion(e.before), after: cloneMotion(e.after) }));
     const held = holds.flatMap(({ id, hold }) => {
       const node = this.findNode(id)?.node;
@@ -13010,10 +13106,7 @@ export class PaintEngine {
     });
     const apply = (dir: 'before' | 'after') => {
       const from = dir === 'after' ? 'before' : 'after';
-      for (const m of moved) {
-        const node = this.findNode(m.id)?.node;
-        if (node) node.animMotion = cloneMotion(m[dir]);
-      }
+      for (const m of moved) this.motionHolder(m.id)?.set(m[dir]);
       for (const h of held) {
         const node = this.findNode(h.id)?.node;
         if (node && node.holdFrames === h[from]) node.holdFrames = h[dir];
@@ -13071,9 +13164,12 @@ export class PaintEngine {
     roleIds: string[],
     sheets?: Record<string, string>,
     motion?: Record<string, MotionAt>,
+    shapes?: Record<string, MotionAt>,
   ): HTMLCanvasElement | null {
     if (this.contextLost) return null;
     const prev = this.compositor.animPreview;
+    const prevMoves = this.shapeMoves;
+    this.shapeMoves = shapeMovesByLayer(shapes);
     this.compositor.animPreview = {
       solo: new Set(soloIds),
       always: new Set(roleIds),
@@ -13084,7 +13180,131 @@ export class PaintEngine {
     };
     const canvas = this.compositeToCanvas();
     this.compositor.animPreview = prev;
+    this.shapeMoves = prevMoves;
     return canvas;
+  }
+
+  // ── Shapes that move (A1 slice 7; engine/anim/shape-pose.ts) ──
+  /** What moves now, by vector layer: shape or group id → its move. */
+  private shapeMoves: ReadonlyMap<string, ReadonlyMap<string, MotionAt>> = new Map();
+  /** Each such layer as it stands now: the layer seen through its posed
+   *  shapes, with a picture of its own. The layer itself is never redrawn. */
+  private readonly posedLayers = new Map<string, {
+    source: Layer;
+    view: Layer;
+    dispose(): void;
+    cache: PoseCache;
+    paths?: readonly PathSpec[];
+    tree?: readonly VectorNode[];
+    moves?: ReadonlyMap<string, MotionAt>;
+    size: string;
+  }>();
+
+  /**
+   * Run `fn` (a composite) with every layer whose shapes are moving shown as
+   * it stands now. The document it reads has those layers swapped for their
+   * posed views, so sharp zoom, masks, styles and clipping all work on them.
+   */
+  private withPosedShapes<T>(fn: () => T): T {
+    this.updatePosedLayers();
+    if (!this.posedLayers.size) return fn();
+    const real = this.doc;
+    const swap = (nodes: LayerNode[]): LayerNode[] => {
+      let changed = false;
+      const out = nodes.map((n): LayerNode => {
+        if (!isGroup(n)) {
+          const view = this.posedLayers.get(n.id)?.view;
+          if (view) changed = true;
+          return view ?? n;
+        }
+        const children = swap(n.children);
+        if (children === n.children) return n;
+        changed = true;
+        return { ...n, children };
+      });
+      return changed ? out : nodes;
+    };
+    this.doc = { ...real, layers: swap(real.layers) };
+    try {
+      return fn();
+    } finally {
+      this.doc = real;
+    }
+  }
+
+  private dropPosedLayer(id: string): void {
+    const p = this.posedLayers.get(id);
+    if (!p) return;
+    this.posedLayers.delete(id);
+    if (this.contextLost) return;
+    if (p.view.displayTexture) this.gl.deleteTexture(p.view.displayTexture);
+    if (p.view.regionDisplay) this.gl.deleteTexture(p.view.regionDisplay.tex);
+    p.dispose();
+  }
+
+  /** Draw the posed picture of each layer whose shapes moved since the last
+   *  composite, and free those of layers that no longer move. */
+  private updatePosedLayers(): void {
+    if (!this.shapeMoves.size && !this.posedLayers.size) return;
+    const size = `${this.doc.width}x${this.doc.height}`;
+    for (const [id, p] of this.posedLayers) {
+      if (!this.shapeMoves.has(id) || p.size !== size || this.paintLayerById(id) !== p.source) this.dropPosedLayer(id);
+    }
+    for (const [id, moves] of this.shapeMoves) {
+      const source = this.paintLayerById(id);
+      if (!source || !isPathLayer(source) || !source.paths?.length) {
+        this.dropPosedLayer(id);
+        continue;
+      }
+      let p = this.posedLayers.get(id);
+      if (!p) {
+        const view = Object.create(source) as Layer;
+        const texture = createTexture(this.gl, this.doc.width, this.doc.height);
+        const own = attachOwnPicture(this.gl, view, source, texture, createFramebuffer(this.gl, texture));
+        Object.assign(view, { displayTexture: undefined, displayScale: undefined, regionDisplay: undefined });
+        p = { source, view, dispose: own.dispose, cache: new Map(), size };
+        this.posedLayers.set(id, p);
+      }
+      if (p.paths === source.paths && p.tree === source.vectorTree && p.moves === moves) continue;
+      const drawn = p.paths ? p.view.paths! : null;
+      const own = shapeMotions(source.paths, source.vectorTree) ?? {};
+      const now = poseShapes(source.paths, source.vectorTree, (sid) => movedAbout(moves.get(sid), own[sid]), p.cache);
+      Object.assign(p, { paths: source.paths, tree: source.vectorTree, moves });
+      const had = this.groupFades.get(p.view);
+      if (now.fades) this.groupFades.set(p.view, now.fades);
+      else this.groupFades.delete(p.view);
+      // A shape whose group fades further is to be drawn again too.
+      const fadeChanged = (sid: string | undefined): boolean => !!sid && (!!had || !!now.fades) && JSON.stringify(had?.get(sid)) !== JSON.stringify(now.fades?.get(sid));
+      p.view.paths = now.paths;
+      p.view.vectorTree = now.tree;
+      // Redraw only around the shapes that moved, as a drag does.
+      const same = !!drawn && drawn.length === now.paths.length && now.paths.every((q, i) => q.id === drawn[i].id);
+      const pieces = same
+        ? now.paths.flatMap((q, i) => (q === drawn![i] && !fadeChanged(q.id) ? [] : [growRect(unionRects(vectorSpecBounds(drawn![i]), vectorSpecBounds(q)), REGION_AA)]))
+        : null;
+      if (pieces && !pieces.length) continue;
+      if (!pieces || !this.renderPathRegion(p.view, mergeDamage(pieces))) this.renderPathLayerPixels(p.view);
+      this.compositor.invalidateFilters();
+    }
+  }
+
+  /** What a motion edit works on: a layer, a group of layers, or a shape or
+   *  group of shapes inside a vector layer. Null when it is not there. */
+  private motionHolder(id: string): { set(motion: AnimMotion | null | undefined): void } | null {
+    const at = splitShapeId(id);
+    if (!at) {
+      const node = this.findNode(id)?.node;
+      return node ? { set: (m) => { node.animMotion = cloneMotion(m); } } : null;
+    }
+    const layer = this.paintLayerById(at.layerId);
+    if (!layer?.paths || !shapeMotionOf(layer.paths, layer.vectorTree, at.id)) return null;
+    return {
+      set: (m) => {
+        const next = withShapeMotion({ paths: layer.paths!, tree: layer.vectorTree }, at.id, m);
+        layer.paths = next.paths;
+        layer.vectorTree = next.tree;
+      },
+    };
   }
 
   /** Press proof LUT: the baked sRGB → printed-sRGB + gamut-ΔE table of the
@@ -13124,7 +13344,7 @@ export class PaintEngine {
     glStep('frame');
     const restore = this.hideForOutline();
     try {
-      this.renderNow(viewport, viewSize, timeSec, antsOnly);
+      this.withPosedShapes(() => this.renderNow(viewport, viewSize, timeSec, antsOnly));
     } finally {
       restore();
     }
@@ -13277,7 +13497,7 @@ export class PaintEngine {
   /** Draw an object layer's content at document coordinates (for region rasters). */
   private drawObjectLayer(layer: Layer, ctx: CanvasRenderingContext2D): void {
     if (isTextLayer(layer)) drawTextSpecs(ctx, this.visibleTexts(layer));
-    else drawVectorSpecs(ctx as unknown as VectorContext, layer.paths ?? [], 'all', this.clipsOf(layer));
+    else this.drawShapes(ctx, layer, layer.paths ?? [], this.clipsOf(layer));
   }
 
   private rasterizeRegionDisplay(layer: Layer, region: RegionStage, key: string): void {
@@ -13470,7 +13690,7 @@ export class PaintEngine {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
     ctx.scale(ss, ss);
-    drawVectorSpecs(ctx as unknown as VectorContext, layer.paths ?? [], 'all', this.clipsOf(layer));
+    this.drawShapes(ctx, layer, layer.paths ?? [], this.clipsOf(layer));
     return canvas;
   }
 
@@ -13542,6 +13762,7 @@ export class PaintEngine {
       }
       for (const [surface, p] of this.pendingPacks) surface.cancelPack(p.pack);
       this.pendingPacks.clear();
+      for (const id of [...this.posedLayers.keys()]) this.dropPosedLayer(id);
       destroyDocument(this.gl, this.doc);
       // Layers freed their tiles above; drop the (now empty) pages and program.
       atlasFor(this.gl).dispose();
@@ -14163,6 +14384,23 @@ function millipenCopy(): { brush: BrushSettings } {
 function isCrispObjectLayer(layer: Layer): boolean {
   if (isTextLayer(layer)) return true;
   return isPathLayer(layer) && (layer.paths ?? []).every(isVectorSpec);
+}
+
+/** `r` grown by `m` on every side. */
+function growRect(r: Rect | null, m: number): Rect | null {
+  return r && { x: r.x - m, y: r.y - m, width: r.width + 2 * m, height: r.height + 2 * m };
+}
+
+/** Moves given by `shapeMotionId`, sorted into their layers. */
+function shapeMovesByLayer(shapes: Record<string, MotionAt> | undefined): Map<string, Map<string, MotionAt>> {
+  const out = new Map<string, Map<string, MotionAt>>();
+  for (const [key, move] of Object.entries(shapes ?? {})) {
+    const at = splitShapeId(key);
+    if (!at) continue;
+    const own = out.get(at.layerId) ?? new Map<string, MotionAt>();
+    out.set(at.layerId, own.set(at.id, move));
+  }
+  return out;
 }
 
 /** `r` grown by `m` doc px on every side, kept inside the document. */

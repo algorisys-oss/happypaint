@@ -39,6 +39,7 @@ import {
   shiftSelectedKeys,
   toggleKeySelected,
 } from '../../state/animation-motion';
+import { motionNode, pickShapeNode } from '../../state/shape-motion';
 import './track-grid.css';
 
 /**
@@ -79,7 +80,7 @@ const TrackGrid: Component = () => {
   const columnList = () => Array.from({ length: columns() }, (_, i) => i);
   // Sheets are CHILDREN of a track, so a top-level lookup finds nothing and
   // falls through to the raw id — search the tree.
-  const nameOf = (id: string) => findLayerMeta(id)?.name ?? id;
+  const nameOf = (id: string) => motionNode(id)?.name ?? id;
   const activeId = () => documentState.activeLayerId;
   /** A track is current when the active layer is it or anywhere inside it. */
   const isCurrentTrack = (t: Track) => t.id === activeTrack()?.id;
@@ -158,7 +159,7 @@ const TrackGrid: Component = () => {
     perCol: number;
     moved: boolean;
   } | null>(null);
-  const motionOf = (t: Row) => findLayerMeta(t.id)?.animMotion;
+  const motionOf = (t: Row) => motionNode(t.id)?.animMotion;
   const perColOf = (row: HTMLElement | null) => (row ? (row.scrollWidth - LABEL_W) / Math.max(1, columns()) : 0);
   const onKeyDown = (e: PointerEvent & { currentTarget: HTMLElement }, t: Row, c: number) => {
     if (e.button !== 0) return;
@@ -307,6 +308,12 @@ const TrackGrid: Component = () => {
   const partRow = (id: string): Row => ({
     id,
     pick: () => {
+      const shape = motionNode(id);
+      if (shape?.shape) {
+        if (motionTarget()?.id !== id) pickShapeNode(shape);
+        setMotionPart(id);
+        return;
+      }
       const node = findLayerMeta(id);
       if (!node) return;
       if (!activeId() || !findLayerMeta(activeId()!, [node])) setActiveLayer(id);

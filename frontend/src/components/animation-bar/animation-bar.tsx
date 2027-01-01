@@ -79,11 +79,13 @@ import {
 } from '../../state/animation-store';
 import { setTimelineMetric, settingsState } from '../../state/settings-store';
 import { ANIM_EXT, exportAnimation, exportStandaloneHtml, type AnimFormat } from '../../storage/animation-export';
+import { toolState } from '../../state/tool-store';
 import { flashNotice } from '../../state/ui-store';
 import { fallbackNote, saveRendered, type SaveFormat } from '../../storage/save-file';
 import {
   deleteLayer,
   documentState,
+  findLayerMeta,
   duplicateLayer,
   layerThumbnail,
   moveNodeTo,
@@ -266,6 +268,8 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
   const [motionOpen, setMotionOpen] = createSignal(false);
   let stripEl: HTMLDivElement | undefined;
 
+  const activeVector = () => (documentState.activeLayerId ? findLayerMeta(documentState.activeLayerId)?.paths : undefined);
+
   // Close the frame menu on outside presses.
   const onOutside = (e: PointerEvent) => {
     const t = e.target as HTMLElement;
@@ -279,7 +283,9 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
     // how you get to the next pose. Only a press outside the bar closes it.
     // While Move on canvas or a route is on, the canvas drag IS the panel's work, so it
     // stays up until the mode is turned off.
-    if (!t.closest('.anim-bar') && !motionOnCanvas()) setMotionOpen(false);
+    // Nor does picking the next shape to move, or grouping some (v0.276.0).
+    const shapes = toolState.tool === 'vselect' && !!activeVector();
+    if (!t.closest('.anim-bar') && !motionOnCanvas() && !shapes) setMotionOpen(false);
   };
   createEffect(() => {
     if (menuFor() || onionOpen() || exportOpen() || durationOpen() || splitOpen() || markersOpen() || motionOpen()) {

@@ -11,6 +11,7 @@ import GripVertical from 'lucide-solid/icons/grip-vertical';
 import type { LayerMeta } from '../../engine/paint-engine';
 import type { PathSpec } from '../../engine/stroke/bezier-path';
 import { clipInfo, flattenIds, treeOf, type VectorNode } from '../../engine/vector/vector-tree';
+import { shapeLabel } from '../../engine/vector/shape-label';
 import { moveVectorNode, renameVectorGroup, setActiveLayer, setShapeFlags, setVectorGroupFlags } from '../../state/document-store';
 import { setTool } from '../../state/tool-store';
 import { liveVectorSelection, setVectorSelection, vectorSelection } from '../../state/vector-selection-store';
@@ -39,14 +40,6 @@ const toggleFold = (groupId: string) => {
   if (!next.delete(groupId)) next.add(groupId);
   setFoldedGroups(next);
 };
-
-/** What a shape is called in the list. */
-export function shapeLabel(spec: PathSpec | undefined): string {
-  if (!spec) return 'Path';
-  if (spec.symbol) return spec.symbol.name;
-  if (spec.subpaths.length > 1) return 'Compound Path';
-  return 'Path';
-}
 
 const swatch = (spec: PathSpec | undefined): string => {
   const c = spec?.fill?.color ?? spec?.stroke?.color;

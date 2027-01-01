@@ -139,6 +139,30 @@ export function cloneMotion(m: AnimMotion | undefined | null): AnimMotion | unde
 }
 
 /**
+ * The motion after the canvas was cropped or the image sized: what was at
+ * (x, y) is now at (x·sx + dx, y·sy + dy). The pivot, the route and the moves
+ * go with the picture. `doc` is the old canvas: a motion without a pivot turns
+ * about its centre, and must go on turning about that same point.
+ */
+export function reframeMotion(m: AnimMotion | undefined | null, sx: number, sy: number, dx: number, dy: number, doc: { width: number; height: number }): AnimMotion | undefined {
+  const out = cloneMotion(m);
+  if (!out) return undefined;
+  const [px, py] = out.pivot ?? [doc.width / 2, doc.height / 2];
+  if (out.pivot || dx || dy) out.pivot = [px * sx + dx, py * sy + dy];
+  for (const a of out.route?.anchors ?? []) {
+    a.x = a.x * sx + dx;
+    a.y = a.y * sy + dy;
+    if (a.inX !== undefined) a.inX *= sx;
+    if (a.outX !== undefined) a.outX *= sx;
+    if (a.inY !== undefined) a.inY *= sy;
+    if (a.outY !== undefined) a.outY *= sy;
+  }
+  for (const k of out.x ?? []) k.v *= sx;
+  for (const k of out.y ?? []) k.v *= sy;
+  return out;
+}
+
+/**
  * Read a stored motion defensively (files can be hand-edited or come from a
  * newer app): keep finite keys of known properties, known eases, four-number
  * handles. Returns undefined when nothing usable is left.

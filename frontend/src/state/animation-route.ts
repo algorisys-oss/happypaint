@@ -6,6 +6,7 @@
 
 import { createSignal } from 'solid-js';
 import { cloneMotion, type AnimMotion } from '../engine/anim/motion';
+import { splitShapeId } from '../engine/anim/shape-pose';
 import { cloneRoute, reversedRoute, type MotionRoute } from '../engine/anim/route';
 import {
   closestSegment, deleteAnchor, insertAnchorAtSegment, moveAnchor, toggleAnchorKind, type PathAnchor, type Pt,
@@ -35,7 +36,9 @@ const FIRST_LENGTH = 24;
 
 /** The frames a new route is timed over: all of the time its node shows, which
  *  for a part is the time of the drawing it is on. */
-function shownSpan(id: string, slots: number): [number, number] {
+function shownSpan(nodeId: string, slots: number): [number, number] {
+  // A shape shows as long as its layer does.
+  const id = splitShapeId(nodeId)?.layerId ?? nodeId;
   const f = frames().find((x) => x.id === id || !!findLayerMeta(id, [findLayerMeta(x.id)!]));
   // A lone flipbook frame is held on, so it spans the whole timeline.
   if (f && (inTracksMode() || frames().length > 1)) return [f.firstSlot, Math.min(slots, f.firstSlot + f.hold) - 1];

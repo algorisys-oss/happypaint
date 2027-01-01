@@ -304,6 +304,11 @@ export interface PathSpec {
   /** A stable id, given when something links to the shape (type on a path,
    *  v0.228.6). Copies of the shape do not carry it. */
   id?: string;
+  /** Keyframed motion (v0.276.0, engine/anim/shape-pose.ts): how the shape
+   *  moves over an animation, inside its group. The shape itself stays where
+   *  it was drawn. Absent = it does not move; an older version of the app
+   *  shows it there. */
+  motion?: import('../anim/motion').AnimMotion;
 }
 
 // ── Cubic segment helpers ──
@@ -753,7 +758,17 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     // (v0.260.1: 0.260.0 dropped them on every move, size and turn).
     ...(spec.opacity !== undefined ? { opacity: spec.opacity } : {}),
     ...(spec.blend ? { blend: spec.blend } : {}),
+    // Its motion goes with it: the point it turns about is a point on the
+    // shape. On a route that point stays on the line, and the drawing moves
+    // against it (v0.276.0).
+    ...(spec.motion ? { motion: pivotedMotion(spec.motion, m) } : {}),
   };
+}
+
+function pivotedMotion(motion: NonNullable<PathSpec['motion']>, m: Affine): NonNullable<PathSpec['motion']> {
+  if (!motion.pivot || motion.route) return motion;
+  const [x, y] = motion.pivot;
+  return { ...motion, pivot: [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f] };
 }
 
 function scaledConnector(c: import('../vector/connectors').ConnectorSpec, k: number): import('../vector/connectors').ConnectorSpec {

@@ -33,6 +33,9 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.276.1](0.276.1.md) — shape tools on moving shapes where they show; a group fades as one
+- [0.276.0](0.276.0.md) — motion on single vector shapes and groups; whole-shape copies
+- [0.275.2](0.275.2.md) — After a QuickShape, the next stroke paints
 - [0.275.1](0.275.1.md) — Lettering Pen for writing in speech bubbles by hand
 - [0.275.0](0.275.0.md) — motion on any layer or group inside a track, with a pivot set on the canvas
 - [0.274.0](0.274.0.md) — motion routes: draw a line on the canvas and the track travels along it

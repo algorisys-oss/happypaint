@@ -23,6 +23,35 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.276.1',
+    date: '2027-01-01',
+    title: 'Edit moving shapes where you see them',
+    items: [
+      'Edit points, Width, Scissors, Knife, Path Eraser, Smooth and Join now work on an animated vector shape where it shows on the canvas, not where it was first drawn.',
+      'A group of shapes that fades now fades as one picture, so the shapes behind do not show through the ones in front.',
+      'Several shapes selected? Tap Group them in the Motion panel and they move as one.',
+    ],
+  },
+  {
+    version: '0.276.0',
+    date: '2027-01-01',
+    title: 'Animate single vector shapes',
+    items: [
+      'Give one shape, or a group of shapes, on a vector layer its own movement: a wheel that turns on a car, a door that opens, a logo that builds up. Pick the shape with Select Shape and use the Motion panel as before.',
+      'Moving shapes stay sharp at any zoom, and you can pick and drag them where you see them.',
+      'Fixed: duplicating a vector layer, or changing the canvas or image size, lost the shapes’ effects, extra fills and strokes, opacity, blend mode and connector links.',
+      'Fixed: changing the canvas or image size now takes motion keys, pivots and routes along.',
+    ],
+  },
+  {
+    version: '0.275.2',
+    date: '2027-01-01',
+    title: 'Keep drawing after a QuickShape',
+    items: [
+      'After a stroke snaps to a shape, your next stroke paints straight away. Before, it only accepted the shape and drew nothing. A tap off the shape still just keeps it.',
+    ],
+  },
+  {
     version: '0.275.1',
     date: '2027-01-01',
     title: 'A pen for writing in speech bubbles',

@@ -4,7 +4,8 @@
  *
  * What moves is the track you are on (in a flipbook, the frame or role), or,
  * since v0.275.0, a part of it: any layer or group inside, which moves within
- * what holds it. Every operation reads that node's `animMotion`, builds the new one with the pure
+ * what holds it; since v0.276.0 also a shape, or a group of shapes, selected on
+ * a vector layer. Every operation reads that node's `animMotion`, builds the new one with the pure
  * helpers in engine/anim/motion.ts, and commits it as ONE undo step. Times are
  * timeline slots, the playhead's unit.
  */
@@ -29,6 +30,7 @@ import {
   withoutPoseKey,
   withPoseKey,
   type AnimMotion,
+  type MotionAt,
   type MotionProp,
 } from '../engine/anim/motion';
 import { beforeMotion, chainScale, motionChain, pathToNode, throughMotion, type Pt } from '../engine/anim/motion-tree';
@@ -42,18 +44,30 @@ import {
   setNodeMotion,
   type LayerMeta,
 } from './document-store';
+import { motionNode, nodesBelow, selectedShapeCount, selectedShapeLevels, shapeCentre, shapeNodes, type MotionNode } from './shape-motion';
+import { vectorSelectionActions } from './vector-selection-store';
 
 // ── What moves: the whole track, or a part of it ──
 // 'whole' is the track you are on. A part is a layer or group on the way down
-// to the layer you are on; when you pick another layer, that one is the part.
+// to the layer you are on, and on to the shapes selected on it; when you pick
+// another layer or shape, that one is the part.
 const [part, setPart] = createSignal<string | null>(null);
 
 /** What can move here, outermost first: the track, then the groups down to the
- *  active layer, and that layer. An adjustment layer has no picture to move. */
-export function motionLevels(): LayerMeta[] {
+ *  active layer, that layer, and down to the shapes selected on it. An
+ *  adjustment layer has no picture to move. */
+export function motionLevels(): MotionNode[] {
   const id = documentState.activeLayerId;
   const path = id ? pathToNode<LayerMeta>(documentState.layers, id) : [];
-  return path.filter((n, i) => i === 0 || !n.adjustmentKind);
+  const last = path[path.length - 1];
+  return [...path.filter((n, i) => i === 0 || !n.adjustmentKind), ...(last?.paths ? selectedShapeLevels(last) : [])];
+}
+
+/** Several shapes are selected that no one group holds: nothing can move them
+ *  as one until they are grouped. */
+export function looseShapesSelected(): boolean {
+  const layer = documentState.activeLayerId ? findLayerMeta(documentState.activeLayerId) : null;
+  return !!layer?.paths && selectedShapeCount(layer) > 1 && !selectedShapeLevels(layer).length;
 }
 
 /** Move the whole track ('whole'), or the part with this id. */
@@ -61,8 +75,15 @@ export function setMotionPart(id: 'whole' | string): void {
   setPart(id === 'whole' ? null : id);
 }
 
+/** Group the loose shapes and make the group what moves. */
+export function groupLooseShapes(): void {
+  vectorSelectionActions()?.group();
+  const made = motionLevels().at(-1);
+  if (made?.shape) setMotionPart(made.id);
+}
+
 /** The node the Motion panel edits, or null. */
-export function motionTarget(): LayerMeta | null {
+export function motionTarget(): MotionNode | null {
   const levels = motionLevels();
   if (part() === null || levels.length < 2) return levels[0] ?? null;
   return levels.find((n, i) => i > 0 && n.id === part()) ?? levels[levels.length - 1];
@@ -81,11 +102,24 @@ export function targetIsPart(): boolean {
  */
 export function targetSpace(own = false): { to(p: Pt): Pt; from(p: Pt): Pt; scale: number } {
   const node = motionTarget();
-  const { motion: now, soloIds, alwaysIds } = previewForColumn();
+  const chain = node ? movesOn(node, own) : [];
+  return { to: (p) => beforeMotion(chain, p), from: (p) => throughMotion(chain, p), scale: chainScale(chain) };
+}
+
+/** Every move that shows `node` where it is at the playhead, outermost first;
+ *  without its own unless `own`. */
+export function movesOn(node: MotionNode, own = true): MotionAt[] {
+  const { motion, shapes, soloIds, alwaysIds } = previewForColumn();
+  const now = { ...motion, ...shapes };
   // As the engine's pen: a flipbook frame that is not on show carries nothing.
   for (const n of documentState.layers) if (!soloIds.includes(n.id) && !alwaysIds.includes(n.id)) delete now[n.id];
-  const chain = node ? motionChain(documentState.layers, node.id, (id) => now[id], own) : [];
-  return { to: (p) => beforeMotion(chain, p), from: (p) => throughMotion(chain, p), scale: chainScale(chain) };
+  // A shape is moved by its own groups first, then by its layer and all around it.
+  const layerId = node.shape?.layerId;
+  const layer = layerId ? findLayerMeta(layerId) : null;
+  return [
+    ...motionChain(documentState.layers, layerId ?? node.id, (id) => now[id], !!layerId || own),
+    ...(layer ? motionChain(shapeNodes(layer), node.id, (id) => now[id], own) : []),
+  ];
 }
 
 /**
@@ -195,7 +229,8 @@ export function setPivot(x: number, y: number, opts: { live?: boolean; before?: 
 /** Where the pivot is, as drawn: the canvas centre until it is set. */
 export function targetPivot(): [number, number] {
   const p = targetMotion()?.pivot;
-  return p ? [p[0], p[1]] : [Math.round(documentState.docWidth / 2), Math.round(documentState.docHeight / 2)];
+  // To a tenth of a pixel: a shape that was sized takes its pivot along.
+  return p ? [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10] : [Math.round(documentState.docWidth / 2), Math.round(documentState.docHeight / 2)];
 }
 
 /**
@@ -235,7 +270,8 @@ function paintLayerIds(n: LayerMeta): string[] {
  */
 export function drawingCentre(): [number, number] | null {
   const node = motionTarget();
-  const boxes = node ? layerContentBounds(paintLayerIds(node)).map((b) => b.bounds) : [];
+  if (node?.shape) return shapeCentre(node);
+  const boxes = node ? layerContentBounds(paintLayerIds(node as LayerMeta)).map((b) => b.bounds) : [];
   if (boxes.length === 0) return null;
   const x0 = Math.min(...boxes.map((b) => b.x));
   const y0 = Math.min(...boxes.map((b) => b.y));
@@ -300,11 +336,11 @@ export function setSelectingKeys(on: boolean): void {
   if (!on) setKeySel({});
 }
 
-const nodeOf = (id: string | undefined): LayerMeta | undefined => (id && findLayerMeta(id)) || undefined;
+const nodeOf = (id: string | undefined): MotionNode | undefined => (id ? motionNode(id) : undefined);
 
 /** A timeline row that can hold keys: a track, or a part of the one above. */
 export interface KeyRow {
-  node: LayerMeta;
+  node: MotionNode;
   part: boolean;
 }
 
@@ -314,15 +350,18 @@ export interface KeyRow {
  */
 export function keyRows(): KeyRow[] {
   const target = motionTarget()?.id;
-  const partsOf = (n: LayerMeta): KeyRow[] =>
-    [...(n.children ?? [])].reverse().flatMap((c) => [
+  // A vector layer's shapes are looked at only when one of them has a row.
+  const below = (n: MotionNode): MotionNode[] =>
+    n.shape || n.children || (n as LayerMeta).shapeMotion || motionTarget()?.shape?.layerId === n.id ? nodesBelow(n) : [];
+  const partsOf = (n: MotionNode): KeyRow[] =>
+    [...below(n)].reverse().flatMap((c) => [
       ...(keyTimes(c.animMotion).length || c.id === target ? [{ node: c, part: true }] : []),
       ...partsOf(c),
     ]);
   return [...documentState.layers].reverse().flatMap((n) => [{ node: n, part: false }, ...partsOf(n)]);
 }
 
-const rowNodes = (): LayerMeta[] => keyRows().map((r) => r.node);
+const rowNodes = (): MotionNode[] => keyRows().map((r) => r.node);
 
 /** The selected key times on node `id` (default: the Motion panel's target). */
 export function selectedKeyTimes(id: string | undefined = motionTarget()?.id): number[] {
@@ -331,7 +370,7 @@ export function selectedKeyTimes(id: string | undefined = motionTarget()?.id): n
 }
 
 /** Every node with selected keys, bottom row first. */
-export function keySelection(): { node: LayerMeta; times: number[] }[] {
+export function keySelection(): { node: MotionNode; times: number[] }[] {
   const nodes = inTracksMode() ? rowNodes().reverse() : [motionTarget()];
   return nodes.flatMap((node) => {
     const times = node ? selectedKeyTimes(node.id) : [];
@@ -467,7 +506,7 @@ export function copiedKeyCount(): number {
  * other track they fill the rows from there down, in the order they had:
  * tracks when you are on a track, parts when you are on a part.
  */
-function pasteTargets(): { node: LayerMeta; motion: AnimMotion }[] {
+function pasteTargets(): { node: MotionNode; motion: AnimMotion }[] {
   const clip = keyClip();
   const target = motionTarget();
   if (!target) return [];

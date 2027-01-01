@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { reframeMotion } from './anim/motion';
 import { affinePathSpec, type PathSpec } from './stroke/bezier-path';
 import type { TextSpec } from './text/text-renderer';
 import {
@@ -25,6 +26,8 @@ import {
  *
  * Run with `bun run test` (from `frontend/`).
  */
+
+const DOC = { width: 200, height: 100 };
 
 const text = (over: Partial<TextSpec> = {}): TextSpec => ({
   text: 'hi',
@@ -174,7 +177,7 @@ describe('clear / restore', () => {
 
 describe('translateObjectSpecs', () => {
   test('moves text anchors and path anchors by the same offset', () => {
-    const out = translateObjectSpecs({ texts: [text()], paths: [path()] }, 100, -5);
+    const out = translateObjectSpecs({ texts: [text()], paths: [path()] }, 100, -5, DOC);
     expect(out.texts![0].x).toBe(110);
     expect(out.texts![0].y).toBe(15);
     expect(out.paths![0].subpaths[0].anchors[0].x).toBe(110);
@@ -187,7 +190,7 @@ describe('translateObjectSpecs', () => {
    * a single-anchor smoke test.
    */
   test('path handles are anchor-relative and must NOT move', () => {
-    const out = translateObjectSpecs({ paths: [path()] }, 100, -5);
+    const out = translateObjectSpecs({ paths: [path()] }, 100, -5, DOC);
     const a = out.paths![0].subpaths[0].anchors[0];
     expect(a.outX).toBe(5);
     expect(a.outY).toBe(6);
@@ -195,7 +198,7 @@ describe('translateObjectSpecs', () => {
 
   test('a zero offset is still a copy, not the same object', () => {
     const specs: ObjectSpecs = { paths: [path()] };
-    const out = translateObjectSpecs(specs, 0, 0);
+    const out = translateObjectSpecs(specs, 0, 0, DOC);
     expect(out.paths![0]).not.toBe(specs.paths![0]);
     expect(out.paths![0]).toEqual(specs.paths![0]);
   });
@@ -203,7 +206,7 @@ describe('translateObjectSpecs', () => {
 
 describe('scaleObjectSpecs', () => {
   test('scales path anchors per axis', () => {
-    const out = scaleObjectSpecs({ paths: [path()] }, 2, 3);
+    const out = scaleObjectSpecs({ paths: [path()] }, 2, 3, DOC);
     const a = out.paths![0].subpaths[0].anchors[0];
     expect(a.x).toBe(20);
     expect(a.y).toBe(60);
@@ -211,7 +214,7 @@ describe('scaleObjectSpecs', () => {
 
   /** Handles are offsets, so unlike a translation they DO scale. */
   test('path handles scale per axis', () => {
-    const out = scaleObjectSpecs({ paths: [path()] }, 2, 3);
+    const out = scaleObjectSpecs({ paths: [path()] }, 2, 3, DOC);
     const [a, b] = out.paths![0].subpaths[0].anchors;
     expect(a.outX).toBe(10);
     expect(a.outY).toBe(18);
@@ -220,7 +223,7 @@ describe('scaleObjectSpecs', () => {
   });
 
   test('an absent handle stays absent (never becomes NaN or 0)', () => {
-    const out = scaleObjectSpecs({ paths: [path()] }, 2, 3);
+    const out = scaleObjectSpecs({ paths: [path()] }, 2, 3, DOC);
     const a = out.paths![0].subpaths[0].anchors[0];
     expect(a.inX).toBeUndefined();
     expect(a.inY).toBeUndefined();
@@ -231,6 +234,7 @@ describe('scaleObjectSpecs', () => {
       { paths: [path({ stroke: { brushId: 'ink', size: 10, color: [0, 0, 0], opacity: 1 } })] },
       2,
       3,
+      DOC,
     );
     expect(out.paths![0].stroke!.size).toBe(30);
   });
@@ -249,6 +253,7 @@ describe('scaleObjectSpecs', () => {
       },
       2,
       3,
+      DOC,
     );
     const t = out.texts![0];
     expect(t.x).toBe(20);
@@ -261,7 +266,7 @@ describe('scaleObjectSpecs', () => {
   });
 
   test('optional text metrics stay absent rather than becoming NaN', () => {
-    const t = scaleObjectSpecs({ texts: [text()] }, 2, 3).texts![0];
+    const t = scaleObjectSpecs({ texts: [text()] }, 2, 3, DOC).texts![0];
     expect(t.outlineWidth).toBeUndefined();
     expect(t.boxWidth).toBeUndefined();
     expect(t.runs).toBeUndefined();
@@ -269,7 +274,7 @@ describe('scaleObjectSpecs', () => {
 
   test('the source is untouched — scaling reads, it does not mutate', () => {
     const specs: ObjectSpecs = { texts: [text()], paths: [path()] };
-    scaleObjectSpecs(specs, 2, 3);
+    scaleObjectSpecs(specs, 2, 3, DOC);
     expect(specs.texts![0].x).toBe(10);
     expect(specs.paths![0].subpaths[0].anchors[0].x).toBe(10);
   });
@@ -298,5 +303,56 @@ describe('clonePathSpec keeps hide / lock', () => {
     const p = { ...path(), hidden: true, locked: true };
     expect(clonePathSpec(p)).toMatchObject({ hidden: true, locked: true });
     expect(affinePathSpec(p, { a: 2, b: 0, c: 0, d: 2, e: 0, f: 0 })).toMatchObject({ hidden: true, locked: true });
+  });
+});
+
+describe('a copy is the whole shape', () => {
+  // Until v0.276.0 the copy listed its fields, and the ones added later were
+  // lost by Duplicate layer, Canvas size and Image size.
+  const full: PathSpec = {
+    ...path({ stroke: { kind: 'plain', brushId: 'ink', size: 8, color: [1, 0, 0], opacity: 1, dash: [4, 2] } }),
+    id: 's1',
+    fillRule: 'nonzero',
+    opacity: 0.5,
+    blend: 'multiply',
+    hidden: true,
+    locked: true,
+    labelFor: 'line',
+    glue: [{ sub: 0, seg: 0, t: 0.5 }],
+    appearance: [{ id: 'a', kind: 'stroke', stroke: { kind: 'plain', brushId: 'ink', size: 4, color: [0, 0, 1], opacity: 1 } }] as unknown as PathSpec['appearance'],
+    effects: [{ id: 'e', kind: 'shadow', dx: 3, dy: 4, blur: 2, color: [0, 0, 0], opacity: 0.5 }] as unknown as PathSpec['effects'],
+    connector: { route: 'straight', from: { id: 'x', sub: 0, seg: 0, t: 0 } },
+    blendStep: { group: 'g', index: 1 } as unknown as PathSpec['blendStep'],
+    motion: { x: [{ t: 0, v: 10 }], pivot: [5, 6], route: { anchors: [{ x: 1, y: 2, kind: 'corner' }, { x: 3, y: 4, kind: 'corner', inX: 1, inY: 1 }] } } as unknown as PathSpec['motion'],
+  };
+
+  test('duplicated: equal, and sharing nothing', () => {
+    const copy = cloneObjectSpecs({ paths: [full] }).paths![0];
+    expect(copy).toEqual(full);
+    expect(copy.effects).not.toBe(full.effects);
+    expect(copy.motion!.x).not.toBe(full.motion!.x);
+  });
+
+  test('canvas size: nothing is dropped, and the motion goes along', () => {
+    const out = translateObjectSpecs({ paths: [full] }, 100, -5, DOC).paths![0];
+    expect(Object.keys(out).sort()).toEqual(Object.keys(full).sort());
+    expect([out.opacity, out.blend, out.motion!.pivot, out.motion!.x![0].v]).toEqual([0.5, 'multiply', [105, 1], 10]);
+    expect(out.motion!.route!.anchors[1]).toMatchObject({ x: 103, y: -1, inX: 1, inY: 1 });
+  });
+
+  test('image size: lengths, moves and groups scale', () => {
+    const out = scaleObjectSpecs({
+      paths: [full],
+      vectorTree: [{ kind: 'group', group: { id: 'g', name: 'G', motion: { rot: [{ t: 0, v: 9 }], pivot: [10, 10] } }, children: [{ kind: 'shape', id: 's1' }] }],
+    }, 2, 2, DOC);
+    const p = out.paths![0];
+    expect([p.stroke!.size, p.stroke!.dash, p.motion!.pivot, p.motion!.x![0].v]).toEqual([16, [8, 4], [10, 12], 20]);
+    expect((out.vectorTree![0] as { group: { motion: unknown } }).group.motion).toEqual({ rot: [{ t: 0, v: 9 }], pivot: [20, 20] });
+  });
+
+  test('a motion without a pivot goes on turning about the same point', () => {
+    const m = { rot: [{ t: 0, v: 90, ease: 'linear' as const }] };
+    expect(reframeMotion(m, 1, 1, 10, 20, { width: 100, height: 60 })!.pivot).toEqual([60, 50]);
+    expect(reframeMotion(m, 2, 2, 0, 0, { width: 100, height: 60 })!.pivot).toBeUndefined();
   });
 });

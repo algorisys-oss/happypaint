@@ -17,14 +17,20 @@
  *
  * So the field list lives here and the callers spread it. Adding a kind means
  * adding it once, and the tests beside this pin that the list and the functions
- * agree. The only runtime import is `scaleRunSizes`, a pure function — this
+ * agree. The runtime imports are pure functions — this
  * module stays testable without a GL context or a DOM.
  */
 
 import { scaleRunSizes, type TextSpec } from './text/text-renderer';
-import { composeAffine, type PathSpec } from './stroke/bezier-path';
+import { reframeMotion } from './anim/motion';
+import { affinePathSpec, type PathSpec } from './stroke/bezier-path';
 import { cloneTextPath } from './text/text-on-path';
 import { cloneTree, type VectorNode } from './vector/vector-tree';
+
+interface Size {
+  width: number;
+  height: number;
+}
 
 /** The object-spec fields of a layer node — the shape every carrier sees. */
 export interface ObjectSpecs {
@@ -84,33 +90,38 @@ export function cloneTextSpec(spec: TextSpec): TextSpec {
   };
 }
 
-/** Deep copy of one path object (subpaths → anchors, plus the colour tuples). */
+/** Deep copy of one path object: everything it holds, plain data by
+ *  construction. This listed the fields to copy until v0.276.0, and fell
+ *  behind: a duplicated layer or a resized canvas lost its shapes' extra fills
+ *  and strokes, effects, opacity, blend and connector links. */
 export function clonePathSpec(spec: PathSpec): PathSpec {
-  const out: PathSpec = {
-    subpaths: spec.subpaths.map((s) => ({ closed: s.closed, anchors: s.anchors.map((a) => ({ ...a })) })),
-  };
-  if (spec.stroke) out.stroke = { ...spec.stroke, color: [...spec.stroke.color] };
-  if (spec.fill) {
-    out.fill = { ...spec.fill, color: [...spec.fill.color] };
-    const g = spec.fill.gradient;
-    if (g) {
-      out.fill.gradient = { ...g, transform: { ...g.transform }, stops: g.stops.map((s) => ({ ...s, color: [...s.color] })) };
-      if (g.focal) out.fill.gradient.focal = { ...g.focal };
+  return JSON.parse(JSON.stringify(spec)) as PathSpec;
+}
+
+/** A path object where (x, y) has gone to (x·sx + dx, y·sy + dy). */
+function reframePath(p: PathSpec, sx: number, sy: number, dx: number, dy: number, doc: Size): PathSpec {
+  const out = affinePathSpec(clonePathSpec(p), { a: sx, b: 0, c: 0, d: sy, e: dx, f: dy });
+  if (p.stroke) out.stroke!.size = p.stroke.size * sy; // as text takes it
+  const motion = reframeMotion(p.motion, sx, sy, dx, dy, doc);
+  if (motion) out.motion = motion;
+  return out;
+}
+
+/** The groups' own measures and motion, reframed the same way. */
+function reframeTree(tree: readonly VectorNode[], sx: number, sy: number, dx: number, dy: number, doc: Size): VectorNode[] {
+  const k = Math.sqrt(Math.abs(sx * sy));
+  const out = cloneTree(tree);
+  const walk = (ns: VectorNode[]) => {
+    for (const n of ns) {
+      if (n.kind !== 'group') continue;
+      const g = n.group;
+      if (g.solid3d) g.solid3d = { ...g.solid3d, depth: g.solid3d.depth * k, offset: g.solid3d.offset * k };
+      if (g.livePaint) g.livePaint = { ...g.livePaint, gap: g.livePaint.gap * k };
+      if (g.motion) g.motion = reframeMotion(g.motion, sx, sy, dx, dy, doc);
+      walk(n.children);
     }
-    // A pattern's artwork and placement are copied too (v0.266.0).
-    if (spec.fill.pattern) out.fill.pattern = JSON.parse(JSON.stringify(spec.fill.pattern)) as NonNullable<PathSpec['fill']>['pattern'];
-    // And a colour field's points (v0.268.0).
-    if (spec.fill.field) out.fill.field = JSON.parse(JSON.stringify(spec.fill.field)) as NonNullable<PathSpec['fill']>['field'];
-  }
-  if (spec.symbol) out.symbol = { ...spec.symbol, transform: { ...spec.symbol.transform } };
-  // A clone is the same shape (an undo snapshot, a transform): it keeps its
-  // id. Copies that are new shapes drop it (symbols.ts `reinstance`).
-  if (spec.id) out.id = spec.id;
-  // Glyph outlines fill non-zero: a copy that dropped this re-filled their
-  // overlaps even-odd (duplicate layer, canvas resize — v0.231.0 to v0.232.0).
-  if (spec.fillRule) out.fillRule = spec.fillRule;
-  if (spec.hidden) out.hidden = true;
-  if (spec.locked) out.locked = true;
+  };
+  walk(out);
   return out;
 }
 
@@ -149,30 +160,11 @@ export function setObjectSpecs(node: Partial<ObjectSpecs>, specs: ObjectSpecs): 
  * Path handles (`inX/outX/inY/outY`) are stored **relative to their anchor**,
  * so a translation must not touch them; only the anchors move.
  */
-export function translateObjectSpecs(specs: ObjectSpecs, dx: number, dy: number): ObjectSpecs {
+export function translateObjectSpecs(specs: ObjectSpecs, dx: number, dy: number, doc: Size): ObjectSpecs {
   const out: ObjectSpecs = {};
-  if (specs.vectorTree) out.vectorTree = cloneTree(specs.vectorTree);
+  if (specs.vectorTree) out.vectorTree = reframeTree(specs.vectorTree, 1, 1, dx, dy, doc);
   if (specs.texts) out.texts = specs.texts.map((t) => ({ ...cloneTextSpec(t), x: t.x + dx, y: t.y + dy }));
-  if (specs.paths) {
-    out.paths = specs.paths.map((p) => {
-      const copy = clonePathSpec(p);
-      for (const sub of copy.subpaths) {
-        for (const a of sub.anchors) {
-          a.x += dx;
-          a.y += dy;
-        }
-      }
-      // Gradient and symbol placements are document-space maps: they move too.
-      const g = copy.fill?.gradient;
-      if (g) g.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, g.transform);
-      const pat = copy.fill?.pattern;
-      if (pat) pat.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, pat.transform);
-      const fld = copy.fill?.field;
-      if (fld) fld.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, fld.transform);
-      if (copy.symbol) copy.symbol.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, copy.symbol.transform);
-      return copy;
-    });
-  }
+  if (specs.paths) out.paths = specs.paths.map((p) => reframePath(p, 1, 1, dx, dy, doc));
   return out;
 }
 
@@ -189,9 +181,9 @@ export function translateObjectSpecs(specs: ObjectSpecs, dx: number, dy: number)
  * with the text precedent rather than because the geometry demands it; document
  * resizes are near-uniform in practice.
  */
-export function scaleObjectSpecs(specs: ObjectSpecs, sx: number, sy: number): ObjectSpecs {
+export function scaleObjectSpecs(specs: ObjectSpecs, sx: number, sy: number, doc: Size): ObjectSpecs {
   const out: ObjectSpecs = {};
-  if (specs.vectorTree) out.vectorTree = cloneTree(specs.vectorTree);
+  if (specs.vectorTree) out.vectorTree = reframeTree(specs.vectorTree, sx, sy, 0, 0, doc);
   if (specs.texts) {
     out.texts = specs.texts.map((t) => {
       const c = cloneTextSpec(t);
@@ -207,30 +199,6 @@ export function scaleObjectSpecs(specs: ObjectSpecs, sx: number, sy: number): Ob
       };
     });
   }
-  if (specs.paths) {
-    out.paths = specs.paths.map((p) => {
-      const copy = clonePathSpec(p);
-      for (const sub of copy.subpaths) {
-        for (const a of sub.anchors) {
-          a.x *= sx;
-          a.y *= sy;
-          if (a.inX !== undefined) a.inX *= sx;
-          if (a.inY !== undefined) a.inY *= sy;
-          if (a.outX !== undefined) a.outX *= sx;
-          if (a.outY !== undefined) a.outY *= sy;
-        }
-      }
-      if (copy.stroke) copy.stroke.size *= sy;
-      const m = { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 };
-      const g = copy.fill?.gradient;
-      if (g) g.transform = composeAffine(m, g.transform);
-      const pat = copy.fill?.pattern;
-      if (pat) pat.transform = composeAffine(m, pat.transform);
-      const fld = copy.fill?.field;
-      if (fld) fld.transform = composeAffine(m, fld.transform);
-      if (copy.symbol) copy.symbol.transform = composeAffine(m, copy.symbol.transform);
-      return copy;
-    });
-  }
+  if (specs.paths) out.paths = specs.paths.map((p) => reframePath(p, sx, sy, 0, 0, doc));
   return out;
 }

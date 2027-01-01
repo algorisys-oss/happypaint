@@ -16,6 +16,7 @@ import {
   setLayerProps,
   setNodeAnimMeta,
 } from './document-store';
+import { shapeMovesIn } from './shape-motion';
 import type { StoredAnimation } from '../storage/document-db';
 import {
   columnCount,
@@ -202,16 +203,24 @@ export function previewForColumn(column: number = state.slot): {
   alwaysIds: string[];
   sheets: Record<string, string>;
   motion: Record<string, MotionAt>;
+  /** Shapes that move inside their vector layer, by `shapeMotionId`: only of
+   *  layers on show, since each such layer is drawn again for it. */
+  shapes: Record<string, MotionAt>;
 } {
   const motion = motionForColumn(column);
+  const shapesOf = (shown: readonly LayerMeta[]) => shapeMovesIn(shown, column, { width: documentState.docWidth || 1, height: documentState.docHeight || 1 });
   if (!inTracksMode()) {
     const f = frameAtSlot(column);
-    return { soloIds: f ? [f.id] : [], alwaysIds: roleIds(), sheets: {}, motion };
+    const soloIds = f ? [f.id] : [];
+    const alwaysIds = roleIds();
+    const shown = documentState.layers.filter((n) => soloIds.includes(n.id) || alwaysIds.includes(n.id));
+    return { soloIds, alwaysIds, sheets: {}, motion, shapes: shapesOf(shown) };
   }
   const at = sheetsAtColumn(tracksOf(documentState.layers), column);
   const sheets: Record<string, string> = {};
   for (const { trackId, sheetId } of at) if (trackId !== sheetId) sheets[trackId] = sheetId;
-  return { soloIds: at.map((s) => s.trackId), alwaysIds: [], sheets, motion };
+  const shown = at.flatMap((s) => findLayerMeta(s.sheetId) ?? []);
+  return { soloIds: at.map((s) => s.trackId), alwaysIds: [], sheets, motion, shapes: shapesOf(shown) };
 }
 
 /**
@@ -1092,6 +1101,8 @@ export interface ColumnPreview {
   sheets: Record<string, string>;
   /** Keyframed motion at this column (absent ⇒ nothing moves). */
   motion?: Record<string, MotionAt>;
+  /** The same for shapes of vector layers, by `shapeMotionId`. */
+  shapes?: Record<string, MotionAt>;
 }
 
 let frameRenderer: ((p: ColumnPreview) => HTMLCanvasElement | null) | null = null;

@@ -39,6 +39,9 @@ export interface VectorGroupInfo {
    *  profile (not drawn), its `solidFace` shapes the shaded faces. Absent =
    *  a plain group. */
   solid3d?: import('./solid3d').SolidOptions;
+  /** Keyframed motion of the whole group (v0.276.0, engine/anim/
+   *  shape-pose.ts). Absent = it does not move. */
+  motion?: import('../anim/motion').AnimMotion;
 }
 
 export type VectorNode =

@@ -27,6 +27,7 @@ import { setShapeMenuAt } from '../../state/shape-ops-store';
 import { vectorSpecBounds } from '../../engine/vector/vector-paths';
 import { envelopeOf } from '../../engine/vector/envelope';
 import { documentToScreen } from '../../utils/coords';
+import { editSpace, shownPaths } from '../canvas/shape-pose-view';
 
 const ICON = 16;
 const GAP = 12;
@@ -77,14 +78,17 @@ export const VectorTaskBar: Component = () => {
     const doc = { width: documentState.docWidth, height: documentState.docHeight };
     const distort = toolState.vselectMode === 'distort';
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    // Shapes that move show elsewhere than they were drawn: go by what shows.
+    const shown = m.paths ? shownPaths({ id: m.id, paths: m.paths, tree: m.vectorTree }) : [];
+    const space = editSpace(m.id, 'layer');
     for (const i of selected()) {
-      const spec = m.paths?.[i];
+      const spec = shown[i];
       const b = spec ? vectorSpecBounds(spec) : null;
       if (!b) continue;
       // Distort (v0.261.0): its grid points can sit outside the outline.
       const grid = distort ? (envelopeOf(spec!)?.pts ?? []).map((q) => [q.x, q.y]) : [];
       for (const [px, py] of [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height], ...grid]) {
-        const p = documentToScreen({ x: px, y: py }, vp, view, doc);
+        const p = documentToScreen(space.from({ x: px, y: py }), vp, view, doc);
         x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
       }
     }

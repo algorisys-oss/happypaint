@@ -4145,7 +4145,9 @@ select.toolbar__fill-select {
 /* Contextual task bar under a vector selection (v0.259.0). */
 .vector-taskbar {
   position: fixed;
-  z-index: 300;
+  /* Over the canvas, under the animation bar (45) and its Motion panel: it
+     covered their buttons when a shape was picked beside them (v0.276.0). */
+  z-index: 44;
   display: flex;
   align-items: center;
   gap: 2px;

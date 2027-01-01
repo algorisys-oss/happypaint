@@ -12,6 +12,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right';
 import Move from 'lucide-solid/icons/move';
 import Crosshair from 'lucide-solid/icons/crosshair';
 import ListChecks from 'lucide-solid/icons/list-checks';
+import Group from 'lucide-solid/icons/group';
 import Spline from 'lucide-solid/icons/spline';
 import type { Ease } from '../../engine/anim/keyframes';
 import { cloneMotion, easeAt, keyTimes, MOTION_PROPS, motionProps, type AnimMotion, type MotionProp } from '../../engine/anim/motion';
@@ -26,7 +27,9 @@ import {
   hasKeyAtPlayhead,
   keyedTrackCount,
   keyRows,
+  groupLooseShapes,
   keySelection,
+  looseShapesSelected,
   motionLevels,
   motionTarget,
   nudgeKeysAtPlayhead,
@@ -116,7 +119,7 @@ const MotionPanel: Component = () => {
   /** Tracks, or rows once a part has one of its own. */
   const rowsWord = () => (keyRows().some((r) => r.part) ? 'rows' : 'tracks');
   /** What the target is called in tips and notes. */
-  const what = () => (targetIsPart() ? 'part' : inTracksMode() ? 'track' : 'frame');
+  const what = () => (motionTarget()?.shape ? 'shape' : targetIsPart() ? 'part' : inTracksMode() ? 'track' : 'frame');
   /** Curves shows when nothing else has taken the panel over. */
   const curves = () => curvesOpen() && !selectingKeys() && !onCanvas() && !!motionTarget();
   /** The name of an ease picked in Curves, which this short list lacks. */
@@ -193,7 +196,8 @@ const MotionPanel: Component = () => {
             </div>
             </Show>
             {/* The whole track, or a part of it: the way down to the layer you
-                are on. Picking a layer in the Layers panel changes the parts. */}
+                are on, and to the shape selected on it. Picking another layer
+                or shape changes the parts. */}
             <Show when={!onCanvas() && motionLevels().length > 1}>
               <div class="anim-motion__levels" role="group" aria-label="What moves">
                 <For each={motionLevels()}>
@@ -211,6 +215,14 @@ const MotionPanel: Component = () => {
                   )}
                 </For>
               </div>
+            </Show>
+            <Show when={!onCanvas() && looseShapesSelected()}>
+              <p class="anim-motion__readout" data-testid="anim-motion-loose">
+                Several shapes are selected. Group them to move them as one, or pick one. Until then, keys here move the whole layer.
+              </p>
+              <button class="anim-bar__ops-btn" data-testid="anim-motion-group" onClick={groupLooseShapes}>
+                <Group size={14} /> Group them
+              </button>
             </Show>
             <Show when={!curves() && !animationState.routeMode && !animationState.pivotMode}>
             <div class="anim-motion__keys">

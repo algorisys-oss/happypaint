@@ -440,6 +440,108 @@ export function drawVectorSpecs(
   }
 }
 
+/** Shapes in runs: neighbours inside the same fading group at `depth`, or in
+ *  none. Groups are whole in the drawing order, so a group is one run. */
+export function fadeRuns(specs: readonly PathSpec[], fades: FadeLookup, depth: number): { fade: { id: string; opacity: number } | null; specs: PathSpec[] }[] {
+  const out: { fade: { id: string; opacity: number } | null; specs: PathSpec[] }[] = [];
+  for (const spec of specs) {
+    const fade = (spec.id && fades.get(spec.id)?.[depth]) || null;
+    const last = out[out.length - 1];
+    if (last && last.fade?.id === fade?.id) last.specs.push(spec);
+    else out.push({ fade, specs: [spec] });
+  }
+  return out;
+}
+
+/** By shape id, the fading groups around it, outermost first. */
+export type FadeLookup = ReadonlyMap<string, readonly { id: string; opacity: number }[]>;
+
+/** One scratch canvas per depth: a group can fade inside a fading group. */
+const fadeScratch: (HTMLCanvasElement | OffscreenCanvas)[] = [];
+
+/**
+ * `drawVectorSpecs` where whole groups fade (motion, v0.276.1): each such group
+ * is drawn into a scratch canvas, then put down at its opacity, so its shapes
+ * do not show through each other.
+ */
+export function drawFadedSpecs(
+  ctx: VectorContext,
+  specs: readonly PathSpec[],
+  clips: ClipLookup | null | undefined,
+  jumps: ReadonlyMap<PathSpec, PathSpec>,
+  fades: FadeLookup,
+  depth = 0,
+): void {
+  for (const run of fadeRuns(specs, fades, depth)) {
+    if (!run.fade) {
+      drawVectorSpecs(ctx, run.specs, 'all', clips, jumps);
+      continue;
+    }
+    const opacity = Math.max(0, Math.min(1, run.fade.opacity));
+    if (opacity <= 0) continue;
+    const r = deviceRect(ctx, run.specs);
+    if (r === 'nothing') continue;
+    const sc = r && scratch2d(depth, r.w, r.h);
+    if (!r || !sc) {
+      // A context that cannot (a test fake, a huge canvas): shape by shape.
+      if (ctx.save && ctx.restore) ctx.save();
+      if (ctx.globalAlpha !== undefined) ctx.globalAlpha *= opacity;
+      drawFadedSpecs(ctx, run.specs, clips, jumps, fades, depth + 1);
+      if (ctx.save && ctx.restore) ctx.restore();
+      continue;
+    }
+    sc.setTransform(1, 0, 0, 1, 0, 0);
+    sc.clearRect(0, 0, r.w, r.h);
+    sc.setTransform(r.m.a, r.m.b, r.m.c, r.m.d, r.m.e - r.x, r.m.f - r.y);
+    drawFadedSpecs(sc as unknown as VectorContext, run.specs, clips, jumps, fades, depth + 1);
+    ctx.save!();
+    ctx.setTransform!(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = (ctx.globalAlpha ?? 1) * opacity;
+    (ctx.drawImage as (i: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number) => void)(
+      fadeScratch[depth] as CanvasImageSource, 0, 0, r.w, r.h, r.x, r.y, r.w, r.h,
+    );
+    ctx.restore!();
+  }
+}
+
+/** Where `specs` land on the canvas's own pixels; null when it cannot tell. */
+function deviceRect(ctx: VectorContext, specs: readonly PathSpec[]): { m: DOMMatrix; x: number; y: number; w: number; h: number } | 'nothing' | null {
+  if (!ctx.getTransform || !ctx.setTransform || !ctx.drawImage || !ctx.save || !ctx.restore || !ctx.canvas) return null;
+  const m = ctx.getTransform() as DOMMatrix;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of specs) {
+    const b = vectorSpecBounds(p);
+    if (!b) continue;
+    for (const px of [b.x - 2, b.x + b.width + 2])
+      for (const py of [b.y - 2, b.y + b.height + 2]) {
+        const dx = m.a * px + m.c * py + m.e;
+        const dy = m.b * px + m.d * py + m.f;
+        x0 = Math.min(x0, dx); y0 = Math.min(y0, dy); x1 = Math.max(x1, dx); y1 = Math.max(y1, dy);
+      }
+  }
+  const x = Math.floor(Math.max(0, x0));
+  const y = Math.floor(Math.max(0, y0));
+  const w = Math.ceil(Math.min(ctx.canvas.width, x1)) - x;
+  const h = Math.ceil(Math.min(ctx.canvas.height, y1)) - y;
+  if (!(w > 0 && h > 0)) return 'nothing';
+  return w * h > 64e6 ? null : { m, x, y, w, h };
+}
+
+function scratch2d(depth: number, w: number, h: number): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
+  let c = fadeScratch[depth];
+  if (!c) {
+    if (typeof OffscreenCanvas !== 'undefined') c = new OffscreenCanvas(w, h);
+    else if (typeof document !== 'undefined') c = document.createElement('canvas');
+    else return null;
+    fadeScratch[depth] = c;
+  }
+  if (c.width < w || c.height < h) {
+    c.width = Math.max(c.width, w);
+    c.height = Math.max(c.height, h);
+  }
+  return c.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+}
+
 /** Parts in order; a translucent line with its arrowheads as one group
  *  (v0.254.0, `paintGroups`), so their overlap does not show darker. */
 function drawParts(ctx: VectorContext, list: readonly PathSpec[], parts: 'all' | 'stroke'): void {
